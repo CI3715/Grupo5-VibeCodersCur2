@@ -1,7 +1,13 @@
+/// Punto de entrada de la aplicación Tauri: configura y abre la ventana
+/// principal definida en `tauri.conf.json`.
+///
+/// Los comandos que la interfaz llama con `invoke('nombre')` se registran
+/// aquí con `.invoke_handler(tauri::generate_handler![nombre])`.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            // Logs en consola solo en desarrollo (`npm run tauri dev`).
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
