@@ -350,6 +350,7 @@ name = "cliente_cuentas_claras"
 version = "0.1.0"
 dependencies = [
  "log",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",
