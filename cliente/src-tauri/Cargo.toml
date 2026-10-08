@@ -10,6 +10,8 @@ rust-version = "1.90"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+# La lógica vive en la librería (src/lib.rs) y main.rs solo la invoca;
+# los tipos de crate extra los exige Tauri para compilar en móvil.
 [lib]
 name = "cliente_cuentas_claras_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
