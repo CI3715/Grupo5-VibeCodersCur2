@@ -73,3 +73,47 @@ En PowerShell de Windows:
 $env:SERVER_ADDR = "127.0.0.1:8080"
 cargo run
 ```
+
+---
+
+## Cliente
+
+El cliente está hecho con Next.js y React. Se puede ejecutar en el navegador durante el desarrollo o, de forma opcional, como aplicación de escritorio mediante Tauri.
+
+### Requisitos para ejecutar el cliente en el navegador
+
+- Node.js 22 LTS (versión 22.13 o posterior). npm se instala junto con Node.js.
+
+Si todavía no tienes Node.js, instálalo antes de continuar:
+
+- **Node.js:** descarga e instala la versión 22 LTS desde [nodejs.org/en/download](https://nodejs.org/en/download). El instalador incluye npm.
+
+Después de la instalación, abre una terminal nueva y verifica que los comandos estén disponibles:
+
+```bash
+node --version
+npm --version
+```
+
+`node --version` debe mostrar `v22` y la versión debe ser 22.13 o posterior.
+
+### Descargar e iniciar el cliente
+
+Desde la raíz del repositorio, entra en la carpeta del cliente:
+
+```bash
+cd cliente
+```
+
+Instala las dependencias y ejecuta la interfaz:
+
+```bash
+npm ci
+npm run dev
+```
+
+Si la terminal todavía está dentro de `servidor` después de seguir sus instrucciones, ejecuta `cd ..` antes de `cd cliente`.
+
+Cuando Next.js indique que está listo, abre [http://localhost:3000](http://localhost:3000) en el navegador.
+
+La primera ejecución de `npm ci` descarga las dependencias del proyecto y puede tardar unos minutos. Para verificar una compilación de producción, puedes ejecutar `npm run build`; no es necesario para iniciar el modo de desarrollo.
