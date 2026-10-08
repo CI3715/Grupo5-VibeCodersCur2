@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { PingResponse } from '../types/ping';
 
 export async function verificarConexion(): Promise<PingResponse> {
@@ -25,6 +26,5 @@ export async function verificarConexion(): Promise<PingResponse> {
   }
 
   // Llamada real con Tauri
-  const tauriApi = await eval(`import('@tauri-apps/api/core')`);
-  return await tauriApi.invoke<PingResponse>('ping_servidor');
+  return await invoke<PingResponse>('ping_servidor');
 }
