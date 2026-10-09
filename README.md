@@ -43,7 +43,7 @@ cargo run
 
 La primera ejecución descarga las dependencias declaradas en `Cargo.toml` y compila el servidor. Cuando aparezca el mensaje `Servidor ejecutándose en http://127.0.0.1:8000`, el servidor está listo. Mantén esa terminal abierta.
 
-### Prueba de endpoints
+### Verificación
 
 En un navegador o en otra terminal, visita estas direcciones:
 
@@ -56,25 +56,6 @@ También puedes probarlos desde otra terminal con `curl`:
 curl http://127.0.0.1:8000/
 curl http://127.0.0.1:8000/ping
 ```
-
-### Comandos útiles
-
-Desde la carpeta `servidor`:
-
-Por defecto, el servidor escucha en `127.0.0.1:8000`. Para cambiar la dirección en Linux o macOS:
-
-```bash
-SERVER_ADDR=127.0.0.1:8080 cargo run
-```
-
-En PowerShell de Windows:
-
-```powershell
-$env:SERVER_ADDR = "127.0.0.1:8080"
-cargo run
-```
-
----
 
 ## Cliente
 
@@ -109,11 +90,7 @@ Instala las dependencias y ejecuta la interfaz:
 
 ```bash
 npm ci
-npm run dev
+npm run tauri dev
 ```
-
-Si la terminal todavía está dentro de `servidor` después de seguir sus instrucciones, ejecuta `cd ..` antes de `cd cliente`.
-
-Cuando Next.js indique que está listo, abre [http://localhost:3000](http://localhost:3000) en el navegador.
 
 La primera ejecución de `npm ci` descarga las dependencias del proyecto y puede tardar unos minutos. Para verificar una compilación de producción, puedes ejecutar `npm run build`; no es necesario para iniciar el modo de desarrollo.
