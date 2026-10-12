@@ -1,105 +1,281 @@
 'use client';
 
-import { useState } from 'react';
-import { PingResponse } from '@/types/ping';
-import { verificarConexion } from '@/services/pingService';
+import { useState, useEffect } from 'react';
+import { 
+  obtenerMonedas, 
+  obtenerCuentas, 
+  crearCuenta, 
+  Moneda, 
+  Cuenta, 
+  Subtotal 
+} from '../services/pingService'; 
 
 export default function Home() {
-  const [cargando, setCargando] = useState(false);
-  const [conectado, setConectado] = useState<boolean | null>(null);
-  const [datos, setDatos] = useState<PingResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [cuentas, setCuentas] = useState<Cuenta[]>([]);
+  const [subtotales, setSubtotales] = useState<Subtotal[]>([]);
+  const [monedas, setMonedas] = useState<Moneda[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
 
-  const handleVerificarConexion = async () => {
-    // Al presionar el botón, se eliminan los resultados anteriores
-    setDatos(null);
-    setConectado(null);
-    setError(null);
+  // Estado del modal de creación de cuenta
+  const [mostrarModal, setMostrarModal] = useState(false);
+  const [nombre, setNombre] = useState('');
+  const [tipo, setTipo] = useState<'efectivo' | 'banco' | 'billetera digital'>('efectivo');
+  const [monedaSeleccionada, setMonedaSeleccionada] = useState('VES');
+  const [saldoInicial, setSaldoInicial] = useState('0.00');
+  
+  const [erroresForm, setErroresForm] = useState<{ [key: string]: string }>({});
+
+  const cargarDatos = async () => {
     setCargando(true);
-
+    setErrorGeneral(null);
     try {
-      const res = await verificarConexion();
-      setDatos(res);
-      setConectado(true);
+      const [listaMonedas, respuestaCuentas] = await Promise.all([
+        obtenerMonedas(),
+        obtenerCuentas()
+      ]);
+
+      setMonedas(listaMonedas);
+      if (listaMonedas.length > 0 && !monedaSeleccionada) {
+        setMonedaSeleccionada(listaMonedas[0].codigo);
+      }
+      setCuentas(respuestaCuentas.cuentas);
+      setSubtotales(respuestaCuentas.subtotales);
     } catch (err: any) {
-      setConectado(false);
-      setError(err?.message || 'Error al conectar con el servidor');
+      setErrorGeneral('No se pudo cargar la información de las cuentas.');
     } finally {
       setCargando(false);
     }
   };
 
+  useEffect(() => {
+    cargarDatos();
+  }, []);
+
+  const handleCrearCuenta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErroresForm({});
+
+    try {
+      await crearCuenta({
+        nombre: nombre.trim(),
+        tipo,
+        moneda: monedaSeleccionada,
+        saldo_inicial: saldoInicial,
+      });
+
+      setNombre('');
+      setSaldoInicial('0.00');
+      setMostrarModal(false);
+      await cargarDatos();
+    } catch (err: any) {
+      if (err && typeof err === 'object' && err.campo) {
+        setErroresForm({ [err.campo]: err.mensaje || 'Error en el campo' });
+      } else {
+        setErroresForm({ general: err?.toString() || 'Ocurrió un error al crear la cuenta' });
+      }
+    }
+  };
+
+  const obtenerColorPorTipo = (tipo: string) => {
+    switch (tipo) {
+      case 'efectivo': return 'bg-emerald-500';
+      case 'banco': return 'bg-blue-600';
+      case 'billetera digital': return 'bg-amber-500';
+      default: return 'bg-slate-500';
+    }
+  };
+
   return (
-    <main className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-6">
-      <div className="bg-slate-800 border border-slate-700 rounded-xl p-8 max-w-md w-full shadow-lg flex flex-col items-center justify-center text-center">
-
-        {/* Estado durante la carga o tras completar */}
-        {cargando && (
-          <div className="w-full flex justify-center mb-6">
-            <span className="text-xl font-bold tracking-wide text-amber-400 animate-pulse">
-              Probando conexión...
-            </span>
+    <main className="h-screen bg-slate-100 text-slate-800 p-6 md:p-10 flex flex-col items-center overflow-hidden">
+      <div className="max-w-2xl w-full h-full flex flex-col">
+        
+        {/* Encabezado */}
+        <div className="flex justify-between items-start mb-4 shrink-0">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Mis Cuentas</h1>
           </div>
-        )}
-
-        {!cargando && conectado !== null && (
-          <div className="w-full flex justify-center mb-6">
-            <span
-              className={`text-xl font-bold tracking-wide transition-colors duration-300 ${
-                conectado ? 'text-emerald-400' : 'text-rose-400'
-              }`}
-            >
-              {conectado ? 'Conectado' : 'Desconectado'}
-            </span>
-          </div>
-        )}
-
-        {/* Botón de Verificación Centrado (Se oculta durante la carga) */}
-        {!cargando && (
           <button
-            onClick={handleVerificarConexion}
-            className="w-full font-medium py-3 rounded-lg transition duration-200 bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-900/20"
+            onClick={() => { setErroresForm({}); setMostrarModal(true); }}
+            className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer"
           >
-            Verificar conexión con el servidor
+            <span className="text-lg leading-none">+</span> Nueva cuenta
           </button>
+        </div>
+
+        {errorGeneral && (
+          <div className="bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-xl text-sm mb-4 text-center shadow-sm shrink-0">
+            {errorGeneral}
+          </div>
         )}
 
-        {/* Resultados del Ping */}
-        {datos && (
-          <div className="w-full space-y-3 bg-slate-900 p-4 rounded-lg border border-slate-700 text-sm text-left mt-6">
-            <div className="flex justify-between">
-              <span className="text-slate-400">Estado:</span>
-              <span className="text-emerald-400 font-semibold">{datos.estado}</span>
+        {/* Contenido Principal */}
+        {cargando ? (
+          <div className="text-center py-12 text-slate-400 animate-pulse">Cargando cuentas...</div>
+        ) : cuentas.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center flex flex-col items-center justify-center space-y-4 shadow-sm my-auto">
+            <p className="text-slate-500 text-base">Todavía no hay cuentas registradas</p>
+          </div>
+        ) : (
+          <div className="flex flex-col h-full overflow-hidden space-y-4 pb-4">
+            
+            {/* Lista de cuentas */}
+            <div className="overflow-y-auto pr-2 space-y-4 flex-1">
+              {cuentas.map((cta, index) => {
+                const monObj = monedas.find((m) => m.codigo === cta.moneda);
+                const simbolo = monObj ? monObj.simbolo : cta.moneda;
+                const colorClase = obtenerColorPorTipo(cta.tipo);
+
+                return (
+                  <div 
+                    key={cta.id || index} 
+                    className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm relative overflow-hidden flex flex-col justify-between shrink-0"
+                  >
+                    <div className={`absolute left-0 top-0 bottom-0 w-2 ${colorClase}`} />
+
+                    <div className="pl-2">
+                      <div className="flex justify-between items-start mb-3">
+                        <div>
+                          <h3 className="font-bold text-lg text-slate-900">{cta.nombre}</h3>
+                          <span className="text-xs font-medium text-slate-600 capitalize">{cta.tipo}</span>
+                        </div>
+                      </div>
+
+                      <div className="mt-2">
+                        <span className="text-2xl font-bold text-slate-900 block">
+                          {simbolo} {cta.saldo}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Mensaje:</span>
-              <span className="text-slate-200">{datos.mensaje}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Versión:</span>
-              <span className="text-slate-200">{datos.version}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Timestamp:</span>
-              <span className="text-slate-200">{datos.timestamp}</span>
-            </div>
-            {datos.latencia_ms !== undefined && (
-              <div className="flex justify-between border-t border-slate-800 pt-2 mt-2">
-                <span className="text-slate-400">Latencia:</span>
-                <span className="text-amber-400 font-medium">
-                  {datos.latencia_ms} ms
-                </span>
+
+            {/* Resumen Global de Subtotales */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm shrink-0">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-3">
+                Resumen Global de Subtotales por Moneda
+              </h3>
+              <div className="space-y-2 text-sm text-slate-700">
+                {subtotales.map((sub, idx) => {
+                  const monObj = monedas.find((m) => m.codigo === sub.moneda);
+                  const simbolo = monObj ? monObj.simbolo : sub.moneda;
+                  const nombreMoneda = monObj ? monObj.nombre : sub.moneda;
+
+                  return (
+                    <div key={idx} className="flex justify-between py-1 border-b border-slate-100 last:border-0">
+                      <span className="text-slate-600">{nombreMoneda} ({sub.moneda}):</span>
+                      <span className="font-semibold text-slate-900">
+                        {simbolo} {sub.total}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
-            )}
+            </div>
+
           </div>
         )}
 
-        {/* Muestra de Error */}
-        {error && (
-          <div className="w-full bg-rose-950/50 border border-rose-500/50 text-rose-200 p-4 rounded-lg text-sm text-center mt-6">
-            {error}
+        {/* Modal de Creación */}
+        {mostrarModal && (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-md w-full shadow-xl">
+              <h2 className="text-xl font-bold mb-4 text-slate-900">Crear Nueva Cuenta</h2>
+
+              {erroresForm.general && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-xl text-sm mb-4">
+                  {erroresForm.general}
+                </div>
+              )}
+
+              <form onSubmit={handleCrearCuenta} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 mb-1">Nombre</label>
+                  <input
+                    type="text"
+                    value={nombre}
+                    onChange={(e) => setNombre(e.target.value)}
+                    placeholder="Ej. Cartera, Cuenta nómina"
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 text-slate-900 text-sm focus:outline-none transition ${
+                      erroresForm.nombre ? 'border-rose-500 bg-rose-50/30' : 'border-slate-300 focus:border-blue-500 focus:bg-white'
+                    }`}
+                  />
+                  {erroresForm.nombre && (
+                    <span className="text-xs text-rose-600 mt-1 block font-medium">{erroresForm.nombre}</span>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 mb-1">Tipo</label>
+                  <select
+                    value={tipo}
+                    onChange={(e) => setTipo(e.target.value as any)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-slate-900 text-sm focus:outline-none focus:border-blue-500 focus:bg-white transition"
+                  >
+                    <option value="efectivo">Efectivo</option>
+                    <option value="banco">Banco</option>
+                    <option value="billetera digital">Billetera digital</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 mb-1">Moneda</label>
+                  <select
+                    value={monedaSeleccionada}
+                    onChange={(e) => setMonedaSeleccionada(e.target.value)}
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 text-slate-900 text-sm focus:outline-none transition ${
+                      erroresForm.moneda ? 'border-rose-500 bg-rose-50/30' : 'border-slate-300 focus:border-blue-500 focus:bg-white'
+                    }`}
+                  >
+                    {monedas.map((m) => (
+                      <option key={m.codigo} value={m.codigo}>
+                        {m.nombre} ({m.codigo})
+                      </option>
+                    ))}
+                  </select>
+                  {erroresForm.moneda && (
+                    <span className="text-xs text-rose-600 mt-1 block font-medium">{erroresForm.moneda}</span>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 mb-1">Saldo inicial</label>
+                  <input
+                    type="text"
+                    value={saldoInicial}
+                    onChange={(e) => setSaldoInicial(e.target.value)}
+                    placeholder="0.00"
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 text-slate-900 text-sm focus:outline-none transition ${
+                      erroresForm.saldo_inicial ? 'border-rose-500 bg-rose-50/30' : 'border-slate-300 focus:border-blue-500 focus:bg-white'
+                    }`}
+                  />
+                  {erroresForm.saldo_inicial && (
+                    <span className="text-xs text-rose-600 mt-1 block font-medium">{erroresForm.saldo_inicial}</span>
+                  )}
+                </div>
+
+                <div className="flex justify-end space-x-3 pt-4 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setMostrarModal(false)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-medium transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-medium transition shadow-sm shadow-blue-500/20 cursor-pointer"
+                  >
+                    Guardar
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
+
       </div>
     </main>
   );

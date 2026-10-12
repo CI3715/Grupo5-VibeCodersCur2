@@ -1,30 +1,87 @@
 import { invoke } from '@tauri-apps/api/core';
-import { PingResponse } from '../types/ping';
 
-export async function verificarConexion(): Promise<PingResponse> {
-  const inicio = performance.now();
+export interface Moneda {
+  codigo: string;
+  nombre: string;
+  simbolo: string;
+  decimales: number;
+}
 
-  // Si estamos en entorno web normal (Modo Simulación)
-  if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) {
-    await new Promise((resolve) => setTimeout(resolve, 800)); // Simula retardo de red
+export interface Cuenta {
+  id?: number;
+  nombre: string;
+  tipo: 'efectivo' | 'banco' | 'billetera digital';
+  moneda: string;
+  saldo: string; 
+}
 
-    // --- SIMULACIÓN DE ERROR DE CONEXIÓN ---
-    const simularError = true; 
+export interface Subtotal {
+  moneda: string;
+  total: string;
+}
 
-    if (simularError) {
-      throw new Error('No se pudo establecer comunicación con el servidor backend (ERR_CONNECTION_REFUSED)');
-    }
+export interface ListarCuentasResponse {
+  cuentas: Cuenta[];
+  subtotales: Subtotal[];
+}
 
-    const fin = performance.now();
+export interface CrearCuentaRequest {
+  nombre: string;
+  tipo: 'efectivo' | 'banco' | 'billetera digital';
+  moneda: string;
+  saldo_inicial: string;
+}
+
+// Bandera para forzar simulación web si se desea probar sin backend
+const FORZAR_SIMULACION = true;
+
+export async function obtenerMonedas(): Promise<Moneda[]> {
+  const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
+
+  if (!isTauri) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return [
+      { codigo: 'VES', nombre: 'Bolívar', simbolo: 'Bs.', decimales: 2 },
+      { codigo: 'USD', nombre: 'Dólar estadounidense', simbolo: '$', decimales: 2 },
+      { codigo: 'EUR', nombre: 'Euro', simbolo: '€', decimales: 2 },
+      { codigo: 'USDT', nombre: 'Tether (dólar digital)', simbolo: 'USDT', decimales: 2 },
+    ];
+  }
+
+  return await invoke<Moneda[]>('listar_monedas');
+}
+
+export async function obtenerCuentas(): Promise<ListarCuentasResponse> {
+  const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
+
+  if (!isTauri) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
     return {
-      estado: 'ok',
-      mensaje: 'Servidor Cuentas Claras activo (Modo Simulación)',
-      version: '0.1.0',
-      timestamp: new Date().toISOString(),
-      latencia_ms: Math.round(fin - inicio),
+      cuentas: [
+        { id: 1, nombre: 'Cartera', tipo: 'efectivo', moneda: 'VES', saldo: '1.250,50' },
+        { id: 2, nombre: 'Cuenta nómina', tipo: 'banco', moneda: 'USD', saldo: '300,00' },
+      ],
+      subtotales: [
+        { moneda: 'VES', total: '1.250,50' },
+        { moneda: 'USD', total: '300,00' },
+      ],
     };
   }
 
-  // Llamada real con Tauri
-  return await invoke<PingResponse>('ping_servidor');
+  return await invoke<ListarCuentasResponse>('listar_cuentas');
+}
+
+export async function crearCuenta(data: CrearCuentaRequest): Promise<any> {
+  const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
+
+  if (!isTauri) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    // Simulación de validación de error si el nombre está vacio o duplicado para pruebas locales
+    if (!data.nombre.trim()) {
+      throw { campo: 'nombre', mensaje: 'El nombre de la cuenta es obligatorio.' };
+    }
+    return { ok: true };
+  }
+
+  return await invoke('crear_cuenta', data);
 }
