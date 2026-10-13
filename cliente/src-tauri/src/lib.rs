@@ -8,7 +8,14 @@ mod commands;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![commands::ping::ping_servidor])
+        // TEMPORAL: estado en memoria de las cuentas hasta tener los casos de uso.
+        .manage(commands::cuentas::AlmacenTemporal::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::ping::ping_servidor,
+            commands::cuentas::listar_monedas,
+            commands::cuentas::listar_cuentas,
+            commands::cuentas::crear_cuenta,
+        ])
         .setup(|app| {
             // Logs en consola solo en desarrollo (`npm run tauri dev`).
             if cfg!(debug_assertions) {
