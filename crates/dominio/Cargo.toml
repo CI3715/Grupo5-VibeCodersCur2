@@ -6,3 +6,13 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+rust_decimal.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest = "1.12"
+rust_decimal_macros = "1.40"
+
+# RNF-08: ningún cálculo de dinero usa coma flotante binaria.
+[lints.clippy]
+float_arithmetic = "deny"

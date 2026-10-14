@@ -19,3 +19,8 @@ members = [
 [workspace.package]
 edition = "2024"
 rust-version = "1.90"
+
+# Versiones compartidas: cada crate las usa con `<nombre>.workspace = true`.
+[workspace.dependencies]
+rust_decimal = "1.43"
+thiserror = "2.0"
