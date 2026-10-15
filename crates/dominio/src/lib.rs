@@ -4,3 +4,4 @@
 //! No depende de base de datos, red, interfaz ni framework (RNF-13).
 
 pub mod cambio;
+pub mod libro;

@@ -23,4 +23,6 @@ rust-version = "1.90"
 # Versiones compartidas: cada crate las usa con `<nombre>.workspace = true`.
 [workspace.dependencies]
 rust_decimal = "1.43"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 thiserror = "2.0"
