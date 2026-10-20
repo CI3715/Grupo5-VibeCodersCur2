@@ -3,4 +3,9 @@
 #![allow(dead_code)] // Aún no implementa el trait de repositorio de `aplicacion`; nada lo usa todavía fuera de los tests.
 
 pub mod cuentas;
+pub mod generador_ids_uuid;
+pub mod reloj_sistema;
 pub mod sqlite_eventos;
+
+pub use generador_ids_uuid::GeneradorIdsUuid;
+pub use reloj_sistema::RelojSistema;
