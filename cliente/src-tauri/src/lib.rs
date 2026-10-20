@@ -1,4 +1,7 @@
 mod commands;
+// Almacén de eventos SQLite (Entrega 2). Todavía no lo usa ningún comando;
+// se conectará cuando exista la raíz de composición y el crate dominio/aplicacion.
+mod sqlite_eventos;
 
 /// Punto de entrada de la aplicación Tauri: configura y abre la ventana
 /// principal definida en `tauri.conf.json`.
