@@ -29,8 +29,3 @@ reqwest = { version = "0.13", default-features = false }
 dominio = { path = "../../crates/dominio" }
 aplicacion = { path = "../../crates/aplicacion" }
 infraestructura = { path = "../../crates/infraestructura" }
-rusqlite = { version = "0.32", features = ["bundled"] }
-thiserror = "1"
-
-[dev-dependencies]
-tempfile = "3"
