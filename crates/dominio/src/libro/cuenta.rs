@@ -59,7 +59,8 @@ pub struct Cuenta {
 
 impl Cuenta {
     /// Valida y crea la cuenta. El saldo inicial va como texto ("10.00") y
-    /// puede ser cero o negativo (ej. tarjeta con deuda).
+    /// puede ser cero, pero no negativo (un saldo negativo solo puede surgir
+    /// después, por un gasto que deje la cuenta en deuda — eso es aparte).
     /// El nombre repetido lo revisa el caso de uso con `tiene_nombre`.
     pub fn crear(
         id: IdCuenta,
@@ -74,6 +75,9 @@ impl Cuenta {
         }
         let saldo_inicial =
             Monto::desde_texto(saldo_inicial, moneda).map_err(ErrorCuenta::SaldoInicialInvalido)?;
+        if saldo_inicial.cantidad().is_sign_negative() {
+            return Err(ErrorCuenta::SaldoInicialNegativo);
+        }
 
         Ok(Cuenta {
             id,
@@ -214,15 +218,16 @@ mod tests {
     }
 
     #[test]
-    fn acepta_saldo_inicial_cero_o_negativo() {
+    fn acepta_cero_y_rechaza_saldo_inicial_negativo() {
         assert_eq!(
             crear("A", "0").unwrap().saldo().cantidad().to_string(),
             "0.00"
         );
-        assert_eq!(
-            crear("B", "-50.25").unwrap().saldo().cantidad().to_string(),
-            "-50.25"
-        );
+
+        let error = crear("B", "-50.25").unwrap_err();
+
+        assert_eq!(error, ErrorCuenta::SaldoInicialNegativo);
+        assert_eq!(error.campo(), "saldo_inicial");
     }
 
     #[test]
