@@ -25,6 +25,16 @@ export default function Home() {
   const [saldoInicial, setSaldoInicial] = useState('0.00');
   
   const [erroresForm, setErroresForm] = useState<{ [key: string]: string }>({});
+  
+  // Función para dar formato local al monto (separadores de miles y decimales)
+  const formatearMonto = (valor: string | number) => {
+    const numero = typeof valor === 'string' ? parseFloat(valor.replace(',', '.')) : valor;
+    if (isNaN(numero)) return valor;
+    return numero.toLocaleString('es-VE', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  };
 
   const cargarDatos = async () => {
     setCargando(true);
@@ -111,10 +121,22 @@ export default function Home() {
 
         {/* Contenido Principal */}
         {cargando ? (
-          <div className="text-center py-12 text-slate-400 animate-pulse">Cargando cuentas...</div>
+          <div className="flex-1 flex items-center justify-center text-center text-slate-400 text-lg animate-pulse">
+    Cargando cuentas...
+  </div>
         ) : cuentas.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center flex flex-col items-center justify-center space-y-4 shadow-sm my-auto">
-            <p className="text-slate-500 text-base">Todavía no hay cuentas registradas</p>
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-12 text-center flex flex-col items-center justify-center space-y-4 shadow-sm my-auto flex-1">
+            <div className="w-14 h-14 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 text-xl mb-1">
+              📂
+            </div>
+            
+            <div>
+              <h3 className="font-bold text-slate-900 text-lg mb-1">No hay cuentas registradas</h3>
+              <p className="text-slate-500 text-sm max-w-xs mx-auto">
+                Crea tu primera cuenta para empezar a registrar tus movimientos.
+              </p>
+            </div>
+
           </div>
         ) : (
           <div className="flex flex-col h-full overflow-hidden space-y-4 pb-4">
@@ -143,7 +165,7 @@ export default function Home() {
 
                       <div className="mt-2">
                         <span className="text-2xl font-bold text-slate-900 block">
-                          {simbolo} {cta.saldo}
+                          {simbolo} {formatearMonto(cta.saldo)}
                         </span>
                       </div>
                     </div>
@@ -167,7 +189,7 @@ export default function Home() {
                     <div key={idx} className="flex justify-between py-1 border-b border-slate-100 last:border-0">
                       <span className="text-slate-600">{nombreMoneda} ({sub.moneda}):</span>
                       <span className="font-semibold text-slate-900">
-                        {simbolo} {sub.total}
+                        {simbolo} {formatearMonto(sub.total)}
                       </span>
                     </div>
                   );

@@ -33,7 +33,7 @@ export interface CrearCuentaRequest {
 }
 
 // Bandera para forzar simulación web si se desea probar sin backend
-const FORZAR_SIMULACION = true;
+const FORZAR_SIMULACION = false;
 
 export async function obtenerMonedas(): Promise<Moneda[]> {
   const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
@@ -57,14 +57,8 @@ export async function obtenerCuentas(): Promise<ListarCuentasResponse> {
   if (!isTauri) {
     await new Promise((resolve) => setTimeout(resolve, 400));
     return {
-      cuentas: [
-        { id: 1, nombre: 'Cartera', tipo: 'efectivo', moneda: 'VES', saldo: '1.250,50' },
-        { id: 2, nombre: 'Cuenta nómina', tipo: 'banco', moneda: 'USD', saldo: '300,00' },
-      ],
-      subtotales: [
-        { moneda: 'VES', total: '1.250,50' },
-        { moneda: 'USD', total: '300,00' },
-      ],
+      cuentas: [],
+      subtotales: [],
     };
   }
 
