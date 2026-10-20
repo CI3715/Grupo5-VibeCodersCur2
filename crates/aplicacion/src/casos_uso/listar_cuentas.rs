@@ -1,0 +1,197 @@
+use crate::puertos::AlmacenEventos;
+
+use dominio::cambio::{ErrorMonto, Monto, catalogo_de_fabrica};
+use dominio::libro::{Cuenta, ErrorCuenta};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CuentaListada {
+    pub id: String,
+    pub nombre: String,
+    pub tipo: String,
+    pub moneda: String,
+    pub saldo: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtotalMoneda {
+    pub moneda: String,
+    pub total: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultadoListarCuentas {
+    pub cuentas: Vec<CuentaListada>,
+    pub subtotales: Vec<SubtotalMoneda>,
+}
+
+#[derive(Debug)]
+pub enum ErrorListarCuentas<E> {
+    Almacen(E),
+    Cuenta(ErrorCuenta),
+    Monto(ErrorMonto),
+}
+
+pub struct ListarCuentas<'a, A>
+where
+    A: AlmacenEventos,
+{
+    almacen: &'a A,
+}
+
+impl<'a, A> ListarCuentas<'a, A>
+where
+    A: AlmacenEventos,
+{
+    pub fn nuevo(almacen: &'a A) -> Self {
+        Self { almacen }
+    }
+
+    pub fn ejecutar(&self) -> Result<ResultadoListarCuentas, ErrorListarCuentas<A::Error>> {
+        // Recupera los eventos guardados.
+        let eventos = self.almacen.listar().map_err(ErrorListarCuentas::Almacen)?;
+
+        let catalogo = catalogo_de_fabrica();
+
+        // Reconstruye las cuentas a partir de los eventos CuentaCreada.
+        let cuentas: Vec<Cuenta> = eventos
+            .iter()
+            .map(|evento| {
+                Cuenta::desde_evento(&evento.datos, &catalogo).map_err(ErrorListarCuentas::Cuenta)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // Calcula subtotales por moneda.
+        // Nunca se suman montos de monedas diferentes.
+        let mut subtotales: Vec<(String, Monto)> = Vec::new();
+
+        for cuenta in &cuentas {
+            let saldo = cuenta.saldo();
+            let codigo = saldo.moneda().codigo().to_string();
+
+            if let Some((_, total)) = subtotales.iter_mut().find(|(moneda, _)| moneda == &codigo) {
+                *total = total.sumar(&saldo).map_err(ErrorListarCuentas::Monto)?;
+            } else {
+                subtotales.push((codigo, saldo));
+            }
+        }
+
+        // Convierte las cuentas del dominio al formato que necesita
+        // la capa exterior / interfaz.
+        let cuentas = cuentas
+            .into_iter()
+            .map(|cuenta| CuentaListada {
+                id: cuenta.id().valor().to_string(),
+                nombre: cuenta.nombre().to_string(),
+                tipo: cuenta.tipo().codigo().to_string(),
+                moneda: cuenta.moneda().codigo().to_string(),
+                saldo: cuenta.saldo().cantidad().to_string(),
+            })
+            .collect();
+
+        // Los montos salen como String para no convertir dinero a f32/f64.
+        let subtotales = subtotales
+            .into_iter()
+            .map(|(moneda, total)| SubtotalMoneda {
+                moneda,
+                total: total.cantidad().to_string(),
+            })
+            .collect();
+
+        Ok(ResultadoListarCuentas {
+            cuentas,
+            subtotales,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::fakes::AlmacenEventosMemoria;
+    use crate::puertos::{AlmacenEventos, EventoLibro};
+
+    use dominio::libro::{CuentaCreada, TipoCuenta};
+
+    fn evento(
+        id_evento: &str,
+        id_cuenta: &str,
+        nombre: &str,
+        moneda: &str,
+        saldo: &str,
+    ) -> EventoLibro {
+        EventoLibro {
+            id: id_evento.to_string(),
+            momento: "2026-10-18T12:00:00Z".to_string(),
+            dispositivo_origen: "dispositivo-test".to_string(),
+            datos: CuentaCreada {
+                cuenta_id: id_cuenta.to_string(),
+                nombre: nombre.to_string(),
+                tipo: TipoCuenta::Banco,
+                moneda: moneda.to_string(),
+                saldo_inicial: saldo.to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn lista_cuentas_y_calcula_subtotales_por_moneda() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        almacen
+            .guardar(evento("evento-1", "cuenta-1", "Banco USD", "USD", "100.00"))
+            .unwrap();
+
+        almacen
+            .guardar(evento(
+                "evento-2",
+                "cuenta-2",
+                "Efectivo USD",
+                "USD",
+                "50.00",
+            ))
+            .unwrap();
+
+        almacen
+            .guardar(evento(
+                "evento-3",
+                "cuenta-3",
+                "Efectivo VES",
+                "VES",
+                "200.00",
+            ))
+            .unwrap();
+
+        let caso_uso = ListarCuentas::nuevo(&almacen);
+
+        let resultado = caso_uso.ejecutar().unwrap();
+
+        assert_eq!(resultado.cuentas.len(), 3);
+
+        assert_eq!(
+            resultado.subtotales,
+            vec![
+                SubtotalMoneda {
+                    moneda: "USD".to_string(),
+                    total: "150.00".to_string(),
+                },
+                SubtotalMoneda {
+                    moneda: "VES".to_string(),
+                    total: "200.00".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn devuelve_lista_vacia_si_no_hay_cuentas() {
+        let almacen = AlmacenEventosMemoria::nuevo();
+
+        let caso_uso = ListarCuentas::nuevo(&almacen);
+
+        let resultado = caso_uso.ejecutar().unwrap();
+
+        assert!(resultado.cuentas.is_empty());
+        assert!(resultado.subtotales.is_empty());
+    }
+}
