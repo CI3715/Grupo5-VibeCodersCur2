@@ -1,0 +1,28 @@
+# Workspace de Cargo de Cuentas Claras.
+#
+# Las dependencias entre crates apuntan siempre hacia adentro:
+#   app (cliente/src-tauri) -> infraestructura -> aplicacion -> dominio
+# `dominio` no depende de ningún otro crate del proyecto, ni de base de datos,
+# red, interfaz o framework (RNF-13).
+#
+# El servidor es un miembro aparte: no depende de los crates de la app.
+[workspace]
+resolver = "3"
+members = [
+    "crates/dominio",
+    "crates/aplicacion",
+    "crates/infraestructura",
+    "cliente/src-tauri",
+    "servidor",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.90"
+
+# Versiones compartidas: cada crate las usa con `<nombre>.workspace = true`.
+[workspace.dependencies]
+rust_decimal = "1.43"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"

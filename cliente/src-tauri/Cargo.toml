@@ -26,6 +26,9 @@ log = "0.4"
 tauri = { version = "2.12.1", features = [] }
 tauri-plugin-log = "2"
 reqwest = { version = "0.13", default-features = false }
+dominio = { path = "../../crates/dominio" }
+aplicacion = { path = "../../crates/aplicacion" }
+infraestructura = { path = "../../crates/infraestructura" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 thiserror = "1"
 

@@ -1,0 +1,10 @@
+[package]
+name = "infraestructura"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+dominio = { path = "../dominio" }
+aplicacion = { path = "../aplicacion" }
