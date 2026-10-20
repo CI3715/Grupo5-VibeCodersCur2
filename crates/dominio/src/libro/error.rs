@@ -15,6 +15,8 @@ pub enum ErrorCuenta {
     MonedaDesconocida { codigo: String },
     #[error("{0}")]
     SaldoInicialInvalido(#[source] ErrorMonto),
+    #[error("El saldo inicial no puede ser negativo.")]
+    SaldoInicialNegativo,
 }
 
 impl ErrorCuenta {
@@ -23,7 +25,9 @@ impl ErrorCuenta {
             ErrorCuenta::NombreVacio | ErrorCuenta::NombreRepetido { .. } => "nombre",
             ErrorCuenta::TipoDesconocido { .. } => "tipo",
             ErrorCuenta::MonedaDesconocida { .. } => "moneda",
-            ErrorCuenta::SaldoInicialInvalido(_) => "saldo_inicial",
+            ErrorCuenta::SaldoInicialInvalido(_) | ErrorCuenta::SaldoInicialNegativo => {
+                "saldo_inicial"
+            }
         }
     }
 }
@@ -58,6 +62,7 @@ mod tests {
                 ErrorCuenta::SaldoInicialInvalido(ErrorMonto::Desbordamiento),
                 "saldo_inicial",
             ),
+            (ErrorCuenta::SaldoInicialNegativo, "saldo_inicial"),
         ];
 
         for (error, campo) in casos {
