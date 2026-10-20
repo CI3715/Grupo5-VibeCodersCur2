@@ -1,5 +1,20 @@
 # Grupo5-VibeCodersCur2
 
+## Estructura del repositorio
+
+El código Rust vive en un workspace de Cargo en la raíz ([ADR 0001](docs/adr/0001-organizacion-del-repositorio.md)):
+
+```
+crates/dominio/          tipos y reglas del negocio (Moneda, Monto, Cuenta)
+crates/aplicacion/       casos de uso y puertos
+crates/infraestructura/  implementaciones reales de los puertos (SQLite, reloj, UUID)
+cliente/src-tauri/       app de escritorio: comandos Tauri y raíz de composición
+cliente/src/             interfaz Next.js
+servidor/                servidor Axum
+```
+
+Las dependencias apuntan hacia adentro: `app → infraestructura → aplicacion → dominio`. Hay un solo `Cargo.lock` y una sola carpeta `target/`, ambos en la raíz.
+
 ## Servidor
 
 Esta sección describe cómo instalar y ejecutar el servidor Rust del proyecto.

@@ -1,0 +1,20 @@
+[package]
+name = "dominio"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rust_decimal.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest = "1.12"
+rust_decimal_macros = "1.40"
+serde_json.workspace = true
+
+# RNF-08: ningún cálculo de dinero usa coma flotante binaria.
+[lints.clippy]
+float_arithmetic = "deny"
