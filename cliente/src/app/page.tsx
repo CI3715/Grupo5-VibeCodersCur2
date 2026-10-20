@@ -20,20 +20,22 @@ export default function Home() {
   // Estado del modal de creación de cuenta
   const [mostrarModal, setMostrarModal] = useState(false);
   const [nombre, setNombre] = useState('');
-  const [tipo, setTipo] = useState<'efectivo' | 'banco' | 'billetera digital'>('efectivo');
+  const [tipo, setTipo] = useState<'efectivo' | 'banco' | 'billetera' | 'tarjeta'>('efectivo');
   const [monedaSeleccionada, setMonedaSeleccionada] = useState('VES');
   const [saldoInicial, setSaldoInicial] = useState('0.00');
   
   const [erroresForm, setErroresForm] = useState<{ [key: string]: string }>({});
   
-  // Función para dar formato local al monto (separadores de miles y decimales)
-  const formatearMonto = (valor: string | number) => {
-    const numero = typeof valor === 'string' ? parseFloat(valor.replace(',', '.')) : valor;
-    if (isNaN(numero)) return valor;
-    return numero.toLocaleString('es-VE', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
+  // Función para dar formato local sobre el texto sin perder precisión con parseFloat
+  const formatearMonto = (valor: string | number): string => {
+    const str = String(valor ?? '').trim();
+    if (!str) return '0,00';
+
+    const [enteraRaw, decimalRaw = ''] = str.split('.');
+    const enteraFormateada = enteraRaw.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const decimalFormateada = (decimalRaw + '00').slice(0, 2);
+
+    return `${enteraFormateada},${decimalFormateada}`;
   };
 
   const cargarDatos = async () => {
@@ -91,7 +93,8 @@ export default function Home() {
     switch (tipo) {
       case 'efectivo': return 'bg-emerald-500';
       case 'banco': return 'bg-blue-600';
-      case 'billetera digital': return 'bg-amber-500';
+      case 'billetera': return 'bg-amber-500';
+      case 'tarjeta': return 'bg-purple-600';
       default: return 'bg-slate-500';
     }
   };
@@ -122,8 +125,8 @@ export default function Home() {
         {/* Contenido Principal */}
         {cargando ? (
           <div className="flex-1 flex items-center justify-center text-center text-slate-400 text-lg animate-pulse">
-    Cargando cuentas...
-  </div>
+            Cargando cuentas...
+          </div>
         ) : cuentas.length === 0 ? (
           <div className="bg-white border border-slate-200/80 rounded-2xl p-12 text-center flex flex-col items-center justify-center space-y-4 shadow-sm my-auto flex-1">
             <div className="w-14 h-14 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 text-xl mb-1">
@@ -136,7 +139,6 @@ export default function Home() {
                 Crea tu primera cuenta para empezar a registrar tus movimientos.
               </p>
             </div>
-
           </div>
         ) : (
           <div className="flex flex-col h-full overflow-hidden space-y-4 pb-4">
@@ -159,7 +161,9 @@ export default function Home() {
                       <div className="flex justify-between items-start mb-3">
                         <div>
                           <h3 className="font-bold text-lg text-slate-900">{cta.nombre}</h3>
-                          <span className="text-xs font-medium text-slate-600 capitalize">{cta.tipo}</span>
+                          <span className="text-xs font-medium text-slate-600 capitalize">
+                            {cta.tipo === 'billetera' ? 'Billetera digital' : cta.tipo}
+                          </span>
                         </div>
                       </div>
 
@@ -234,12 +238,18 @@ export default function Home() {
                   <select
                     value={tipo}
                     onChange={(e) => setTipo(e.target.value as any)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-slate-900 text-sm focus:outline-none focus:border-blue-500 focus:bg-white transition"
+                    className={`w-full bg-slate-50 border rounded-xl p-2.5 text-slate-900 text-sm focus:outline-none transition ${
+                      erroresForm.tipo ? 'border-rose-500 bg-rose-50/30' : 'border-slate-300 focus:border-blue-500 focus:bg-white'
+                    }`}
                   >
                     <option value="efectivo">Efectivo</option>
                     <option value="banco">Banco</option>
-                    <option value="billetera digital">Billetera digital</option>
+                    <option value="billetera">Billetera digital</option>
+                    <option value="tarjeta">Tarjeta</option>
                   </select>
+                  {erroresForm.tipo && (
+                    <span className="text-xs text-rose-600 mt-1 block font-medium">{erroresForm.tipo}</span>
+                  )}
                 </div>
 
                 <div>

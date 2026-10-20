@@ -8,9 +8,9 @@ export interface Moneda {
 }
 
 export interface Cuenta {
-  id?: number;
+  id?: string;
   nombre: string;
-  tipo: 'efectivo' | 'banco' | 'billetera digital';
+  tipo: 'efectivo' | 'banco' | 'billetera' | 'tarjeta';
   moneda: string;
   saldo: string; 
 }
@@ -27,7 +27,7 @@ export interface ListarCuentasResponse {
 
 export interface CrearCuentaRequest {
   nombre: string;
-  tipo: 'efectivo' | 'banco' | 'billetera digital';
+  tipo: 'efectivo' | 'banco' | 'billetera' | 'tarjeta';
   moneda: string;
   saldo_inicial: string;
 }
@@ -70,7 +70,7 @@ export async function crearCuenta(data: CrearCuentaRequest): Promise<any> {
 
   if (!isTauri) {
     await new Promise((resolve) => setTimeout(resolve, 400));
-    // Simulación de validación de error si el nombre está vacio o duplicado para pruebas locales
+    // Simulación de validación de error si el nombre está vacío para pruebas locales
     if (!data.nombre.trim()) {
       throw { campo: 'nombre', mensaje: 'El nombre de la cuenta es obligatorio.' };
     }
