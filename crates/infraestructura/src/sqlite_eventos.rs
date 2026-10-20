@@ -1,16 +1,15 @@
 //! Almacén de eventos genérico sobre SQLite embebido (sin red, 100% local).
 //!
-//! Este módulo es intencionalmente independiente de los tipos de dominio
-//! (`Cuenta`, `Moneda`, etc.): solo conoce la forma genérica de un evento
-//! (id, tipo, fecha, dispositivo, datos como JSON en texto). Cuando el
-//! workspace de Cargo y el crate `dominio` existan, este archivo se moverá
-//! a `infraestructura` y se conectará al trait de repositorio del crate
-//! `aplicacion`.
+//! Este módulo sigue sin conocer tipos de dominio concretos (`Cuenta`,
+//! `Moneda`, etc.): solo sabe la forma genérica de un evento (id, tipo,
+//! fecha, dispositivo, datos como JSON en texto). La conversión hacia y
+//! desde eventos reales del dominio (como `CuentaCreada`) vive en
+//! [`crate::cuentas`]. Falta todavía implementar el trait de repositorio
+//! del crate `aplicacion` sobre este almacén.
 //!
 //! Los eventos son inmutables: no hay forma de actualizarlos ni borrarlos,
 //! ni desde esta API ni directamente en SQLite (los triggers del esquema
 //! rechazan cualquier UPDATE/DELETE sobre la tabla `eventos`).
-#![allow(dead_code)] // Módulo aún no conectado a ningún comando Tauri; ver nota arriba.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -67,6 +66,9 @@ pub enum ErrorAlmacen {
         #[source]
         origen: std::io::Error,
     },
+
+    #[error("el evento no tiene el formato esperado: {0}")]
+    FormatoEvento(#[source] serde_json::Error),
 }
 
 /// Un evento ya guardado, tal como se lee de la base de datos.

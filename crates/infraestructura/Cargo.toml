@@ -8,3 +8,9 @@ publish = false
 [dependencies]
 dominio = { path = "../dominio" }
 aplicacion = { path = "../aplicacion" }
+serde_json.workspace = true
+thiserror.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"
