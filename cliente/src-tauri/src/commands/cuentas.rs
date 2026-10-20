@@ -1,19 +1,20 @@
 //! Comandos Tauri de cuentas: `listar_monedas`, `listar_cuentas` y `crear_cuenta`.
 //!
-//! Los tipos de este archivo son el contrato acordado con la interfaz
-//! (ver cliente/src/services). Los montos viajan siempre como texto
-//! ("1250.50") para no perder precisión; la UI solo los formatea.
-//!
-//! TEMPORAL: mientras no existan los crates `dominio` y `aplicacion`, los
-//! comandos usan `AlmacenTemporal`, un almacén en memoria con validaciones
-//! mínimas para poder probar la pantalla dentro de Tauri. Cuando estén los
-//! casos de uso (CrearCuenta, ListarCuentas, ListarMonedas), cada comando
-//! solo debe armar las piezas y llamarlos; este almacén se elimina.
+//! Cada comando solo toma las piezas ya armadas en la raíz de composición
+//! (`crate::composicion`) y llama al caso de uso del crate `aplicacion`.
+//! Los tipos `...Dto` de este archivo son el contrato con la interfaz: los
+//! montos viajan siempre como texto ("1250.50") y la UI solo los formatea.
 
-use std::sync::Mutex;
+use std::fmt::Debug;
 
+use aplicacion::casos_uso::{
+    CrearCuenta, ErrorCrearCuenta, ListarCuentas, ListarMonedas, SolicitudCrearCuenta,
+};
+use dominio::libro::Cuenta;
 use serde::Serialize;
 use tauri::State;
+
+use crate::composicion::Servicios;
 
 /// Moneda del catálogo, como la muestra el selector del formulario.
 #[derive(Debug, Clone, Serialize)]
@@ -46,8 +47,9 @@ pub struct ListadoCuentasDto {
     pub subtotales: Vec<SubtotalDto>,
 }
 
-/// Error de validación que la interfaz muestra junto al campo que falla.
-/// Llega al `catch` de `invoke` como `{ campo, mensaje }`.
+/// Error que la interfaz muestra junto al campo que falla. Llega al `catch`
+/// de `invoke` como `{ campo, mensaje }`. Los errores que no son de un campo
+/// (por ejemplo, de la base de datos) usan `campo: "general"`.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct ErrorCampoDto {
     pub campo: String,
@@ -55,22 +57,33 @@ pub struct ErrorCampoDto {
 }
 
 impl ErrorCampoDto {
-    fn new(campo: &str, mensaje: &str) -> Self {
+    /// Error inesperado: el detalle técnico va al log y la interfaz recibe un
+    /// mensaje sin trazas.
+    fn general(detalle: impl Debug, mensaje: &str) -> Self {
+        log::error!("{detalle:?}");
         Self {
-            campo: campo.to_string(),
+            campo: "general".to_string(),
             mensaje: mensaje.to_string(),
         }
     }
 }
 
 #[tauri::command]
-pub fn listar_monedas(almacen: State<'_, AlmacenTemporal>) -> Vec<MonedaDto> {
-    almacen.monedas()
+pub fn listar_monedas() -> Vec<MonedaDto> {
+    ListarMonedas::ejecutar()
+        .into_iter()
+        .map(|moneda| MonedaDto {
+            codigo: moneda.codigo,
+            nombre: moneda.nombre,
+            simbolo: moneda.simbolo,
+            decimales: moneda.decimales,
+        })
+        .collect()
 }
 
 #[tauri::command]
-pub fn listar_cuentas(almacen: State<'_, AlmacenTemporal>) -> ListadoCuentasDto {
-    almacen.listar()
+pub fn listar_cuentas(servicios: State<'_, Servicios>) -> Result<ListadoCuentasDto, ErrorCampoDto> {
+    listar(&servicios)
 }
 
 /// La interfaz envía los campos sueltos: `invoke('crear_cuenta', { nombre, tipo,
@@ -78,199 +91,161 @@ pub fn listar_cuentas(almacen: State<'_, AlmacenTemporal>) -> ListadoCuentasDto 
 /// tal cual (por defecto Tauri esperaría `saldoInicial`).
 #[tauri::command(rename_all = "snake_case")]
 pub fn crear_cuenta(
-    almacen: State<'_, AlmacenTemporal>,
+    servicios: State<'_, Servicios>,
     nombre: String,
     tipo: String,
     moneda: String,
     saldo_inicial: String,
 ) -> Result<CuentaDto, ErrorCampoDto> {
-    almacen.crear(&nombre, &tipo, &moneda, &saldo_inicial)
+    crear(
+        &servicios,
+        SolicitudCrearCuenta {
+            nombre,
+            tipo,
+            moneda,
+            saldo_inicial,
+        },
+    )
 }
 
-// ---------------------------------------------------------------------------
-// TEMPORAL: se reemplaza por los casos de uso del crate `aplicacion`.
-// ---------------------------------------------------------------------------
+fn listar(servicios: &Servicios) -> Result<ListadoCuentasDto, ErrorCampoDto> {
+    const NO_SE_PUDO_LEER: &str = "No se pudieron cargar las cuentas. Intenta de nuevo.";
 
-const TIPOS_CUENTA: [&str; 3] = ["efectivo", "banco", "billetera digital"];
+    let almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
+    let resultado = ListarCuentas::nuevo(&*almacen)
+        .ejecutar()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
 
-#[derive(Default)]
-pub struct AlmacenTemporal {
-    cuentas: Mutex<Vec<CuentaDto>>,
+    Ok(ListadoCuentasDto {
+        cuentas: resultado
+            .cuentas
+            .into_iter()
+            .map(|c| CuentaDto {
+                id: c.id,
+                nombre: c.nombre,
+                tipo: c.tipo,
+                moneda: c.moneda,
+                saldo: c.saldo,
+            })
+            .collect(),
+        subtotales: resultado
+            .subtotales
+            .into_iter()
+            .map(|s| SubtotalDto {
+                moneda: s.moneda,
+                total: s.total,
+            })
+            .collect(),
+    })
 }
 
-impl AlmacenTemporal {
-    fn monedas(&self) -> Vec<MonedaDto> {
-        [
-            ("VES", "Bolívar", "Bs."),
-            ("USD", "Dólar estadounidense", "$"),
-            ("EUR", "Euro", "€"),
-            ("USDT", "Tether", "USDT"),
-        ]
-        .into_iter()
-        .map(|(codigo, nombre, simbolo)| MonedaDto {
-            codigo: codigo.to_string(),
-            nombre: nombre.to_string(),
-            simbolo: simbolo.to_string(),
-            decimales: 2,
-        })
-        .collect()
-    }
+fn crear(
+    servicios: &Servicios,
+    solicitud: SolicitudCrearCuenta,
+) -> Result<CuentaDto, ErrorCampoDto> {
+    const NO_SE_PUDO_GUARDAR: &str = "No se pudo guardar la cuenta. Intenta de nuevo.";
 
-    fn listar(&self) -> ListadoCuentasDto {
-        let cuentas = self.cuentas.lock().unwrap().clone();
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR))?;
+    let cuenta = CrearCuenta::nuevo(
+        &mut *almacen,
+        &servicios.reloj,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .ejecutar(solicitud)
+    .map_err(|error| match error {
+        ErrorCrearCuenta::Validacion(e) => ErrorCampoDto {
+            campo: e.campo().to_string(),
+            mensaje: e.to_string(),
+        },
+        ErrorCrearCuenta::Almacen(e) => ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR),
+    })?;
 
-        let mut subtotales: Vec<(String, i128)> = Vec::new();
-        for cuenta in &cuentas {
-            let centimos = a_centimos(&cuenta.saldo).unwrap_or(0);
-            match subtotales.iter_mut().find(|(m, _)| *m == cuenta.moneda) {
-                Some((_, total)) => *total += centimos,
-                None => subtotales.push((cuenta.moneda.clone(), centimos)),
-            }
-        }
-
-        ListadoCuentasDto {
-            cuentas,
-            subtotales: subtotales
-                .into_iter()
-                .map(|(moneda, total)| SubtotalDto {
-                    moneda,
-                    total: desde_centimos(total),
-                })
-                .collect(),
-        }
-    }
-
-    fn crear(
-        &self,
-        nombre: &str,
-        tipo: &str,
-        moneda: &str,
-        saldo_inicial: &str,
-    ) -> Result<CuentaDto, ErrorCampoDto> {
-        let nombre = nombre.trim();
-        let mut cuentas = self.cuentas.lock().unwrap();
-
-        if nombre.is_empty() {
-            return Err(ErrorCampoDto::new("nombre", "El nombre es obligatorio."));
-        }
-        if cuentas
-            .iter()
-            .any(|c| c.nombre.to_lowercase() == nombre.to_lowercase())
-        {
-            return Err(ErrorCampoDto::new(
-                "nombre",
-                "Ya existe una cuenta con ese nombre.",
-            ));
-        }
-        if !TIPOS_CUENTA.contains(&tipo) {
-            return Err(ErrorCampoDto::new(
-                "tipo",
-                "Selecciona un tipo de cuenta válido.",
-            ));
-        }
-        if !self.monedas().iter().any(|m| m.codigo == moneda) {
-            return Err(ErrorCampoDto::new(
-                "moneda",
-                "Selecciona una moneda del catálogo.",
-            ));
-        }
-        let centimos = a_centimos(saldo_inicial.trim()).ok_or_else(|| {
-            ErrorCampoDto::new(
-                "saldo_inicial",
-                "Escribe un monto válido con hasta 2 decimales, por ejemplo 10.50.",
-            )
-        })?;
-
-        let cuenta = CuentaDto {
-            id: format!("temporal-{}", cuentas.len() + 1),
-            nombre: nombre.to_string(),
-            tipo: tipo.to_string(),
-            moneda: moneda.to_string(),
-            saldo: desde_centimos(centimos),
-        };
-        cuentas.push(cuenta.clone());
-        Ok(cuenta)
-    }
+    Ok(cuenta_a_dto(&cuenta))
 }
 
-/// "1250.5" -> 125050. Acepta signo, punto decimal y hasta 2 decimales.
-fn a_centimos(texto: &str) -> Option<i128> {
-    let (negativo, digitos) = match texto.strip_prefix('-') {
-        Some(resto) => (true, resto),
-        None => (false, texto),
-    };
-    let (entero, decimales) = digitos.split_once('.').unwrap_or((digitos, ""));
-
-    let solo_digitos = |s: &str| s.chars().all(|c| c.is_ascii_digit());
-    if entero.is_empty() || decimales.len() > 2 || !solo_digitos(entero) || !solo_digitos(decimales)
-    {
-        return None;
+fn cuenta_a_dto(cuenta: &Cuenta) -> CuentaDto {
+    CuentaDto {
+        id: cuenta.id().valor().to_string(),
+        nombre: cuenta.nombre().to_string(),
+        tipo: cuenta.tipo().codigo().to_string(),
+        moneda: cuenta.moneda().codigo().to_string(),
+        saldo: cuenta.saldo().cantidad().to_string(),
     }
-
-    let valor =
-        entero.parse::<i128>().ok()? * 100 + format!("{decimales:0<2}").parse::<i128>().ok()?;
-    Some(if negativo { -valor } else { valor })
-}
-
-/// 125050 -> "1250.50"
-fn desde_centimos(centimos: i128) -> String {
-    let signo = if centimos < 0 { "-" } else { "" };
-    let absoluto = centimos.abs();
-    format!("{signo}{}.{:02}", absoluto / 100, absoluto % 100)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn solicitud(nombre: &str, tipo: &str, moneda: &str, saldo: &str) -> SolicitudCrearCuenta {
+        SolicitudCrearCuenta {
+            nombre: nombre.to_string(),
+            tipo: tipo.to_string(),
+            moneda: moneda.to_string(),
+            saldo_inicial: saldo.to_string(),
+        }
+    }
+
     #[test]
     fn crea_y_lista_con_subtotales_por_moneda() {
-        let almacen = AlmacenTemporal::default();
-        almacen
-            .crear("Cartera", "efectivo", "VES", "1250.5")
-            .unwrap();
-        almacen.crear("Banco", "banco", "VES", "300").unwrap();
-        almacen.crear("Ahorro", "banco", "USD", "10.00").unwrap();
+        let servicios = Servicios::en_memoria();
+        let creada = crear(
+            &servicios,
+            solicitud("Cartera", "efectivo", "VES", "1250.5"),
+        )
+        .unwrap();
+        crear(&servicios, solicitud("Banco", "banco", "VES", "300")).unwrap();
+        crear(&servicios, solicitud("Ahorro", "billetera", "USD", "10")).unwrap();
 
-        let listado = almacen.listar();
+        assert_eq!(creada.saldo, "1250.50");
+        assert_eq!(creada.id.len(), 36, "el id es un UUID");
 
+        let listado = listar(&servicios).unwrap();
         assert_eq!(listado.cuentas.len(), 3);
-        assert_eq!(listado.cuentas[0].saldo, "1250.50");
         let total = |moneda: &str| {
             listado
                 .subtotales
                 .iter()
                 .find(|s| s.moneda == moneda)
-                .map(|s| s.total.clone())
+                .map(|s| s.total.as_str())
         };
-        assert_eq!(total("VES").as_deref(), Some("1550.50"));
-        assert_eq!(total("USD").as_deref(), Some("10.00"));
+        assert_eq!(total("VES"), Some("1550.50"));
+        assert_eq!(total("USD"), Some("10.00"));
     }
 
     #[test]
-    fn indica_el_campo_que_falla() {
-        let almacen = AlmacenTemporal::default();
-        almacen.crear("Cartera", "efectivo", "VES", "0").unwrap();
+    fn el_error_indica_el_campo_que_falla() {
+        let servicios = Servicios::en_memoria();
+        crear(&servicios, solicitud("Cartera", "efectivo", "VES", "0")).unwrap();
 
-        let campo = |n, t, m, s| almacen.crear(n, t, m, s).unwrap_err().campo;
+        let campo = |n, t, m, s| crear(&servicios, solicitud(n, t, m, s)).unwrap_err().campo;
 
         assert_eq!(campo("  ", "efectivo", "VES", "0"), "nombre");
         assert_eq!(campo("CARTERA", "efectivo", "VES", "0"), "nombre");
-        assert_eq!(campo("Otra", "tarjeta", "VES", "0"), "tipo");
+        assert_eq!(campo("Otra", "cripto", "VES", "0"), "tipo");
         assert_eq!(campo("Otra", "efectivo", "BTC", "0"), "moneda");
         assert_eq!(campo("Otra", "efectivo", "VES", "10.505"), "saldo_inicial");
-        assert_eq!(
-            campo("Otra", "efectivo", "VES", "1.250,50"),
-            "saldo_inicial"
-        );
+        assert_eq!(campo("Otra", "efectivo", "VES", "-1"), "saldo_inicial");
     }
 
     #[test]
-    fn error_se_serializa_como_campo_y_mensaje() {
-        let json = serde_json::to_value(ErrorCampoDto::new("nombre", "x")).unwrap();
+    fn el_error_llega_a_la_interfaz_como_campo_y_mensaje() {
+        let servicios = Servicios::en_memoria();
+        let error = crear(&servicios, solicitud("", "efectivo", "VES", "0")).unwrap_err();
+
         assert_eq!(
-            json,
-            serde_json::json!({ "campo": "nombre", "mensaje": "x" })
+            serde_json::to_value(error).unwrap(),
+            serde_json::json!({
+                "campo": "nombre",
+                "mensaje": "El nombre de la cuenta no puede estar vacío."
+            })
         );
     }
 }

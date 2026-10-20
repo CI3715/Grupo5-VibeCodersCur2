@@ -1,4 +1,9 @@
 mod commands;
+mod composicion;
+
+use tauri::Manager;
+
+use composicion::Servicios;
 
 /// Punto de entrada de la aplicación Tauri: configura y abre la ventana
 /// principal definida en `tauri.conf.json`.
@@ -8,8 +13,6 @@ mod commands;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // TEMPORAL: estado en memoria de las cuentas hasta tener los casos de uso.
-        .manage(commands::cuentas::AlmacenTemporal::default())
         .invoke_handler(tauri::generate_handler![
             commands::ping::ping_servidor,
             commands::cuentas::listar_monedas,
@@ -25,6 +28,13 @@ pub fn run() {
                         .build(),
                 )?;
             }
+
+            // La base de datos vive en la carpeta de datos de la app, que Tauri
+            // resuelve según el sistema operativo y el `identifier` de
+            // tauri.conf.json.
+            let directorio_datos = app.path().app_data_dir()?;
+            app.manage(Servicios::abrir(&directorio_datos)?);
+
             Ok(())
         })
         .run(tauri::generate_context!())
