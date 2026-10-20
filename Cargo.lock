@@ -1710,7 +1710,9 @@ name = "infraestructura"
 version = "0.1.0"
 dependencies = [
  "aplicacion",
+ "chrono",
  "dominio",
+ "uuid",
 ]
 
 [[package]]
