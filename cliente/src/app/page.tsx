@@ -10,12 +10,15 @@ import {
   Subtotal 
 } from '../services/pingService'; 
 
+import DetalleCuentaModal from '../components/detalleCuentaModal';
+
 export default function Home() {
   const [cuentas, setCuentas] = useState<Cuenta[]>([]);
   const [subtotales, setSubtotales] = useState<Subtotal[]>([]);
   const [monedas, setMonedas] = useState<Moneda[]>([]);
   const [cargando, setCargando] = useState(true);
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
+  const [cuentaSeleccionada, setCuentaSeleccionada] = useState<Cuenta | null>(null);
 
   // Estado del modal de creación de cuenta
   const [mostrarModal, setMostrarModal] = useState(false);
@@ -26,7 +29,7 @@ export default function Home() {
   
   const [erroresForm, setErroresForm] = useState<{ [key: string]: string }>({});
   
-  // Función para dar formato local sobre el texto sin perder precisión con parseFloat
+  // Función para dar formato local sobre el texto
   const formatearMonto = (valor: string | number): string => {
     const str = String(valor ?? '').trim();
     if (!str) return '0,00';
@@ -98,6 +101,16 @@ export default function Home() {
       default: return 'bg-slate-500';
     }
   };
+  
+  const obtenerBordeHoverPorTipo = (tipo: string) => {
+    switch (tipo) {
+      case 'efectivo': return 'hover:border-emerald-500';
+      case 'banco': return 'hover:border-blue-600';
+      case 'billetera': return 'hover:border-amber-500';
+      case 'tarjeta': return 'hover:border-purple-600';
+      default: return 'hover:border-slate-400';
+    }
+  };
 
   return (
     <main className="h-screen bg-slate-100 text-slate-800 p-6 md:p-10 flex flex-col items-center overflow-hidden">
@@ -149,11 +162,13 @@ export default function Home() {
                 const monObj = monedas.find((m) => m.codigo === cta.moneda);
                 const simbolo = monObj ? monObj.simbolo : cta.moneda;
                 const colorClase = obtenerColorPorTipo(cta.tipo);
+                const bordeHoverClase = obtenerBordeHoverPorTipo(cta.tipo);
 
                 return (
                   <div 
                     key={cta.id || index} 
-                    className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm relative overflow-hidden flex flex-col justify-between shrink-0"
+                    onClick={() => setCuentaSeleccionada(cta)}
+                    className={`bg-white border border-slate-200/80 ${bordeHoverClase} rounded-2xl p-5 shadow-sm relative overflow-hidden flex flex-col justify-between shrink-0 cursor-pointer transition hover:shadow-md`}
                   >
                     <div className={`absolute left-0 top-0 bottom-0 w-2 ${colorClase}`} />
 
@@ -202,6 +217,21 @@ export default function Home() {
             </div>
 
           </div>
+        )}
+
+        {/* Modal de Detalle de Cuenta */}
+        {cuentaSeleccionada && (
+          <DetalleCuentaModal
+            cuenta={cuentaSeleccionada}
+            simboloMoneda={
+              monedas.find((m) => m.codigo === cuentaSeleccionada.moneda)?.simbolo || cuentaSeleccionada.moneda
+            }
+            onCerrar={() => setCuentaSeleccionada(null)}
+            onAbrirModalCorregir={(mov) => {
+              // Conexión con la modal de corrección de Ángel al integrar
+              console.log('Corregir movimiento:', mov);
+            }}
+          />
         )}
 
         {/* Modal de Creación */}
