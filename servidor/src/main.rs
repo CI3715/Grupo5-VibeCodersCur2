@@ -1,9 +1,16 @@
 mod routes;
 
 use std::env;
+use std::path::PathBuf;
+use infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo;
 
 #[tokio::main]
 async fn main() {
+    // Inicializar el identificador de dispositivo (se genera una vez y persiste en disco)
+    let ruta_archivo = PathBuf::from("device_id.txt");
+    let _dispositivo_adapter = IdentificadorDispositivoArchivo::new(ruta_archivo)
+        .expect("No se pudo inicializar el identificador de dispositivo");
+        
     // Crea el router principal con las rutas definidas en el módulo routes.
     let app = routes::crear_router();
 

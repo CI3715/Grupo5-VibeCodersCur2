@@ -1,6 +1,6 @@
 # Grupo5-VibeCodersCur2
 
-## Estructura del repositorio
+## Descripción y Estructura del Repositorio
 
 El código Rust vive en un workspace de Cargo en la raíz ([ADR 0001](docs/adr/0001-organizacion-del-repositorio.md)):
 
@@ -15,14 +15,11 @@ servidor/                servidor Axum
 
 Las dependencias apuntan hacia adentro: `app → infraestructura → aplicacion → dominio`. Hay un solo `Cargo.lock` y una sola carpeta `target/`, ambos en la raíz.
 
-## Servidor
-
-Esta sección describe cómo instalar y ejecutar el servidor Rust del proyecto.
-
-### Requisitos
+## Requisitos Previos Generales
 
 - Git.
-- Rust 1.85 o posterior y Cargo.
+- Rust 1.90 o posterior y Cargo.
+- **Node.js**: Versión 22 LTS (22.13 o posterior). Descárgala desde [nodejs.org](https://nodejs.org/en/download) (el instalador incluye `npm`).
 
 Verifica que estén disponibles en una terminal:
 
@@ -30,16 +27,18 @@ Verifica que estén disponibles en una terminal:
 git --version
 rustc --version
 cargo --version
+node --version
+npm --version
 ```
 
 Si un comando no se reconoce, instala la herramienta correspondiente desde su página oficial:
 
 - **Git:** descarga el instalador para tu sistema operativo desde [git-scm.com/downloads](https://git-scm.com/downloads) y sigue las instrucciones.
-- **Rust y Cargo:** instálalos desde [rustup.rs](https://rustup.rs/). Cargo se instala junto con Rust. La versión de `rustc` debe ser 1.85 o posterior; si es anterior, actualiza Rust con `rustup update`.
+- **Rust y Cargo:** instálalos desde [rustup.rs](https://rustup.rs/). Cargo se instala junto con Rust. La versión de `rustc` debe ser 1.90 o posterior; si es anterior, actualiza Rust con `rustup update`.
 
 Después de instalar, abre una terminal nueva y vuelve a ejecutar los comandos de verificación.
 
-### Descargar el proyecto
+## Configuración y Ejecución
 
 Clona el repositorio desde GitHub.
 
@@ -48,7 +47,9 @@ git clone https://github.com/CI3715/Grupo5-VibeCodersCur2.git
 cd Grupo5-VibeCodersCur2/servidor
 ```
 
-### Ejecutar el servidor
+## Servidor
+
+Esta sección describe cómo instalar y ejecutar el servidor Rust del proyecto.
 
 Desde la carpeta `servidor`, ejecuta:
 
@@ -58,7 +59,7 @@ cargo run
 
 La primera ejecución descarga las dependencias declaradas en `Cargo.toml` y compila el servidor. Cuando aparezca el mensaje `Servidor ejecutándose en http://127.0.0.1:8000`, el servidor está listo. Mantén esa terminal abierta.
 
-### Verificación
+#### Verificación
 
 En un navegador o en otra terminal, visita estas direcciones:
 
@@ -76,25 +77,6 @@ curl http://127.0.0.1:8000/ping
 
 El cliente está hecho con Next.js y React. Se puede ejecutar en el navegador durante el desarrollo o, de forma opcional, como aplicación de escritorio mediante Tauri.
 
-### Requisitos para ejecutar el cliente en el navegador
-
-- Node.js 22 LTS (versión 22.13 o posterior). npm se instala junto con Node.js.
-
-Si todavía no tienes Node.js, instálalo antes de continuar:
-
-- **Node.js:** descarga e instala la versión 22 LTS desde [nodejs.org/en/download](https://nodejs.org/en/download). El instalador incluye npm.
-
-Después de la instalación, abre una terminal nueva y verifica que los comandos estén disponibles:
-
-```bash
-node --version
-npm --version
-```
-
-`node --version` debe mostrar `v22` y la versión debe ser 22.13 o posterior.
-
-### Descargar e iniciar el cliente
-
 Desde la raíz del repositorio, entra en la carpeta del cliente:
 
 ```bash
@@ -109,3 +91,23 @@ npm run tauri dev
 ```
 
 La primera ejecución de `npm ci` descarga las dependencias del proyecto y puede tardar unos minutos. Para verificar una compilación de producción, puedes ejecutar `npm run build`; no es necesario para iniciar el modo de desarrollo.
+
+## Base de datos local
+
+La aplicación de escritorio crea el archivo `cuentas-claras.db` en el directorio de datos de la aplicación. Tauri determina ese directorio según el sistema operativo y el identificador `com.vibecoders.cuentasclaras`:
+
+- **Windows:** `%APPDATA%\com.vibecoders.cuentasclaras\cuentas-claras.db` (normalmente dentro de `C:\Users\<usuario>\AppData\Roaming`).
+- **Linux:** `$XDG_DATA_HOME/com.vibecoders.cuentasclaras/cuentas-claras.db`; si `XDG_DATA_HOME` no está definido, `~/.local/share/com.vibecoders.cuentasclaras/cuentas-claras.db`.
+
+La carpeta se crea automáticamente al iniciar la aplicación. En desarrollo, la ruta completa también aparece en el log con el prefijo `Base de datos:`.
+
+## Pruebas y validación
+
+Se necesita Rust 1.90 o posterior. Desde la raíz del repositorio —la carpeta que contiene el `Cargo.toml` del workspace— ejecuta:
+
+```bash
+cargo test --workspace
+```
+
+El comando compila y ejecuta las pruebas de todos los crates miembros del workspace, incluidas las pruebas de documentación. Espera a que Cargo termine y confirma que el resumen final indique que las pruebas pasaron; si alguna falla, Cargo mostrará el crate y la prueba correspondiente.
+

@@ -6,6 +6,10 @@ pub mod cuentas;
 pub mod generador_ids_uuid;
 pub mod reloj_sistema;
 pub mod sqlite_eventos;
+pub mod identificador_dispositivo;
 
 pub use generador_ids_uuid::GeneradorIdsUuid;
 pub use reloj_sistema::RelojSistema;
+
+#[cfg(test)]
+mod contratos_almacen;

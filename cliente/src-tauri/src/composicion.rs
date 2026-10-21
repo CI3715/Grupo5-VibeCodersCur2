@@ -6,8 +6,8 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use aplicacion::fakes::IdentificadorDispositivoFalso;
-use infraestructura::sqlite_eventos::{AlmacenEventosSqlite, ErrorAlmacen, ruta_base_datos};
+use infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo;
+use infraestructura::sqlite_eventos::{AlmacenEventosSqlite, ruta_base_datos};
 use infraestructura::{GeneradorIdsUuid, RelojSistema};
 
 pub struct Servicios {
@@ -16,32 +16,48 @@ pub struct Servicios {
     pub almacen: Mutex<AlmacenEventosSqlite>,
     pub reloj: RelojSistema,
     pub generador_ids: GeneradorIdsUuid,
-    // TEMPORAL: se reemplaza por el identificador real (se genera una vez y se
-    // guarda) cuando esté en `infraestructura`.
-    pub dispositivo: IdentificadorDispositivoFalso,
+    pub dispositivo: IdentificadorDispositivoArchivo,
 }
 
 impl Servicios {
     /// Abre (o crea) la base `cuentas-claras.db` dentro de `directorio_datos`,
-    /// que en la app es el `app_data_dir` de Tauri.
-    pub fn abrir(directorio_datos: &Path) -> Result<Self, ErrorAlmacen> {
+    /// que en la app es el `app_data_dir` de Tauri. Tambien inicializa
+    /// el identificador de dispositivo persistente.
+    pub fn abrir(directorio_datos: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let ruta = ruta_base_datos(directorio_datos)?;
         log::info!("Base de datos: {}", ruta.display());
+        
+        let almacen = AlmacenEventosSqlite::abrir(&ruta)?;
 
-        Ok(Self::con_almacen(AlmacenEventosSqlite::abrir(&ruta)?))
+        // Creamos la ruta para el archivo del dispositivo dentro
+        // del directorio de datos de la app
+        let ruta_dispositivo = directorio_datos.join("device_id.txt");
+        let dispositivo = IdentificadorDispositivoArchivo::new(ruta_dispositivo)?;
+
+        Ok(Self {
+            almacen: Mutex::new(almacen),
+            reloj: RelojSistema,
+            generador_ids: GeneradorIdsUuid,
+            dispositivo,
+        })
     }
 
     #[cfg(test)]
     pub fn en_memoria() -> Self {
-        Self::con_almacen(AlmacenEventosSqlite::en_memoria().unwrap())
-    }
+        let almacen = AlmacenEventosSqlite::en_memoria().unwrap();
 
-    fn con_almacen(almacen: AlmacenEventosSqlite) -> Self {
+        let id_unico = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let ruta_temp = std::env::temp_dir().join(format!("device_id_test_{}.txt", id_unico));
+        let dispositivo = IdentificadorDispositivoArchivo::new(ruta_temp).unwrap();
+
         Self {
             almacen: Mutex::new(almacen),
             reloj: RelojSistema,
             generador_ids: GeneradorIdsUuid,
-            dispositivo: IdentificadorDispositivoFalso::nuevo("dispositivo-local"),
+            dispositivo,
         }
     }
 }
