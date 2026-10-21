@@ -32,6 +32,31 @@ impl ErrorCuenta {
     }
 }
 
+/// Errores al registrar un movimiento. `campo()` dice que campo falla.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorMovimiento {
+    #[error("{0}")]
+    MontoInvalido(#[source] ErrorMonto),
+    #[error("El monto debe ser mayor que cero.")]
+    MontoNoPositivo,
+    #[error("«{texto}» no es una fecha válida.")]
+    FechaInvalida { texto: String },
+    #[error("La fecha no puede ser posterior a hoy.")]
+    FechaFutura,
+    #[error("La categoría «{categoria}» no corresponde a este tipo de movimiento.")]
+    CategoriaDeOtroTipo { categoria: String },
+}
+
+impl ErrorMovimiento {
+    pub fn campo(&self) -> &str {
+        match self {
+            ErrorMovimiento::MontoInvalido(_) | ErrorMovimiento::MontoNoPositivo => "monto",
+            ErrorMovimiento::FechaInvalida { .. } | ErrorMovimiento::FechaFutura => "fecha",
+            ErrorMovimiento::CategoriaDeOtroTipo { .. } => "categoria",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::TipoCuenta;
+use super::{TipoCuenta, TipoMovimiento};
 
 /// Evento de creacion de una cuenta. Se guarda como JSON y nunca se modifica:
 /// si se agregan campos, deben tener valor por defecto para leer eventos viejos.
@@ -18,6 +18,33 @@ pub struct CuentaCreada {
 impl CuentaCreada {
     /// Valor de la columna `tipo` en el almacen de eventos.
     pub const TIPO: &str = "CuentaCreada";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoriaCreada {
+    pub categoria_id: String,
+    pub nombre: String,
+    pub tipo: TipoMovimiento,
+}
+
+impl CategoriaCreada {
+    pub const TIPO: &str = "CategoriaCreada";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovimientoRegistrado {
+    pub movimiento_id: String,
+    pub cuenta_id: String,
+    pub tipo: TipoMovimiento,
+    /// En la moneda de la cuenta, positivo ("25.50").
+    pub monto: String,
+    /// "AAAA-MM-DD".
+    pub fecha: String,
+    pub categoria_id: String,
+}
+
+impl MovimientoRegistrado {
+    pub const TIPO: &str = "MovimientoRegistrado";
 }
 
 #[cfg(test)]
