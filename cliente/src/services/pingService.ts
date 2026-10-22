@@ -77,5 +77,5 @@ export async function crearCuenta(data: CrearCuentaRequest): Promise<any> {
     return { ok: true };
   }
 
-  return await invoke('crear_cuenta', data);
+  return await invoke('crear_cuenta', { ...data });
 }

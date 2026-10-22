@@ -8,6 +8,8 @@ mod listar_cuentas;
 mod listar_monedas;
 mod registrar_movimiento;
 
+pub use categorias::categorias_de_fabrica;
+
 pub use crear_cuenta::{CrearCuenta, ErrorCrearCuenta, SolicitudCrearCuenta};
 
 pub use listar_cuentas::{
@@ -25,7 +27,8 @@ pub use corregir_movimiento::{
 };
 
 pub use registrar_movimiento::{
-    ErrorRegistrarMovimiento, RegistrarMovimiento, SolicitudRegistrarMovimiento,
+    ErrorRegistrarMovimiento, RegistrarMovimiento, ResultadoRegistrarMovimiento,
+    SolicitudRegistrarMovimiento,
 };
 
 pub use detalle_cuenta::{

@@ -8,7 +8,11 @@ import {
   Moneda, 
   Cuenta, 
   Subtotal 
-} from '../services/pingService'; 
+} from '../services/pingService';
+import type { MovimientoDto } from '../services/movimientosService';
+import FormularioMovimiento from '../components/FormularioMovimiento';
+import FormularioCategoria from '../components/FormularioCategoria';
+import DialogoCorregir from '../components/DialogoCorregir';
 
 export default function Home() {
   const [cuentas, setCuentas] = useState<Cuenta[]>([]);
@@ -25,6 +29,20 @@ export default function Home() {
   const [saldoInicial, setSaldoInicial] = useState('0.00');
   
   const [erroresForm, setErroresForm] = useState<{ [key: string]: string }>({});
+
+  // Formularios de la Entrega 3
+  const [registrandoEn, setRegistrandoEn] = useState<Cuenta | null>(null);
+  const [mostrarNuevaCategoria, setMostrarNuevaCategoria] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
+  // Último movimiento registrado: permite corregirlo enseguida mientras la
+  // pantalla de detalle (con su botón "Corregir") no está integrada.
+  const [ultimo, setUltimo] = useState<{ cuenta: Cuenta; movimiento: MovimientoDto } | null>(null);
+  const [corrigiendo, setCorrigiendo] = useState(false);
+
+  const monedaDe = (codigo: string) => {
+    const m = monedas.find((mon) => mon.codigo === codigo);
+    return { codigo, simbolo: m ? m.simbolo : codigo, decimales: m ? m.decimales : 2 };
+  };
   
   // Función para dar formato local sobre el texto sin perder precisión con parseFloat
   const formatearMonto = (valor: string | number): string => {
@@ -108,13 +126,44 @@ export default function Home() {
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Mis Cuentas</h1>
           </div>
-          <button
-            onClick={() => { setErroresForm({}); setMostrarModal(true); }}
-            className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer"
-          >
-            <span className="text-lg leading-none">+</span> Nueva cuenta
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setMostrarNuevaCategoria(true)}
+              className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer"
+            >
+              <span className="text-lg leading-none">+</span> Nueva categoría
+            </button>
+            <button
+              onClick={() => { setErroresForm({}); setMostrarModal(true); }}
+              className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer"
+            >
+              <span className="text-lg leading-none">+</span> Nueva cuenta
+            </button>
+          </div>
         </div>
+
+        {aviso && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-sm mb-4 shadow-sm shrink-0 flex justify-between items-center gap-3">
+            <span>{aviso}</span>
+            <div className="flex gap-3 shrink-0">
+              {ultimo && (
+                <button
+                  onClick={() => setCorrigiendo(true)}
+                  className="font-semibold underline underline-offset-2 hover:text-emerald-950 cursor-pointer"
+                >
+                  Corregir
+                </button>
+              )}
+              <button
+                onClick={() => { setAviso(null); setUltimo(null); }}
+                aria-label="Cerrar aviso"
+                className="hover:text-emerald-950 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
 
         {errorGeneral && (
           <div className="bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-xl text-sm mb-4 text-center shadow-sm shrink-0">
@@ -167,10 +216,18 @@ export default function Home() {
                         </div>
                       </div>
 
-                      <div className="mt-2">
+                      <div className="mt-2 flex justify-between items-end gap-3">
                         <span className="text-2xl font-bold text-slate-900 block">
                           {simbolo} {formatearMonto(cta.saldo)}
                         </span>
+                        {cta.id && (
+                          <button
+                            onClick={() => setRegistrandoEn(cta)}
+                            className="shrink-0 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-3 py-1.5 rounded-xl transition shadow-sm shadow-blue-500/20 cursor-pointer"
+                          >
+                            + Movimiento
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -306,6 +363,55 @@ export default function Home() {
               </form>
             </div>
           </div>
+        )}
+
+        {registrandoEn && registrandoEn.id && (
+          <FormularioMovimiento
+            cuenta={{ id: registrandoEn.id, nombre: registrandoEn.nombre, saldo: registrandoEn.saldo }}
+            moneda={monedaDe(registrandoEn.moneda)}
+            onCerrar={() => setRegistrandoEn(null)}
+            onRegistrado={async (movimiento) => {
+              setUltimo({ cuenta: registrandoEn, movimiento });
+              setAviso(
+                movimiento.saldo_negativo
+                  ? `Movimiento registrado. ${registrandoEn.nombre} quedó en negativo.`
+                  : `Movimiento registrado en ${registrandoEn.nombre}.`,
+              );
+              setRegistrandoEn(null);
+              await cargarDatos();
+            }}
+          />
+        )}
+
+        {mostrarNuevaCategoria && (
+          <FormularioCategoria
+            onCerrar={() => setMostrarNuevaCategoria(false)}
+            onCreada={(categoria) => {
+              setMostrarNuevaCategoria(false);
+              setUltimo(null);
+              setAviso(`Categoría «${categoria.nombre}» creada.`);
+            }}
+          />
+        )}
+
+        {corrigiendo && ultimo && (
+          <DialogoCorregir
+            cuenta={{
+              nombre: ultimo.cuenta.nombre,
+              // El saldo ya recargado, que incluye el movimiento a corregir.
+              saldo: (cuentas.find((c) => c.id === ultimo.cuenta.id) ?? ultimo.cuenta).saldo,
+            }}
+            moneda={monedaDe(ultimo.cuenta.moneda)}
+            movimiento={ultimo.movimiento}
+            onCerrar={() => setCorrigiendo(false)}
+            onCorregido={async (ajuste) => {
+              setCorrigiendo(false);
+              setAviso(`Movimiento corregido: se registró un ajuste en ${ultimo.cuenta.nombre}.`);
+              // Se puede volver a corregir; la próxima vez parte del monto ya corregido.
+              setUltimo({ ...ultimo, movimiento: { ...ultimo.movimiento, monto: ajuste.monto_correcto } });
+              await cargarDatos();
+            }}
+          />
         )}
 
       </div>
