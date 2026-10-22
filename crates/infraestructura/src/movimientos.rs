@@ -130,16 +130,25 @@ impl AlmacenEventosSqlite {
 /// `INSERT OR IGNORE` del resto del almacén).
 pub fn categorias_de_fabrica() -> Vec<Categoria> {
     [
-        ("cat-sueldo", "Sueldo", TipoMovimiento::Ingreso),
+        ("cat-alimentacion", "Alimentación", TipoMovimiento::Gasto),
+        ("cat-transporte", "Transporte", TipoMovimiento::Gasto),
+        ("cat-servicios", "Servicios", TipoMovimiento::Gasto),
+        ("cat-salud", "Salud", TipoMovimiento::Gasto),
+        ("cat-educacion", "Educación", TipoMovimiento::Gasto),
+        (
+            "cat-entretenimiento",
+            "Entretenimiento",
+            TipoMovimiento::Gasto,
+        ),
+        ("cat-otros-gastos", "Otros gastos", TipoMovimiento::Gasto),
+        ("cat-salario", "Salario", TipoMovimiento::Ingreso),
+        ("cat-ventas", "Ventas", TipoMovimiento::Ingreso),
+        ("cat-regalos", "Regalos", TipoMovimiento::Ingreso),
         (
             "cat-otros-ingresos",
             "Otros ingresos",
             TipoMovimiento::Ingreso,
         ),
-        ("cat-comida", "Comida", TipoMovimiento::Gasto),
-        ("cat-transporte", "Transporte", TipoMovimiento::Gasto),
-        ("cat-servicios", "Servicios", TipoMovimiento::Gasto),
-        ("cat-otros-gastos", "Otros gastos", TipoMovimiento::Gasto),
     ]
     .into_iter()
     .map(|(id, nombre, tipo)| Categoria::nueva(IdCategoria::nuevo(id), nombre, tipo))
@@ -178,6 +187,7 @@ mod tests {
             tipo: TipoMovimiento::Gasto,
             monto: "50.00".to_string(),
             fecha: "2026-10-22".to_string(),
+            nota: None,
         }
     }
 

@@ -5,8 +5,9 @@
 //! `aplicacion`, con `datos: CuentaCreada` ya tipado) y `EventoAlmacenado`
 //! (la fila genérica de SQLite, con `datos` como texto JSON).
 
-use aplicacion::puertos::{AlmacenEventos, EventoLibro};
-use dominio::libro::CuentaCreada;
+use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
+
+use dominio::libro::{CategoriaCreada, CuentaCreada, MovimientoCorregido, MovimientoRegistrado};
 
 use crate::sqlite_eventos::{AlmacenEventosSqlite, ErrorAlmacen, EventoAlmacenado};
 
@@ -14,37 +15,73 @@ impl AlmacenEventos for AlmacenEventosSqlite {
     type Error = ErrorAlmacen;
 
     fn guardar(&mut self, evento: EventoLibro) -> Result<(), Self::Error> {
-        let datos = serde_json::to_string(&evento.datos).map_err(ErrorAlmacen::FormatoEvento)?;
+        // El tipo y la cuenta asociada se obtienen desde la variante
+        // concreta almacenada dentro de DatosEvento.
+        let tipo = evento.datos.tipo().to_string();
 
-        let cuenta_id = evento.datos.cuenta_id.clone();
+        let cuenta_id = evento.datos.cuenta_id().map(str::to_string);
+
+        // SQLite guarda los datos específicos del evento como JSON,
+        // sin agregar la envoltura del enum DatosEvento.
+        let datos = match &evento.datos {
+            DatosEvento::CuentaCreada(datos) => serde_json::to_string(datos),
+
+            DatosEvento::CategoriaCreada(datos) => serde_json::to_string(datos),
+
+            DatosEvento::MovimientoRegistrado(datos) => serde_json::to_string(datos),
+
+            DatosEvento::MovimientoCorregido(datos) => serde_json::to_string(datos),
+        }
+        .map_err(ErrorAlmacen::FormatoEvento)?;
 
         self.insertar(&EventoAlmacenado {
             id: evento.id,
-            tipo: CuentaCreada::TIPO.to_string(),
+            tipo,
             registrado_en: evento.momento,
             dispositivo: evento.dispositivo_origen,
             datos,
-            cuenta_id: Some(cuenta_id),
+            cuenta_id,
         })?;
 
         Ok(())
     }
 
     fn listar(&self) -> Result<Vec<EventoLibro>, Self::Error> {
-        self.listar_por_tipo(CuentaCreada::TIPO)?
+        // Se leen todos los eventos almacenados en SQLite.
+        // Después se reconstruye la variante de dominio correspondiente.
+        AlmacenEventosSqlite::listar(self)?
             .into_iter()
-            .map(|evento| {
+            .filter_map(|evento| {
                 let datos =
-                    serde_json::from_str(&evento.datos).map_err(ErrorAlmacen::FormatoEvento)?;
+                    match evento.tipo.as_str() {
+                        CuentaCreada::TIPO => {
+                            serde_json::from_str(&evento.datos).map(DatosEvento::CuentaCreada)
+                        }
 
-                Ok(EventoLibro {
+                        CategoriaCreada::TIPO => {
+                            serde_json::from_str(&evento.datos).map(DatosEvento::CategoriaCreada)
+                        }
+
+                        MovimientoRegistrado::TIPO => serde_json::from_str(&evento.datos)
+                            .map(DatosEvento::MovimientoRegistrado),
+
+                        MovimientoCorregido::TIPO => serde_json::from_str(&evento.datos)
+                            .map(DatosEvento::MovimientoCorregido),
+
+                        // Si en SQLite existe un evento perteneciente a otra
+                        // versión del sistema, esta aplicación simplemente lo ignora.
+                        _ => return None,
+                    };
+
+                Some(datos.map(|datos| EventoLibro {
                     id: evento.id,
                     momento: evento.registrado_en,
                     dispositivo_origen: evento.dispositivo,
                     datos,
-                })
+                }))
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ErrorAlmacen::FormatoEvento)
     }
 }
 
@@ -59,13 +96,14 @@ mod tests {
             id: id.to_string(),
             momento: "2026-01-01T00:00:00Z".to_string(),
             dispositivo_origen: "dispositivo-prueba".to_string(),
-            datos: CuentaCreada {
+
+            datos: DatosEvento::CuentaCreada(CuentaCreada {
                 cuenta_id: cuenta_id.to_string(),
                 nombre: "Efectivo".to_string(),
                 tipo: TipoCuenta::Efectivo,
                 moneda: "USD".to_string(),
                 saldo_inicial: "100.00".to_string(),
-            },
+            }),
         }
     }
 

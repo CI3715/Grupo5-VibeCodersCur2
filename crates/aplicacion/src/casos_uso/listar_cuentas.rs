@@ -1,7 +1,8 @@
-use crate::puertos::AlmacenEventos;
+use crate::puertos::{AlmacenEventos, DatosEvento};
 
 use dominio::cambio::{ErrorMonto, Monto, catalogo_de_fabrica};
-use dominio::libro::{Cuenta, ErrorCuenta};
+
+use dominio::libro::{Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Movimiento, calcular_saldo};
 
 /// Representación de una cuenta preparada para ser enviada
 /// a las capas exteriores de la aplicación.
@@ -37,6 +38,7 @@ pub struct ResultadoListarCuentas {
 pub enum ErrorListarCuentas<E> {
     Almacen(E),
     Cuenta(ErrorCuenta),
+    Movimiento(ErrorMovimiento),
     Monto(ErrorMonto),
 }
 
@@ -52,7 +54,7 @@ where
 impl<'a, A> ListarCuentas<'a, A>
 where
     A: AlmacenEventos,
-{   
+{
     /// Construye el caso de uso utilizando un almacén de eventos.
     pub fn nuevo(almacen: &'a A) -> Self {
         Self { almacen }
@@ -66,39 +68,86 @@ where
 
         let catalogo = catalogo_de_fabrica();
 
-        // Reconstruye las cuentas a partir de los eventos CuentaCreada.
+        // Del libro completo solamente seleccionamos los eventos
+        // CuentaCreada para reconstruir las cuentas existentes.
         let cuentas: Vec<Cuenta> = eventos
             .iter()
-            .map(|evento| {
-                Cuenta::desde_evento(&evento.datos, &catalogo).map_err(ErrorListarCuentas::Cuenta)
+            .filter_map(|evento| match &evento.datos {
+                DatosEvento::CuentaCreada(datos) => Some(datos),
+                _ => None,
             })
+            .map(|datos| Cuenta::desde_evento(datos, &catalogo).map_err(ErrorListarCuentas::Cuenta))
             .collect::<Result<Vec<_>, _>>()?;
+
+        // Cada cuenta se combina con su saldo actual reconstruido
+        // a partir de movimientos y correcciones.
+        let mut cuentas_con_saldo: Vec<(Cuenta, Monto)> = Vec::new();
+
+        for cuenta in cuentas {
+            let movimientos: Vec<Movimiento> = eventos
+                .iter()
+                .filter_map(|evento| match &evento.datos {
+                    DatosEvento::MovimientoRegistrado(datos)
+                        if datos.cuenta_id == cuenta.id().valor() =>
+                    {
+                        Some(datos)
+                    }
+
+                    _ => None,
+                })
+                .map(|datos| {
+                    Movimiento::desde_evento(datos, &cuenta).map_err(ErrorListarCuentas::Movimiento)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let ajustes: Vec<Ajuste> = eventos
+                .iter()
+                .filter_map(|evento| match &evento.datos {
+                    DatosEvento::MovimientoCorregido(datos)
+                        if datos.cuenta_id == cuenta.id().valor() =>
+                    {
+                        Some(datos)
+                    }
+
+                    _ => None,
+                })
+                .map(|datos| {
+                    Ajuste::desde_evento(datos, &cuenta).map_err(ErrorListarCuentas::Movimiento)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let composicion = calcular_saldo(&cuenta, &movimientos, &ajustes)
+                .map_err(ErrorListarCuentas::Monto)?;
+
+            cuentas_con_saldo.push((cuenta, composicion.saldo));
+        }
 
         // Calcula subtotales por moneda.
         // Nunca se suman montos de monedas diferentes.
         let mut subtotales: Vec<(String, Monto)> = Vec::new();
 
-        for cuenta in &cuentas {
-            let saldo = cuenta.saldo();
+        for (_, saldo) in &cuentas_con_saldo {
             let codigo = saldo.moneda().codigo().to_string();
 
             if let Some((_, total)) = subtotales.iter_mut().find(|(moneda, _)| moneda == &codigo) {
-                *total = total.sumar(&saldo).map_err(ErrorListarCuentas::Monto)?;
+                *total = total.sumar(saldo).map_err(ErrorListarCuentas::Monto)?;
             } else {
-                subtotales.push((codigo, saldo));
+                subtotales.push((codigo, saldo.clone()));
             }
         }
 
         // Convierte las cuentas del dominio al formato que necesita
         // la capa exterior / interfaz.
-        let cuentas = cuentas
+        let cuentas = cuentas_con_saldo
             .into_iter()
-            .map(|cuenta| CuentaListada {
+            .map(|(cuenta, saldo)| CuentaListada {
                 id: cuenta.id().valor().to_string(),
                 nombre: cuenta.nombre().to_string(),
                 tipo: cuenta.tipo().codigo().to_string(),
                 moneda: cuenta.moneda().codigo().to_string(),
-                saldo: cuenta.saldo().cantidad().to_string(),
+                // A partir de Entrega 3 se muestra el saldo calculado
+                // desde todo el historial de la cuenta.
+                saldo: saldo.cantidad().to_string(),
             })
             .collect();
 
@@ -138,13 +187,13 @@ mod tests {
             id: id_evento.to_string(),
             momento: "2026-10-18T12:00:00Z".to_string(),
             dispositivo_origen: "dispositivo-test".to_string(),
-            datos: CuentaCreada {
+            datos: DatosEvento::CuentaCreada(CuentaCreada {
                 cuenta_id: id_cuenta.to_string(),
                 nombre: nombre.to_string(),
                 tipo: TipoCuenta::Banco,
                 moneda: moneda.to_string(),
                 saldo_inicial: saldo.to_string(),
-            },
+            }),
         }
     }
 

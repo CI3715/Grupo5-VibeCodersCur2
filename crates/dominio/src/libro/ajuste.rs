@@ -43,7 +43,10 @@ impl Ajuste {
         let moneda = original.monto().moneda();
         let correcto =
             Monto::desde_texto(monto_correcto, moneda).map_err(ErrorMovimiento::MontoInvalido)?;
-        if correcto.cantidad() <= Decimal::ZERO {
+
+        // Una corrección puede llevar el movimiento a cero para
+        // compensarlo completamente. Solo los valores negativos se rechazan.
+        if correcto.cantidad() < Decimal::ZERO {
             return Err(ErrorMovimiento::MontoNoPositivo);
         }
 
@@ -246,10 +249,21 @@ mod tests {
             Ajuste::por_diferencia(IdMovimiento::nuevo("a-1"), &gasto, &[], monto).unwrap_err()
         };
 
-        assert_eq!(error("0"), ErrorMovimiento::MontoNoPositivo);
         assert_eq!(error("-5"), ErrorMovimiento::MontoNoPositivo);
         assert_eq!(error("80.005").campo(), "monto");
         assert_eq!(error("abc").campo(), "monto");
+    }
+
+    #[test]
+    fn permite_corregir_un_movimiento_a_cero() {
+        let gasto = movimiento(TipoMovimiento::Gasto, "100");
+
+        let ajuste = Ajuste::por_diferencia(IdMovimiento::nuevo("a-1"), &gasto, &[], "0").unwrap();
+
+        assert_eq!(ajuste.monto_correcto().cantidad().to_string(), "0.00");
+
+        // Anular un gasto de 100 devuelve los 100 al saldo.
+        assert_eq!(ajuste.diferencia().cantidad().to_string(), "100.00");
     }
 
     #[test]

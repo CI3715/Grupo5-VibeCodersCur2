@@ -45,7 +45,7 @@ impl AlmacenEventos for AlmacenEventosMemoria {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::puertos::AlmacenEventos;
+    use crate::puertos::{AlmacenEventos, DatosEvento};
     use dominio::libro::{CuentaCreada, TipoCuenta};
 
     fn evento(id: &str) -> EventoLibro {
@@ -53,13 +53,15 @@ mod tests {
             id: id.to_string(),
             momento: "2026-10-18T12:00:00Z".to_string(),
             dispositivo_origen: "dispositivo-test".to_string(),
-            datos: CuentaCreada {
+            // El almacén puede contener distintos tipos de eventos.
+            // Para esta prueba construimos específicamente un CuentaCreada.
+            datos: DatosEvento::CuentaCreada(CuentaCreada {
                 cuenta_id: "cuenta-001".to_string(),
                 nombre: "Banesco".to_string(),
                 tipo: TipoCuenta::Banco,
                 moneda: "USD".to_string(),
                 saldo_inicial: "100.00".to_string(),
-            },
+            }),
         }
     }
 

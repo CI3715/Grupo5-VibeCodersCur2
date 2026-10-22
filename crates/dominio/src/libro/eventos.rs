@@ -41,6 +41,12 @@ pub struct MovimientoRegistrado {
     /// "AAAA-MM-DD".
     pub fecha: String,
     pub categoria_id: String,
+    /// Texto opcional asociado al movimiento.
+    ///
+    /// `default` permite leer eventos antiguos que todavía
+    /// no tenían este campo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nota: Option<String>,
 }
 
 impl MovimientoRegistrado {

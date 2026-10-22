@@ -1,0 +1,353 @@
+use crate::puertos::{
+    AlmacenEventos, DatosEvento, EventoLibro, GeneradorIds, IdentificadorDispositivo, Reloj,
+};
+
+use dominio::cambio::catalogo_de_fabrica;
+use dominio::libro::{Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, IdMovimiento, Movimiento};
+
+/// Datos necesarios para corregir un movimiento existente.
+pub struct SolicitudCorregirMovimiento {
+    pub movimiento_id: String,
+    pub monto_correcto: String,
+}
+
+/// Errores que pueden ocurrir al corregir un movimiento.
+#[derive(Debug)]
+pub enum ErrorCorregirMovimiento<E> {
+    MovimientoNoExiste { movimiento_id: String },
+    CuentaNoExiste { cuenta_id: String },
+    Cuenta(ErrorCuenta),
+    Movimiento(ErrorMovimiento),
+    Almacen(E),
+}
+
+impl<E> ErrorCorregirMovimiento<E> {
+    /// Campo de la interfaz asociado al error cuando aplica.
+    pub fn campo(&self) -> Option<&str> {
+        match self {
+            Self::MovimientoNoExiste { .. } => Some("movimiento"),
+
+            Self::CuentaNoExiste { .. } | Self::Cuenta(_) => Some("cuenta"),
+
+            Self::Movimiento(error) => Some(error.campo()),
+
+            Self::Almacen(_) => None,
+        }
+    }
+}
+
+/// Caso de uso encargado de corregir un movimiento sin
+/// modificar ni eliminar el evento original.
+pub struct CorregirMovimiento<'a, A, R, G, D>
+where
+    A: AlmacenEventos,
+    R: Reloj,
+    G: GeneradorIds,
+    D: IdentificadorDispositivo,
+{
+    almacen: &'a mut A,
+    reloj: &'a R,
+    generador_ids: &'a G,
+    dispositivo: &'a D,
+}
+
+impl<'a, A, R, G, D> CorregirMovimiento<'a, A, R, G, D>
+where
+    A: AlmacenEventos,
+    R: Reloj,
+    G: GeneradorIds,
+    D: IdentificadorDispositivo,
+{
+    /// Construye el caso de uso con sus dependencias.
+    pub fn nuevo(
+        almacen: &'a mut A,
+        reloj: &'a R,
+        generador_ids: &'a G,
+        dispositivo: &'a D,
+    ) -> Self {
+        Self {
+            almacen,
+            reloj,
+            generador_ids,
+            dispositivo,
+        }
+    }
+
+    /// Calcula y registra un ajuste que lleva el movimiento
+    /// original al monto correcto indicado.
+    pub fn ejecutar(
+        &mut self,
+        solicitud: SolicitudCorregirMovimiento,
+    ) -> Result<Ajuste, ErrorCorregirMovimiento<A::Error>> {
+        let eventos = self
+            .almacen
+            .listar()
+            .map_err(ErrorCorregirMovimiento::Almacen)?;
+
+        // Solamente MovimientoRegistrado puede corregirse.
+        // Los eventos MovimientoCorregido nunca se corrigen directamente.
+        let evento_original = eventos
+            .iter()
+            .find_map(|evento| match &evento.datos {
+                DatosEvento::MovimientoRegistrado(datos)
+                    if datos.movimiento_id == solicitud.movimiento_id =>
+                {
+                    Some(datos)
+                }
+
+                _ => None,
+            })
+            .ok_or_else(|| ErrorCorregirMovimiento::MovimientoNoExiste {
+                movimiento_id: solicitud.movimiento_id.clone(),
+            })?;
+
+        let catalogo = catalogo_de_fabrica();
+
+        // Recupera la cuenta del movimiento para reconstruir
+        // correctamente sus montos y moneda.
+        let evento_cuenta = eventos
+            .iter()
+            .find_map(|evento| match &evento.datos {
+                DatosEvento::CuentaCreada(datos)
+                    if datos.cuenta_id == evento_original.cuenta_id =>
+                {
+                    Some(datos)
+                }
+
+                _ => None,
+            })
+            .ok_or_else(|| ErrorCorregirMovimiento::CuentaNoExiste {
+                cuenta_id: evento_original.cuenta_id.clone(),
+            })?;
+
+        let cuenta = Cuenta::desde_evento(evento_cuenta, &catalogo)
+            .map_err(ErrorCorregirMovimiento::Cuenta)?;
+
+        let original = Movimiento::desde_evento(evento_original, &cuenta)
+            .map_err(ErrorCorregirMovimiento::Movimiento)?;
+
+        // Reconstruye solamente las correcciones que corresponden
+        // al movimiento original. Así una segunda corrección parte
+        // del monto vigente, no nuevamente del monto inicial.
+        let anteriores: Vec<Ajuste> = eventos
+            .iter()
+            .filter_map(|evento| match &evento.datos {
+                DatosEvento::MovimientoCorregido(datos)
+                    if datos.movimiento_id == solicitud.movimiento_id =>
+                {
+                    Some(datos)
+                }
+
+                _ => None,
+            })
+            .map(|datos| {
+                Ajuste::desde_evento(datos, &cuenta).map_err(ErrorCorregirMovimiento::Movimiento)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let ajuste = Ajuste::por_diferencia(
+            IdMovimiento::nuevo(&self.generador_ids.generar()),
+            &original,
+            &anteriores,
+            &solicitud.monto_correcto,
+        )
+        .map_err(ErrorCorregirMovimiento::Movimiento)?;
+
+        let evento = EventoLibro {
+            id: self.generador_ids.generar(),
+            momento: self.reloj.ahora(),
+            dispositivo_origen: self.dispositivo.obtener(),
+
+            datos: DatosEvento::MovimientoCorregido(ajuste.evento_correccion()),
+        };
+
+        self.almacen
+            .guardar(evento)
+            .map_err(ErrorCorregirMovimiento::Almacen)?;
+
+        Ok(ajuste)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::fakes::{
+        AlmacenEventosMemoria, GeneradorIdsFalso, IdentificadorDispositivoFalso, RelojFalso,
+    };
+
+    use crate::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
+
+    use dominio::libro::{CuentaCreada, MovimientoRegistrado, TipoCuenta, TipoMovimiento};
+
+    /// Prepara una cuenta y un gasto original de 100 USD.
+    fn preparar_libro(almacen: &mut AlmacenEventosMemoria) {
+        almacen
+            .guardar(EventoLibro {
+                id: "e-cuenta".to_string(),
+                momento: "2026-10-20T10:00:00Z".to_string(),
+                dispositivo_origen: "test".to_string(),
+
+                datos: DatosEvento::CuentaCreada(CuentaCreada {
+                    cuenta_id: "cuenta-1".to_string(),
+                    nombre: "Banco".to_string(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: "USD".to_string(),
+                    saldo_inicial: "1000.00".to_string(),
+                }),
+            })
+            .unwrap();
+
+        almacen
+            .guardar(EventoLibro {
+                id: "e-mov".to_string(),
+                momento: "2026-10-20T11:00:00Z".to_string(),
+                dispositivo_origen: "test".to_string(),
+
+                datos: DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+                    movimiento_id: "mov-1".to_string(),
+                    cuenta_id: "cuenta-1".to_string(),
+                    tipo: TipoMovimiento::Gasto,
+                    monto: "100.00".to_string(),
+                    fecha: "2026-10-20".to_string(),
+                    categoria_id: "cat-alimentacion".to_string(),
+                    nota: None,
+                }),
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn permite_corregir_un_movimiento_a_cero() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+
+        let generador =
+            GeneradorIdsFalso::nuevo(vec!["ajuste-1".to_string(), "evento-ajuste-1".to_string()]);
+
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+        let ajuste = {
+            let mut caso =
+                CorregirMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+            caso.ejecutar(SolicitudCorregirMovimiento {
+                movimiento_id: "mov-1".to_string(),
+                monto_correcto: "0".to_string(),
+            })
+            .unwrap()
+        };
+
+        assert_eq!(ajuste.monto_correcto().cantidad().to_string(), "0.00");
+
+        // El gasto original era 100 USD, por lo que anularlo
+        // completamente produce un ajuste de +100 al saldo.
+        assert_eq!(ajuste.diferencia().cantidad().to_string(), "100.00");
+
+        let eventos = almacen.listar().unwrap();
+
+        assert!(eventos.iter().any(|evento| {
+            matches!(
+                &evento.datos,
+                DatosEvento::MovimientoCorregido(datos)
+                    if datos.movimiento_id == "mov-1"
+                        && datos.monto_correcto == "0.00"
+            )
+        }));
+    }
+
+    #[test]
+    fn corrige_un_movimiento_sin_modificar_el_original() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+
+        let generador =
+            GeneradorIdsFalso::nuevo(vec!["ajuste-1".to_string(), "evento-ajuste-1".to_string()]);
+
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+        let ajuste = {
+            let mut caso =
+                CorregirMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+            caso.ejecutar(SolicitudCorregirMovimiento {
+                movimiento_id: "mov-1".to_string(),
+                monto_correcto: "50.00".to_string(),
+            })
+            .unwrap()
+        };
+
+        assert_eq!(ajuste.monto_correcto().cantidad().to_string(), "50.00");
+
+        // Reducir un gasto de 100 a 50 devuelve 50 al saldo.
+        assert_eq!(ajuste.diferencia().cantidad().to_string(), "50.00");
+
+        let eventos = almacen.listar().unwrap();
+
+        // El movimiento original sigue existiendo.
+        assert!(eventos.iter().any(|evento| {
+            matches!(
+                &evento.datos,
+                DatosEvento::MovimientoRegistrado(datos)
+                    if datos.movimiento_id == "mov-1"
+            )
+        }));
+
+        // Y además existe un nuevo evento de corrección.
+        assert!(eventos.iter().any(|evento| {
+            matches!(
+                &evento.datos,
+                DatosEvento::MovimientoCorregido(datos)
+                    if datos.movimiento_id == "mov-1"
+            )
+        }));
+    }
+
+    #[test]
+    fn segunda_correccion_parte_del_valor_vigente() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+
+        let generador = GeneradorIdsFalso::nuevo(vec![
+            "ajuste-1".to_string(),
+            "evento-ajuste-1".to_string(),
+            "ajuste-2".to_string(),
+            "evento-ajuste-2".to_string(),
+        ]);
+
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+        {
+            let mut caso =
+                CorregirMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+            caso.ejecutar(SolicitudCorregirMovimiento {
+                movimiento_id: "mov-1".to_string(),
+                monto_correcto: "50.00".to_string(),
+            })
+            .unwrap();
+        }
+
+        let segundo = {
+            let mut caso =
+                CorregirMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+            caso.ejecutar(SolicitudCorregirMovimiento {
+                movimiento_id: "mov-1".to_string(),
+                monto_correcto: "80.00".to_string(),
+            })
+            .unwrap()
+        };
+
+        // Ya estaba corregido a 50.
+        // Pasar de 50 a 80 en un gasto resta 30 al saldo.
+        assert_eq!(segundo.diferencia().cantidad().to_string(), "-30.00");
+    }
+}

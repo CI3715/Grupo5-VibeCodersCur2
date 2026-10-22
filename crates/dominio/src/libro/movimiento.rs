@@ -127,6 +127,9 @@ impl Movimiento {
         MovimientoRegistrado {
             movimiento_id: self.id.valor().to_string(),
             cuenta_id: self.cuenta_id.valor().to_string(),
+            // La nota pertenece al evento de registro y será completada
+            // por el caso de uso cuando el usuario haya proporcionado una.
+            nota: None,
             tipo: self.tipo,
             monto: self.monto.cantidad().to_string(),
             fecha: self.fecha.to_string(),

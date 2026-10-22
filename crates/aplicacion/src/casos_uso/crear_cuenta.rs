@@ -1,4 +1,6 @@
-use crate::puertos::{AlmacenEventos, EventoLibro, GeneradorIds, IdentificadorDispositivo, Reloj};
+use crate::puertos::{
+    AlmacenEventos, DatosEvento, EventoLibro, GeneradorIds, IdentificadorDispositivo, Reloj,
+};
 
 use dominio::cambio::catalogo_de_fabrica;
 use dominio::libro::{Cuenta, ErrorCuenta, IdCuenta, TipoCuenta, buscar_moneda};
@@ -91,12 +93,12 @@ where
         // otra cuenta con el mismo nombre.
         let eventos = self.almacen.listar().map_err(ErrorCrearCuenta::Almacen)?;
 
-        // Los nombres de cuenta no pueden repetirse ignorando
-        // diferencias entre mayúsculas y minúsculas.
-        if eventos
-            .iter()
-            .any(|evento| cuenta.tiene_nombre(&evento.datos.nombre))
-        {
+        // Solo los eventos CuentaCreada participan en la validación
+        // de nombres repetidos. Los demás eventos del libro se ignoran.
+        if eventos.iter().any(|evento| match &evento.datos {
+            DatosEvento::CuentaCreada(datos) => cuenta.tiene_nombre(&datos.nombre),
+            _ => false,
+        }) {
             return Err(ErrorCrearCuenta::Validacion(ErrorCuenta::NombreRepetido {
                 nombre: cuenta.nombre().to_string(),
             }));
@@ -111,15 +113,18 @@ where
             id: self.generador_ids.generar(),
             momento: self.reloj.ahora(),
             dispositivo_origen: self.dispositivo.obtener(),
-            datos,
+
+            // Se identifica explícitamente qué tipo de evento
+            // estamos agregando al libro general.
+            datos: DatosEvento::CuentaCreada(datos),
         };
 
         // Persiste el evento mediante el puerto de almacenamiento.
         self.almacen
             .guardar(evento)
             .map_err(ErrorCrearCuenta::Almacen)?;
-            
-         // Devuelve la cuenta creada al caller.
+
+        // Devuelve la cuenta creada al caller.
         Ok(cuenta)
     }
 }
@@ -176,11 +181,17 @@ mod tests {
         assert_eq!(evento.momento, "2026-10-18T12:00:00Z");
         assert_eq!(evento.dispositivo_origen, "dispositivo-test");
 
-        assert_eq!(evento.datos.cuenta_id, "cuenta-001");
-        assert_eq!(evento.datos.nombre, "Banesco");
-        assert_eq!(evento.datos.tipo, TipoCuenta::Banco);
-        assert_eq!(evento.datos.moneda, "USD");
-        assert_eq!(evento.datos.saldo_inicial, "100.00");
+        // Verifica que el evento almacenado sea específicamente
+        // un CuentaCreada antes de revisar sus datos internos.
+        let DatosEvento::CuentaCreada(datos) = &evento.datos else {
+            panic!("se esperaba un evento CuentaCreada");
+        };
+
+        assert_eq!(datos.cuenta_id, "cuenta-001");
+        assert_eq!(datos.nombre, "Banesco");
+        assert_eq!(datos.tipo, TipoCuenta::Banco);
+        assert_eq!(datos.moneda, "USD");
+        assert_eq!(datos.saldo_inicial, "100.00");
     }
 
     #[test]
