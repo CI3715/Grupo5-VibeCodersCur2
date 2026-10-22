@@ -16,12 +16,15 @@ impl AlmacenEventos for AlmacenEventosSqlite {
     fn guardar(&mut self, evento: EventoLibro) -> Result<(), Self::Error> {
         let datos = serde_json::to_string(&evento.datos).map_err(ErrorAlmacen::FormatoEvento)?;
 
+        let cuenta_id = evento.datos.cuenta_id.clone();
+
         self.insertar(&EventoAlmacenado {
             id: evento.id,
             tipo: CuentaCreada::TIPO.to_string(),
             registrado_en: evento.momento,
             dispositivo: evento.dispositivo_origen,
             datos,
+            cuenta_id: Some(cuenta_id),
         })?;
 
         Ok(())
@@ -112,6 +115,24 @@ mod tests {
     }
 
     #[test]
+    fn guardar_deja_el_cuenta_id_consultable_por_listar_por_cuenta() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        AlmacenEventos::guardar(&mut almacen, evento_de_prueba("e-1", "c-1"))
+            .expect("no se pudo guardar");
+        AlmacenEventos::guardar(&mut almacen, evento_de_prueba("e-2", "c-2"))
+            .expect("no se pudo guardar");
+
+        let de_c1 = almacen
+            .listar_por_cuenta("c-1")
+            .expect("no se pudo listar por cuenta");
+
+        assert_eq!(de_c1.len(), 1);
+        assert_eq!(de_c1[0].id, "e-1");
+        assert_eq!(de_c1[0].cuenta_id.as_deref(), Some("c-1"));
+    }
+
+    #[test]
     fn listar_no_incluye_eventos_de_otro_tipo() {
         let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
 
@@ -126,6 +147,7 @@ mod tests {
                 registrado_en: "2026-01-01T00:00:00Z".to_string(),
                 dispositivo: "dispositivo-prueba".to_string(),
                 datos: "{}".to_string(),
+                cuenta_id: None,
             })
             .expect("no se pudo insertar");
 
