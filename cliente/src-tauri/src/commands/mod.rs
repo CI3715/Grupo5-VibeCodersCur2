@@ -1,2 +1,3 @@
 pub mod cuentas;
+pub mod movimientos;
 pub mod ping;

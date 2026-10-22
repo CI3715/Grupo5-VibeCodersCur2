@@ -1,8 +1,6 @@
-use crate::puertos::{AlmacenEventos, DatosEvento};
+use crate::puertos::AlmacenEventos;
 
-use dominio::libro::Categoria;
-
-use super::categorias::{categorias_de_fabrica, codigo_tipo};
+use super::categorias::{categorias_disponibles, codigo_tipo};
 
 /// Categoría preparada para ser consumida por la interfaz.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,15 +41,9 @@ where
             .listar()
             .map_err(ErrorListarCategorias::Almacen)?;
 
-        let mut categorias = categorias_de_fabrica();
-
-        // Reconstruye las categorías personalizadas
-        // almacenadas como eventos CategoriaCreada.
-        categorias.extend(eventos.iter().filter_map(|evento| match &evento.datos {
-            DatosEvento::CategoriaCreada(datos) => Some(Categoria::desde_evento(datos)),
-
-            _ => None,
-        }));
+        // Las de fábrica más las personalizadas, reconstruidas
+        // desde los eventos CategoriaCreada.
+        let categorias = categorias_disponibles(&eventos);
 
         Ok(categorias
             .into_iter()

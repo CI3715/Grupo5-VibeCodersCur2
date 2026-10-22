@@ -146,7 +146,7 @@ export default function Home() {
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-sm mb-4 shadow-sm shrink-0 flex justify-between items-center gap-3">
             <span>{aviso}</span>
             <div className="flex gap-3 shrink-0">
-              {ultimo && !ultimo.movimiento.ajusta_a && (
+              {ultimo && (
                 <button
                   onClick={() => setCorrigiendo(true)}
                   className="font-semibold underline underline-offset-2 hover:text-emerald-950 cursor-pointer"
@@ -372,7 +372,11 @@ export default function Home() {
             onCerrar={() => setRegistrandoEn(null)}
             onRegistrado={async (movimiento) => {
               setUltimo({ cuenta: registrandoEn, movimiento });
-              setAviso(`Movimiento registrado en ${registrandoEn.nombre}.`);
+              setAviso(
+                movimiento.saldo_negativo
+                  ? `Movimiento registrado. ${registrandoEn.nombre} quedó en negativo.`
+                  : `Movimiento registrado en ${registrandoEn.nombre}.`,
+              );
               setRegistrandoEn(null);
               await cargarDatos();
             }}
@@ -390,10 +394,9 @@ export default function Home() {
           />
         )}
 
-        {corrigiendo && ultimo && ultimo.cuenta.id && (
+        {corrigiendo && ultimo && (
           <DialogoCorregir
             cuenta={{
-              id: ultimo.cuenta.id,
               nombre: ultimo.cuenta.nombre,
               // El saldo ya recargado, que incluye el movimiento a corregir.
               saldo: (cuentas.find((c) => c.id === ultimo.cuenta.id) ?? ultimo.cuenta).saldo,
@@ -401,10 +404,11 @@ export default function Home() {
             moneda={monedaDe(ultimo.cuenta.moneda)}
             movimiento={ultimo.movimiento}
             onCerrar={() => setCorrigiendo(false)}
-            onCorregido={async () => {
+            onCorregido={async (ajuste) => {
               setCorrigiendo(false);
               setAviso(`Movimiento corregido: se registró un ajuste en ${ultimo.cuenta.nombre}.`);
-              setUltimo(null);
+              // Se puede volver a corregir; la próxima vez parte del monto ya corregido.
+              setUltimo({ ...ultimo, movimiento: { ...ultimo.movimiento, monto: ajuste.monto_correcto } });
               await cargarDatos();
             }}
           />

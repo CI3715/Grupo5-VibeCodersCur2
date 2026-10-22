@@ -20,7 +20,7 @@ interface Props {
   onRegistrado: (movimiento: MovimientoDto) => void;
 }
 
-const CAMPOS = ['tipo', 'categoria_id', 'monto', 'fecha'];
+const CAMPOS = ['tipo', 'categoria', 'monto', 'fecha', 'nota'];
 
 export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegistrado }: Props) {
   const [categorias, setCategorias] = useState<Categoria[]>([]);
@@ -28,6 +28,7 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
   const [categoriaId, setCategoriaId] = useState('');
   const [monto, setMonto] = useState('');
   const [fecha, setFecha] = useState(fechaDeHoy);
+  const [nota, setNota] = useState('');
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState(false);
   const [creandoCategoria, setCreandoCategoria] = useState(false);
@@ -59,14 +60,14 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
   const limpiarErrorCategoria = () =>
     setErrores((actuales) => {
       const resto = { ...actuales };
-      delete resto.categoria_id;
+      delete resto.categoria;
       return resto;
     });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!categoriaId) {
-      setErrores({ categoria_id: 'Elige una categoría.' });
+      setErrores({ categoria: 'Elige una categoría.' });
       return;
     }
     setErrores({});
@@ -78,6 +79,7 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
         categoria_id: categoriaId,
         monto: monto.trim(),
         fecha,
+        nota: nota.trim() || undefined,
       });
       onRegistrado(movimiento);
     } catch (err) {
@@ -116,13 +118,13 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
             </div>
           </Campo>
 
-          <Campo etiqueta="Categoría" error={errores.categoria_id} htmlFor="movimiento-categoria">
+          <Campo etiqueta="Categoría" error={errores.categoria} htmlFor="movimiento-categoria">
             <div className="flex gap-2">
               <select
                 id="movimiento-categoria"
                 value={categoriaId}
                 onChange={(e) => setCategoriaId(e.target.value)}
-                className={claseControl(errores.categoria_id)}
+                className={claseControl(errores.categoria)}
               >
                 <option value="">Elige una categoría…</option>
                 {categoriasDelTipo.map((c) => (
@@ -162,6 +164,17 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
               max={fechaDeHoy()}
               onChange={(e) => setFecha(e.target.value)}
               className={claseControl(errores.fecha)}
+            />
+          </Campo>
+
+          <Campo etiqueta="Nota (opcional)" error={errores.nota} htmlFor="movimiento-nota">
+            <input
+              id="movimiento-nota"
+              type="text"
+              value={nota}
+              onChange={(e) => setNota(e.target.value)}
+              placeholder="Ej. Mercado del sábado"
+              className={claseControl(errores.nota)}
             />
           </Campo>
 

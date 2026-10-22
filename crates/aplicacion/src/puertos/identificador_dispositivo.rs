@@ -3,7 +3,6 @@
 ///
 /// El identificador permite registrar qué dispositivo
 /// originó cada evento del libro.
-
 pub trait IdentificadorDispositivo {
     fn obtener(&self) -> String;
 }

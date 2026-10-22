@@ -59,7 +59,7 @@ pub struct ErrorCampoDto {
 impl ErrorCampoDto {
     /// Error inesperado: el detalle técnico va al log y la interfaz recibe un
     /// mensaje sin trazas.
-    fn general(detalle: impl Debug, mensaje: &str) -> Self {
+    pub(crate) fn general(detalle: impl Debug, mensaje: &str) -> Self {
         log::error!("{detalle:?}");
         Self {
             campo: "general".to_string(),
@@ -108,7 +108,7 @@ pub fn crear_cuenta(
     )
 }
 
-fn listar(servicios: &Servicios) -> Result<ListadoCuentasDto, ErrorCampoDto> {
+pub(crate) fn listar(servicios: &Servicios) -> Result<ListadoCuentasDto, ErrorCampoDto> {
     const NO_SE_PUDO_LEER: &str = "No se pudieron cargar las cuentas. Intenta de nuevo.";
 
     let almacen = servicios
@@ -142,7 +142,7 @@ fn listar(servicios: &Servicios) -> Result<ListadoCuentasDto, ErrorCampoDto> {
     })
 }
 
-fn crear(
+pub(crate) fn crear(
     servicios: &Servicios,
     solicitud: SolicitudCrearCuenta,
 ) -> Result<CuentaDto, ErrorCampoDto> {
