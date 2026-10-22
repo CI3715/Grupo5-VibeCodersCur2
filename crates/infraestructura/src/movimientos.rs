@@ -1,16 +1,15 @@
 //! Guardar y leer los eventos de Entrega 3 (`CategoriaCreada`,
 //! `MovimientoRegistrado`, `MovimientoCorregido`) sobre el almacén genérico
-//! de [`crate::sqlite_eventos`], y la carga de las categorías de fábrica.
+//! de [`crate::sqlite_eventos`], y la carga de las categorías de fábrica
+//! (la lista es la de `aplicacion`).
 //!
 //! Igual que en [`crate::cuentas`]: esto solo convierte eventos de dominio
 //! a/desde el formato genérico (JSON en `datos`); no implementa ningún
 //! puerto de `aplicacion` todavía porque sus casos de uso de Entrega 3 no
 //! existen aún.
 
-use dominio::libro::{
-    Categoria, CategoriaCreada, IdCategoria, MovimientoCorregido, MovimientoRegistrado,
-    TipoMovimiento,
-};
+pub use aplicacion::casos_uso::categorias_de_fabrica;
+use dominio::libro::{CategoriaCreada, MovimientoCorregido, MovimientoRegistrado};
 
 use crate::sqlite_eventos::{AlmacenEventosSqlite, ErrorAlmacen, EventoAlmacenado};
 
@@ -125,39 +124,11 @@ impl AlmacenEventosSqlite {
     }
 }
 
-/// Categorías que trae la aplicación de fábrica (RF-MOV-02), con ids fijos
-/// a propósito: así cargarlas más de una vez no las duplica (reusa el mismo
-/// `INSERT OR IGNORE` del resto del almacén).
-pub fn categorias_de_fabrica() -> Vec<Categoria> {
-    [
-        ("cat-alimentacion", "Alimentación", TipoMovimiento::Gasto),
-        ("cat-transporte", "Transporte", TipoMovimiento::Gasto),
-        ("cat-servicios", "Servicios", TipoMovimiento::Gasto),
-        ("cat-salud", "Salud", TipoMovimiento::Gasto),
-        ("cat-educacion", "Educación", TipoMovimiento::Gasto),
-        (
-            "cat-entretenimiento",
-            "Entretenimiento",
-            TipoMovimiento::Gasto,
-        ),
-        ("cat-otros-gastos", "Otros gastos", TipoMovimiento::Gasto),
-        ("cat-salario", "Salario", TipoMovimiento::Ingreso),
-        ("cat-ventas", "Ventas", TipoMovimiento::Ingreso),
-        ("cat-regalos", "Regalos", TipoMovimiento::Ingreso),
-        (
-            "cat-otros-ingresos",
-            "Otros ingresos",
-            TipoMovimiento::Ingreso,
-        ),
-    ]
-    .into_iter()
-    .map(|(id, nombre, tipo)| Categoria::nueva(IdCategoria::nuevo(id), nombre, tipo))
-    .collect()
-}
-
 /// Inserta las categorías de fábrica que todavía no existan. Llamarlo en
 /// cada arranque de la app es seguro: los ids fijos de
-/// [`categorias_de_fabrica`] hacen que no se dupliquen.
+/// [`categorias_de_fabrica`] hacen que no se dupliquen. La lista es la de
+/// `aplicacion` (no hay otra copia), y los casos de uso tampoco las repiten
+/// si ya están guardadas como eventos.
 pub fn cargar_categorias_de_fabrica(
     almacen: &AlmacenEventosSqlite,
     registrado_en: &str,
@@ -178,6 +149,7 @@ pub fn cargar_categorias_de_fabrica(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dominio::libro::TipoMovimiento;
 
     fn movimiento_de_prueba(id: &str, cuenta_id: &str) -> MovimientoRegistrado {
         MovimientoRegistrado {

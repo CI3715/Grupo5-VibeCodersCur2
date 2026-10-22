@@ -2,10 +2,12 @@ use crate::puertos::{
     AlmacenEventos, DatosEvento, EventoLibro, GeneradorIds, IdentificadorDispositivo, Reloj,
 };
 
-use dominio::cambio::catalogo_de_fabrica;
-use dominio::libro::{Cuenta, ErrorCuenta, ErrorMovimiento, Fecha, IdMovimiento, Movimiento};
+use dominio::cambio::{ErrorMonto, Monto, catalogo_de_fabrica};
+use dominio::libro::{
+    Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Fecha, IdMovimiento, Movimiento, calcular_saldo,
+};
 
-use super::categorias::{categorias_de_fabrica, tipo_desde_codigo};
+use super::categorias::{categorias_disponibles, tipo_desde_codigo};
 
 /// Datos necesarios para registrar un ingreso o gasto.
 ///
@@ -20,6 +22,17 @@ pub struct SolicitudRegistrarMovimiento {
     pub nota: Option<String>,
 }
 
+/// Movimiento registrado junto con el saldo en que queda la cuenta.
+///
+/// Un saldo negativo no impide registrar (una tarjeta o un descuido
+/// pueden dejarlo así), pero la interfaz debe advertirlo.
+#[derive(Debug)]
+pub struct ResultadoRegistrarMovimiento {
+    pub movimiento: Movimiento,
+    pub saldo_resultante: Monto,
+    pub saldo_negativo: bool,
+}
+
 /// Errores que pueden ocurrir al registrar un movimiento.
 #[derive(Debug)]
 pub enum ErrorRegistrarMovimiento<E> {
@@ -28,6 +41,7 @@ pub enum ErrorRegistrarMovimiento<E> {
     TipoDesconocido { tipo: String },
     Cuenta(ErrorCuenta),
     Movimiento(ErrorMovimiento),
+    Monto(ErrorMonto),
     Almacen(E),
 }
 
@@ -43,7 +57,7 @@ impl<E> ErrorRegistrarMovimiento<E> {
 
             Self::Movimiento(error) => Some(error.campo()),
 
-            Self::Almacen(_) => None,
+            Self::Monto(_) | Self::Almacen(_) => None,
         }
     }
 }
@@ -85,12 +99,12 @@ where
         }
     }
 
-    /// Valida el movimiento mediante el dominio y registra
-    /// un evento MovimientoRegistrado en el libro.
+    /// Valida el movimiento mediante el dominio, registra un evento
+    /// MovimientoRegistrado en el libro y avisa si el saldo queda negativo.
     pub fn ejecutar(
         &mut self,
         solicitud: SolicitudRegistrarMovimiento,
-    ) -> Result<Movimiento, ErrorRegistrarMovimiento<A::Error>> {
+    ) -> Result<ResultadoRegistrarMovimiento, ErrorRegistrarMovimiento<A::Error>> {
         let eventos = self
             .almacen
             .listar()
@@ -123,15 +137,7 @@ where
 
         // Las categorías disponibles son las incluidas de fábrica
         // más las creadas por el usuario.
-        let mut categorias = categorias_de_fabrica();
-
-        categorias.extend(eventos.iter().filter_map(|evento| match &evento.datos {
-            DatosEvento::CategoriaCreada(datos) => {
-                Some(dominio::libro::Categoria::desde_evento(datos))
-            }
-
-            _ => None,
-        }));
+        let categorias = categorias_disponibles(&eventos);
 
         let categoria = categorias
             .iter()
@@ -156,6 +162,48 @@ where
         )
         .map_err(ErrorRegistrarMovimiento::Movimiento)?;
 
+        // Saldo en que queda la cuenta con este movimiento, calculado igual
+        // que en ListarCuentas: desde todo el historial de la cuenta.
+        let mut movimientos: Vec<Movimiento> = eventos
+            .iter()
+            .filter_map(|evento| match &evento.datos {
+                DatosEvento::MovimientoRegistrado(datos)
+                    if datos.cuenta_id == solicitud.cuenta_id =>
+                {
+                    Some(datos)
+                }
+
+                _ => None,
+            })
+            .map(|datos| {
+                Movimiento::desde_evento(datos, &cuenta)
+                    .map_err(ErrorRegistrarMovimiento::Movimiento)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        movimientos.push(movimiento.clone());
+
+        let ajustes: Vec<Ajuste> = eventos
+            .iter()
+            .filter_map(|evento| match &evento.datos {
+                DatosEvento::MovimientoCorregido(datos)
+                    if datos.cuenta_id == solicitud.cuenta_id =>
+                {
+                    Some(datos)
+                }
+
+                _ => None,
+            })
+            .map(|datos| {
+                Ajuste::desde_evento(datos, &cuenta).map_err(ErrorRegistrarMovimiento::Movimiento)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let saldo_resultante = calcular_saldo(&cuenta, &movimientos, &ajustes)
+            .map_err(ErrorRegistrarMovimiento::Monto)?
+            .saldo;
+        let saldo_negativo = saldo_resultante.cantidad().is_sign_negative()
+            && !saldo_resultante.cantidad().is_zero();
+
         // La nota es opcional. Una cadena vacía o compuesta solo
         // por espacios se trata como ausencia de nota.
         let nota = solicitud
@@ -179,7 +227,11 @@ where
             .guardar(evento)
             .map_err(ErrorRegistrarMovimiento::Almacen)?;
 
-        Ok(movimiento)
+        Ok(ResultadoRegistrarMovimiento {
+            movimiento,
+            saldo_resultante,
+            saldo_negativo,
+        })
     }
 }
 
@@ -240,6 +292,7 @@ mod tests {
                 nota: Some("Mercado del sábado".to_string()),
             })
             .unwrap()
+            .movimiento
         };
 
         assert_eq!(movimiento.id().valor(), "mov-1");
@@ -265,6 +318,62 @@ mod tests {
                 .iter()
                 .any(|evento| { matches!(evento.datos, DatosEvento::MovimientoRegistrado(_)) })
         );
+    }
+
+    /// Registra un gasto de `monto` en la cuenta de prueba (saldo inicial 100.00).
+    fn registrar_gasto(
+        almacen: &mut AlmacenEventosMemoria,
+        id: &str,
+        monto: &str,
+    ) -> ResultadoRegistrarMovimiento {
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+        let generador = GeneradorIdsFalso::nuevo(vec![id.to_string(), format!("evento-{id}")]);
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+        RegistrarMovimiento::nuevo(almacen, &reloj, &generador, &dispositivo)
+            .ejecutar(SolicitudRegistrarMovimiento {
+                cuenta_id: "cuenta-1".to_string(),
+                tipo: "gasto".to_string(),
+                monto: monto.to_string(),
+                fecha: "2026-10-20".to_string(),
+                categoria_id: "cat-alimentacion".to_string(),
+                nota: None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn advierte_si_el_saldo_queda_negativo_pero_registra_igual() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        guardar_cuenta(&mut almacen);
+
+        let primero = registrar_gasto(&mut almacen, "mov-1", "60");
+        assert_eq!(primero.saldo_resultante.cantidad().to_string(), "40.00");
+        assert!(!primero.saldo_negativo);
+
+        // El saldo resultante cuenta los movimientos anteriores de la cuenta.
+        let segundo = registrar_gasto(&mut almacen, "mov-2", "50");
+        assert_eq!(segundo.saldo_resultante.cantidad().to_string(), "-10.00");
+        assert!(segundo.saldo_negativo);
+
+        let registrados = almacen
+            .listar()
+            .unwrap()
+            .iter()
+            .filter(|evento| matches!(evento.datos, DatosEvento::MovimientoRegistrado(_)))
+            .count();
+        assert_eq!(registrados, 2, "la advertencia no impide registrar");
+    }
+
+    #[test]
+    fn no_advierte_si_el_saldo_queda_en_cero() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        guardar_cuenta(&mut almacen);
+
+        let resultado = registrar_gasto(&mut almacen, "mov-1", "100");
+
+        assert!(resultado.saldo_resultante.cantidad().is_zero());
+        assert!(!resultado.saldo_negativo);
     }
 
     #[test]

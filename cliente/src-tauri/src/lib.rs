@@ -18,6 +18,11 @@ pub fn run() {
             commands::cuentas::listar_monedas,
             commands::cuentas::listar_cuentas,
             commands::cuentas::crear_cuenta,
+            commands::movimientos::listar_categorias,
+            commands::movimientos::crear_categoria,
+            commands::movimientos::registrar_movimiento,
+            commands::movimientos::corregir_movimiento,
+            commands::movimientos::detalle_cuenta,
         ])
         .setup(|app| {
             // Logs en consola solo en desarrollo (`npm run tauri dev`).

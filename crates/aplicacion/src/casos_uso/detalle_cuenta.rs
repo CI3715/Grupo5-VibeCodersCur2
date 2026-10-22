@@ -5,7 +5,7 @@ use dominio::libro::{
     Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Movimiento, TipoMovimiento, calcular_saldo,
 };
 
-use super::categorias::{categorias_de_fabrica, codigo_tipo};
+use super::categorias::{categorias_disponibles, codigo_tipo};
 
 /// Movimiento preparado para mostrarse en el detalle de una cuenta.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +65,11 @@ impl<'a, A> DetalleCuenta<'a, A>
 where
     A: AlmacenEventos,
 {
+    /// Construye el caso de uso utilizando un almacén de eventos.
+    pub fn nuevo(almacen: &'a A) -> Self {
+        Self { almacen }
+    }
+
     /// Reconstruye la cuenta, calcula su saldo actual y genera
     /// el historial que necesita la interfaz.
     pub fn ejecutar(
@@ -126,15 +131,7 @@ where
             calcular_saldo(&cuenta, &movimientos, &ajustes).map_err(ErrorDetalleCuenta::Monto)?;
 
         // Categorías disponibles para mostrar sus nombres.
-        let mut categorias = categorias_de_fabrica();
-
-        categorias.extend(eventos.iter().filter_map(|evento| match &evento.datos {
-            DatosEvento::CategoriaCreada(datos) => {
-                Some(dominio::libro::Categoria::desde_evento(datos))
-            }
-
-            _ => None,
-        }));
+        let categorias = categorias_disponibles(&eventos);
 
         // Guardamos también el momento del evento para ordenar correctamente
         // dos movimientos que tengan la misma fecha.

@@ -1,0 +1,610 @@
+//! Comandos Tauri de la Entrega 3: `listar_categorias`, `crear_categoria`,
+//! `registrar_movimiento`, `corregir_movimiento` y `detalle_cuenta`.
+//!
+//! Igual que en `cuentas.rs`, cada comando toma las piezas de la raíz de
+//! composición y llama al caso de uso; los `...Dto` son el contrato con la
+//! interfaz y los montos viajan siempre como texto.
+
+use aplicacion::casos_uso::{
+    CategoriaListada, CorregirMovimiento, CrearCategoria, DetalleCuenta, ErrorCorregirMovimiento,
+    ErrorCrearCategoria, ErrorRegistrarMovimiento, ListarCategorias, MovimientoDetalle,
+    RegistrarMovimiento, ResultadoRegistrarMovimiento, SolicitudCorregirMovimiento,
+    SolicitudCrearCategoria, SolicitudRegistrarMovimiento,
+};
+use dominio::libro::{Ajuste, Categoria, TipoMovimiento};
+use serde::Serialize;
+use tauri::State;
+
+use super::cuentas::ErrorCampoDto;
+use crate::composicion::Servicios;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CategoriaDto {
+    pub id: String,
+    pub nombre: String,
+    /// "ingreso" o "gasto".
+    pub tipo: String,
+}
+
+/// Movimiento recién registrado. El monto es positivo; el signo lo da `tipo`.
+/// `saldo_negativo` es la advertencia de que la cuenta quedó en negativo
+/// (el movimiento se registra igual).
+#[derive(Debug, Serialize)]
+pub struct MovimientoDto {
+    pub id: String,
+    pub cuenta_id: String,
+    pub categoria_id: String,
+    pub tipo: String,
+    pub monto: String,
+    pub fecha: String,
+    pub saldo_resultante: String,
+    pub saldo_negativo: bool,
+}
+
+/// Ajuste creado al corregir. `diferencia` es su efecto en el saldo, con
+/// signo ("-20.00" baja el saldo).
+#[derive(Debug, Serialize)]
+pub struct AjusteDto {
+    pub id: String,
+    pub cuenta_id: String,
+    pub movimiento_original_id: String,
+    pub monto_correcto: String,
+    pub diferencia: String,
+    pub fecha: String,
+}
+
+/// Una fila del historial. `tipo` es "ingreso", "gasto" o "ajuste" y
+/// `monto` ya trae el signo de su efecto en el saldo ("+800.00", "-500.00").
+#[derive(Debug, Serialize)]
+pub struct MovimientoDetalleDto {
+    pub id: String,
+    pub fecha: String,
+    pub tipo: String,
+    pub categoria: String,
+    pub nota: Option<String>,
+    pub monto: String,
+    pub corregido: bool,
+    pub es_ajuste: bool,
+    pub movimiento_original_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DetalleCuentaDto {
+    pub id: String,
+    pub nombre: String,
+    pub tipo: String,
+    pub moneda: String,
+    pub saldo_actual: String,
+    pub saldo_inicial: String,
+    pub total_ingresos: String,
+    pub total_gastos: String,
+    pub total_ajustes: String,
+    /// Más reciente primero.
+    pub movimientos: Vec<MovimientoDetalleDto>,
+}
+
+#[tauri::command]
+pub fn listar_categorias(
+    servicios: State<'_, Servicios>,
+) -> Result<Vec<CategoriaDto>, ErrorCampoDto> {
+    listar(&servicios)
+}
+
+/// `invoke('crear_categoria', { nombre, tipo })`.
+#[tauri::command(rename_all = "snake_case")]
+pub fn crear_categoria(
+    servicios: State<'_, Servicios>,
+    nombre: String,
+    tipo: String,
+) -> Result<CategoriaDto, ErrorCampoDto> {
+    crear(&servicios, SolicitudCrearCategoria { nombre, tipo })
+}
+
+/// `invoke('registrar_movimiento', { cuenta_id, tipo, categoria_id, monto, fecha, nota })`.
+/// La moneda no viaja: el caso de uso la toma de la cuenta.
+#[tauri::command(rename_all = "snake_case")]
+pub fn registrar_movimiento(
+    servicios: State<'_, Servicios>,
+    cuenta_id: String,
+    tipo: String,
+    categoria_id: String,
+    monto: String,
+    fecha: String,
+    nota: Option<String>,
+) -> Result<MovimientoDto, ErrorCampoDto> {
+    registrar(
+        &servicios,
+        SolicitudRegistrarMovimiento {
+            cuenta_id,
+            tipo,
+            monto,
+            fecha,
+            categoria_id,
+            nota,
+        },
+    )
+}
+
+/// `invoke('corregir_movimiento', { movimiento_id, monto_correcto })`.
+#[tauri::command(rename_all = "snake_case")]
+pub fn corregir_movimiento(
+    servicios: State<'_, Servicios>,
+    movimiento_id: String,
+    monto_correcto: String,
+) -> Result<AjusteDto, ErrorCampoDto> {
+    corregir(
+        &servicios,
+        SolicitudCorregirMovimiento {
+            movimiento_id,
+            monto_correcto,
+        },
+    )
+}
+
+/// `invoke('detalle_cuenta', { cuenta_id })`.
+#[tauri::command(rename_all = "snake_case")]
+pub fn detalle_cuenta(
+    servicios: State<'_, Servicios>,
+    cuenta_id: String,
+) -> Result<DetalleCuentaDto, ErrorCampoDto> {
+    detalle(&servicios, &cuenta_id)
+}
+
+fn listar(servicios: &Servicios) -> Result<Vec<CategoriaDto>, ErrorCampoDto> {
+    const NO_SE_PUDO_LEER: &str = "No se pudieron cargar las categorías. Intenta de nuevo.";
+
+    let almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
+    let categorias = ListarCategorias::nuevo(&*almacen)
+        .ejecutar()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
+
+    Ok(categorias
+        .into_iter()
+        .map(|CategoriaListada { id, nombre, tipo }| CategoriaDto { id, nombre, tipo })
+        .collect())
+}
+
+fn crear(
+    servicios: &Servicios,
+    solicitud: SolicitudCrearCategoria,
+) -> Result<CategoriaDto, ErrorCampoDto> {
+    const NO_SE_PUDO_GUARDAR: &str = "No se pudo guardar la categoría. Intenta de nuevo.";
+
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR))?;
+    let categoria = CrearCategoria::nuevo(
+        &mut *almacen,
+        &servicios.reloj,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .ejecutar(solicitud)
+    .map_err(|error| {
+        let mensaje = match &error {
+            ErrorCrearCategoria::NombreVacio => {
+                "El nombre de la categoría no puede estar vacío.".to_string()
+            }
+            ErrorCrearCategoria::NombreRepetido { nombre } => {
+                format!("Ya tienes una categoría de este tipo llamada «{nombre}».")
+            }
+            ErrorCrearCategoria::TipoDesconocido { .. } => {
+                "Elige si la categoría es de ingreso o de gasto.".to_string()
+            }
+            ErrorCrearCategoria::Almacen(e) => {
+                return ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR);
+            }
+        };
+        de_campo(error.campo(), mensaje)
+    })?;
+
+    Ok(categoria_a_dto(&categoria))
+}
+
+fn registrar(
+    servicios: &Servicios,
+    solicitud: SolicitudRegistrarMovimiento,
+) -> Result<MovimientoDto, ErrorCampoDto> {
+    const NO_SE_PUDO_GUARDAR: &str = "No se pudo guardar el movimiento. Intenta de nuevo.";
+
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR))?;
+    let resultado = RegistrarMovimiento::nuevo(
+        &mut *almacen,
+        &servicios.reloj,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .ejecutar(solicitud)
+    .map_err(|error| {
+        let mensaje = match &error {
+            ErrorRegistrarMovimiento::CuentaNoExiste { .. } => {
+                "La cuenta ya no existe. Vuelve a Mis cuentas.".to_string()
+            }
+            ErrorRegistrarMovimiento::CategoriaNoExiste { .. } => {
+                "Elige una categoría.".to_string()
+            }
+            ErrorRegistrarMovimiento::TipoDesconocido { .. } => {
+                "Elige si es un ingreso o un gasto.".to_string()
+            }
+            ErrorRegistrarMovimiento::Cuenta(e) => e.to_string(),
+            ErrorRegistrarMovimiento::Movimiento(e) => e.to_string(),
+            ErrorRegistrarMovimiento::Monto(e) => {
+                return ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR);
+            }
+            ErrorRegistrarMovimiento::Almacen(e) => {
+                return ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR);
+            }
+        };
+        de_campo(error.campo(), mensaje)
+    })?;
+
+    Ok(movimiento_a_dto(&resultado))
+}
+
+fn corregir(
+    servicios: &Servicios,
+    solicitud: SolicitudCorregirMovimiento,
+) -> Result<AjusteDto, ErrorCampoDto> {
+    const NO_SE_PUDO_GUARDAR: &str = "No se pudo guardar la corrección. Intenta de nuevo.";
+
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR))?;
+    let ajuste = CorregirMovimiento::nuevo(
+        &mut *almacen,
+        &servicios.reloj,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .ejecutar(solicitud)
+    .map_err(|error| {
+        let mensaje = match &error {
+            // Un ajuste no es un MovimientoRegistrado, así que intentar
+            // corregirlo también cae aquí.
+            ErrorCorregirMovimiento::MovimientoNoExiste { .. } => {
+                "Este movimiento no existe o es un ajuste, que no se puede corregir.".to_string()
+            }
+            ErrorCorregirMovimiento::CuentaNoExiste { .. } => {
+                "La cuenta de este movimiento ya no existe.".to_string()
+            }
+            ErrorCorregirMovimiento::Cuenta(e) => e.to_string(),
+            ErrorCorregirMovimiento::Movimiento(e) => e.to_string(),
+            ErrorCorregirMovimiento::Almacen(e) => {
+                return ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR);
+            }
+        };
+        de_campo(error.campo(), mensaje)
+    })?;
+
+    Ok(ajuste_a_dto(&ajuste))
+}
+
+fn detalle(servicios: &Servicios, cuenta_id: &str) -> Result<DetalleCuentaDto, ErrorCampoDto> {
+    const NO_SE_PUDO_LEER: &str = "No se pudo cargar el detalle de la cuenta. Intenta de nuevo.";
+
+    let almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
+    let resultado = DetalleCuenta::nuevo(&*almacen)
+        .ejecutar(cuenta_id)
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
+
+    Ok(DetalleCuentaDto {
+        id: resultado.id,
+        nombre: resultado.nombre,
+        tipo: resultado.tipo,
+        moneda: resultado.moneda,
+        saldo_actual: resultado.saldo_actual,
+        saldo_inicial: resultado.saldo_inicial,
+        total_ingresos: resultado.total_ingresos,
+        total_gastos: resultado.total_gastos,
+        total_ajustes: resultado.total_ajustes,
+        movimientos: resultado
+            .movimientos
+            .into_iter()
+            .map(|m: MovimientoDetalle| MovimientoDetalleDto {
+                id: m.id,
+                fecha: m.fecha,
+                tipo: m.tipo,
+                categoria: m.categoria,
+                nota: m.nota,
+                monto: m.monto,
+                corregido: m.corregido,
+                es_ajuste: m.es_ajuste,
+                movimiento_original_id: m.movimiento_original_id,
+            })
+            .collect(),
+    })
+}
+
+/// Los casos de uso dicen el campo cuando el error es de uno; si no, va arriba
+/// del formulario como "general".
+fn de_campo(campo: Option<&str>, mensaje: String) -> ErrorCampoDto {
+    ErrorCampoDto {
+        campo: campo.unwrap_or("general").to_string(),
+        mensaje,
+    }
+}
+
+fn codigo_tipo(tipo: TipoMovimiento) -> &'static str {
+    match tipo {
+        TipoMovimiento::Ingreso => "ingreso",
+        TipoMovimiento::Gasto => "gasto",
+    }
+}
+
+fn categoria_a_dto(categoria: &Categoria) -> CategoriaDto {
+    CategoriaDto {
+        id: categoria.id().valor().to_string(),
+        nombre: categoria.nombre().to_string(),
+        tipo: codigo_tipo(categoria.tipo()).to_string(),
+    }
+}
+
+fn movimiento_a_dto(resultado: &ResultadoRegistrarMovimiento) -> MovimientoDto {
+    let movimiento = &resultado.movimiento;
+    MovimientoDto {
+        id: movimiento.id().valor().to_string(),
+        cuenta_id: movimiento.cuenta_id().valor().to_string(),
+        categoria_id: movimiento.categoria_id().valor().to_string(),
+        tipo: codigo_tipo(movimiento.tipo()).to_string(),
+        monto: movimiento.monto().cantidad().to_string(),
+        fecha: movimiento.fecha().to_string(),
+        saldo_resultante: resultado.saldo_resultante.cantidad().to_string(),
+        saldo_negativo: resultado.saldo_negativo,
+    }
+}
+
+fn ajuste_a_dto(ajuste: &Ajuste) -> AjusteDto {
+    AjusteDto {
+        id: ajuste.id().valor().to_string(),
+        cuenta_id: ajuste.cuenta_id().valor().to_string(),
+        movimiento_original_id: ajuste.original_id().valor().to_string(),
+        monto_correcto: ajuste.monto_correcto().cantidad().to_string(),
+        diferencia: ajuste.diferencia().cantidad().to_string(),
+        fecha: ajuste.fecha().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::cuentas::{crear as crear_cuenta, listar as listar_cuentas};
+    use aplicacion::casos_uso::SolicitudCrearCuenta;
+
+    fn cuenta(servicios: &Servicios, saldo: &str) -> String {
+        crear_cuenta(
+            servicios,
+            SolicitudCrearCuenta {
+                nombre: "Billetera".to_string(),
+                tipo: "billetera".to_string(),
+                moneda: "USD".to_string(),
+                saldo_inicial: saldo.to_string(),
+            },
+        )
+        .unwrap()
+        .id
+    }
+
+    fn movimiento(
+        cuenta_id: &str,
+        tipo: &str,
+        categoria: &str,
+        monto: &str,
+        fecha: &str,
+    ) -> SolicitudRegistrarMovimiento {
+        SolicitudRegistrarMovimiento {
+            cuenta_id: cuenta_id.to_string(),
+            tipo: tipo.to_string(),
+            monto: monto.to_string(),
+            fecha: fecha.to_string(),
+            categoria_id: categoria.to_string(),
+            nota: None,
+        }
+    }
+
+    #[test]
+    fn registra_corrige_y_el_detalle_y_la_lista_muestran_el_saldo() {
+        let servicios = Servicios::en_memoria();
+        let cuenta_id = cuenta(&servicios, "1000");
+
+        registrar(
+            &servicios,
+            movimiento(&cuenta_id, "ingreso", "cat-salario", "800", "2026-01-10"),
+        )
+        .unwrap();
+        let gasto = registrar(
+            &servicios,
+            movimiento(&cuenta_id, "gasto", "cat-alimentacion", "500", "2026-01-11"),
+        )
+        .unwrap();
+        assert_eq!(gasto.monto, "500.00");
+        assert_eq!(gasto.tipo, "gasto");
+        assert_eq!(gasto.saldo_resultante, "1300.00");
+        assert!(!gasto.saldo_negativo);
+
+        let ajuste = corregir(
+            &servicios,
+            SolicitudCorregirMovimiento {
+                movimiento_id: gasto.id.clone(),
+                monto_correcto: "50".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(ajuste.movimiento_original_id, gasto.id);
+        assert_eq!(ajuste.diferencia, "450.00", "un gasto menor sube el saldo");
+
+        let detalle = detalle(&servicios, &cuenta_id).unwrap();
+        assert_eq!(detalle.saldo_actual, "1750.00");
+        assert_eq!(detalle.movimientos.len(), 3);
+        let original = detalle
+            .movimientos
+            .iter()
+            .find(|m| m.id == gasto.id)
+            .unwrap();
+        assert!(original.corregido);
+        let fila_ajuste = detalle.movimientos.iter().find(|m| m.es_ajuste).unwrap();
+        assert_eq!(
+            fila_ajuste.movimiento_original_id.as_deref(),
+            Some(gasto.id.as_str())
+        );
+
+        let listado = listar_cuentas(&servicios).unwrap();
+        assert_eq!(listado.cuentas[0].saldo, "1750.00");
+    }
+
+    #[test]
+    fn los_errores_de_registrar_indican_su_campo() {
+        let servicios = Servicios::en_memoria();
+        let cuenta_id = cuenta(&servicios, "0");
+        let campo = |s| registrar(&servicios, s).unwrap_err().campo;
+
+        assert_eq!(
+            campo(movimiento(
+                &cuenta_id,
+                "gasto",
+                "cat-alimentacion",
+                "0",
+                "2026-01-10"
+            )),
+            "monto"
+        );
+        assert_eq!(
+            campo(movimiento(
+                &cuenta_id,
+                "gasto",
+                "cat-alimentacion",
+                "1.234",
+                "2026-01-10"
+            )),
+            "monto"
+        );
+        assert_eq!(
+            campo(movimiento(
+                &cuenta_id,
+                "gasto",
+                "cat-alimentacion",
+                "10",
+                "2999-01-01"
+            )),
+            "fecha"
+        );
+        assert_eq!(
+            campo(movimiento(
+                &cuenta_id,
+                "gasto",
+                "cat-salario",
+                "10",
+                "2026-01-10"
+            )),
+            "categoria"
+        );
+        assert_eq!(
+            campo(movimiento(
+                &cuenta_id,
+                "gasto",
+                "cat-no-existe",
+                "10",
+                "2026-01-10"
+            )),
+            "categoria"
+        );
+        assert_eq!(
+            campo(movimiento(
+                &cuenta_id,
+                "prestamo",
+                "cat-salario",
+                "10",
+                "2026-01-10"
+            )),
+            "tipo"
+        );
+        assert_eq!(
+            campo(movimiento(
+                "no-existe",
+                "gasto",
+                "cat-alimentacion",
+                "10",
+                "2026-01-10"
+            )),
+            "cuenta"
+        );
+    }
+
+    #[test]
+    fn no_se_puede_corregir_un_ajuste() {
+        let servicios = Servicios::en_memoria();
+        let cuenta_id = cuenta(&servicios, "100");
+        let gasto = registrar(
+            &servicios,
+            movimiento(&cuenta_id, "gasto", "cat-transporte", "20", "2026-01-10"),
+        )
+        .unwrap();
+        let ajuste = corregir(
+            &servicios,
+            SolicitudCorregirMovimiento {
+                movimiento_id: gasto.id,
+                monto_correcto: "25".to_string(),
+            },
+        )
+        .unwrap();
+
+        let error = corregir(
+            &servicios,
+            SolicitudCorregirMovimiento {
+                movimiento_id: ajuste.id,
+                monto_correcto: "30".to_string(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.campo, "movimiento");
+    }
+
+    #[test]
+    fn crea_categorias_sin_repetir_nombre_en_el_mismo_tipo() {
+        let servicios = Servicios::en_memoria();
+
+        let creada = crear(
+            &servicios,
+            SolicitudCrearCategoria {
+                nombre: "Mascotas".to_string(),
+                tipo: "gasto".to_string(),
+            },
+        )
+        .unwrap();
+        assert!(
+            listar(&servicios)
+                .unwrap()
+                .iter()
+                .any(|c| c.id == creada.id)
+        );
+
+        let repetida = crear(
+            &servicios,
+            SolicitudCrearCategoria {
+                nombre: "mascotas".to_string(),
+                tipo: "gasto".to_string(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(repetida.campo, "nombre");
+
+        crear(
+            &servicios,
+            SolicitudCrearCategoria {
+                nombre: "Mascotas".to_string(),
+                tipo: "ingreso".to_string(),
+            },
+        )
+        .expect("el mismo nombre en otro tipo sí se permite");
+    }
+}
