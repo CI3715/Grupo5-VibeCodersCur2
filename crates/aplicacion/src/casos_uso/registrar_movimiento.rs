@@ -495,4 +495,35 @@ mod tests {
 
         assert_eq!(error.campo(), Some("fecha"));
     }
+
+    #[test]
+    fn rechaza_categoria_vacia_o_inexistente() {
+        for categoria_id in ["", "cat-no-existe"] {
+            let mut almacen = AlmacenEventosMemoria::nuevo();
+            guardar_cuenta(&mut almacen);
+
+            let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+
+            let generador = GeneradorIdsFalso::nuevo(vec![]);
+
+            let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+            let error = {
+                let mut caso =
+                    RegistrarMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+                caso.ejecutar(SolicitudRegistrarMovimiento {
+                    cuenta_id: "cuenta-1".to_string(),
+                    tipo: "gasto".to_string(),
+                    monto: "10.00".to_string(),
+                    fecha: "2026-10-20".to_string(),
+                    categoria_id: categoria_id.to_string(),
+                    nota: None,
+                })
+                .unwrap_err()
+            };
+
+            assert_eq!(error.campo(), Some("categoria"));
+        }
+    }
 }
