@@ -152,6 +152,25 @@ impl Monto {
             .ok_or(ErrorMonto::Desbordamiento)?;
         Monto::nuevo(suma, &self.moneda)
     }
+
+    /// Resta `otro` de este monto. A diferencia de [`Monto::nuevo`], el
+    /// resultado puede quedar negativo: esto es lo que permite calcular un
+    /// ajuste (la diferencia entre un monto corregido y el original) sin que
+    /// la resta en sí misma sea un error.
+    pub fn diferencia(&self, otro: &Monto) -> Result<Monto, ErrorMonto> {
+        if self.moneda != otro.moneda {
+            return Err(ErrorMonto::MonedasDistintas {
+                a: self.moneda.codigo().to_string(),
+                b: otro.moneda.codigo().to_string(),
+            });
+        }
+
+        let resta = self
+            .cantidad
+            .checked_sub(otro.cantidad)
+            .ok_or(ErrorMonto::Desbordamiento)?;
+        Monto::nuevo(resta, &self.moneda)
+    }
 }
 
 impl fmt::Display for Monto {
@@ -236,6 +255,37 @@ mod tests {
 
         assert_eq!(suma.cantidad().to_string(), "15.00");
         assert_eq!(suma.moneda(), &usd());
+    }
+
+    #[test]
+    fn diferencia_puede_dar_negativo() {
+        let a = Monto::nuevo(dec!(30.00), &usd()).unwrap();
+        let b = Monto::nuevo(dec!(50.00), &usd()).unwrap();
+
+        let resta = a.diferencia(&b).unwrap();
+
+        assert_eq!(resta.cantidad().to_string(), "-20.00");
+        assert_eq!(resta.moneda(), &usd());
+    }
+
+    #[test]
+    fn diferencia_entre_monedas_distintas_falla() {
+        let usd = usd();
+        let ves = catalogo_de_fabrica()
+            .into_iter()
+            .find(|m| m.codigo() == "VES")
+            .unwrap();
+
+        let a = Monto::nuevo(dec!(10.00), &usd).unwrap();
+        let b = Monto::nuevo(dec!(10.00), &ves).unwrap();
+
+        assert_eq!(
+            a.diferencia(&b),
+            Err(ErrorMonto::MonedasDistintas {
+                a: "USD".to_string(),
+                b: "VES".to_string(),
+            })
+        );
     }
 
     #[test]
