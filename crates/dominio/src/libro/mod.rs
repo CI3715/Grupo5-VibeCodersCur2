@@ -1,19 +1,23 @@
 //! Contexto Libro: cuentas, categorias, movimientos y sus eventos.
 
+mod ajuste;
 mod categoria;
 mod cuenta;
 mod error;
 mod eventos;
 mod fecha;
 mod movimiento;
+mod saldo;
 mod tipo_cuenta;
 mod tipo_movimiento;
 
+pub use ajuste::Ajuste;
 pub use categoria::{Categoria, IdCategoria};
 pub use cuenta::{Cuenta, IdCuenta, buscar_moneda};
 pub use error::{ErrorCuenta, ErrorMovimiento};
-pub use eventos::{CategoriaCreada, CuentaCreada, MovimientoRegistrado};
+pub use eventos::{CategoriaCreada, CuentaCreada, MovimientoCorregido, MovimientoRegistrado};
 pub use fecha::Fecha;
 pub use movimiento::{IdMovimiento, Movimiento};
+pub use saldo::{ComposicionSaldo, calcular_saldo};
 pub use tipo_cuenta::TipoCuenta;
 pub use tipo_movimiento::TipoMovimiento;

@@ -45,12 +45,16 @@ pub enum ErrorMovimiento {
     FechaFutura,
     #[error("La categoría «{categoria}» no corresponde a este tipo de movimiento.")]
     CategoriaDeOtroTipo { categoria: String },
+    #[error("El monto corregido es igual al actual.")]
+    MontoSinCambio,
 }
 
 impl ErrorMovimiento {
     pub fn campo(&self) -> &str {
         match self {
-            ErrorMovimiento::MontoInvalido(_) | ErrorMovimiento::MontoNoPositivo => "monto",
+            ErrorMovimiento::MontoInvalido(_)
+            | ErrorMovimiento::MontoNoPositivo
+            | ErrorMovimiento::MontoSinCambio => "monto",
             ErrorMovimiento::FechaInvalida { .. } | ErrorMovimiento::FechaFutura => "fecha",
             ErrorMovimiento::CategoriaDeOtroTipo { .. } => "categoria",
         }

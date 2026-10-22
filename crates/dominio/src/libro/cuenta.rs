@@ -132,7 +132,7 @@ impl Cuenta {
         &self.saldo_inicial
     }
 
-    /// Sin movimientos todavia, el saldo es el inicial.
+    /// Solo el saldo inicial. El saldo con movimientos lo da `calcular_saldo`.
     pub fn saldo(&self) -> Monto {
         self.saldo_inicial.clone()
     }

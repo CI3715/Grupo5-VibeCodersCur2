@@ -47,6 +47,25 @@ impl MovimientoRegistrado {
     pub const TIPO: &str = "MovimientoRegistrado";
 }
 
+/// Ajuste que corrige un movimiento. El original no se toca.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovimientoCorregido {
+    pub ajuste_id: String,
+    pub cuenta_id: String,
+    /// Movimiento original corregido.
+    pub movimiento_id: String,
+    /// Monto que debio tener el original ("80.00").
+    pub monto_correcto: String,
+    /// Efecto del ajuste en el saldo, con signo ("20.00" o "-20.00").
+    pub diferencia: String,
+    /// La del original, "AAAA-MM-DD".
+    pub fecha: String,
+}
+
+impl MovimientoCorregido {
+    pub const TIPO: &str = "MovimientoCorregido";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
