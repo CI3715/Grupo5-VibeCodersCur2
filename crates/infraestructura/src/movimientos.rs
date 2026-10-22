@@ -44,8 +44,8 @@ impl AlmacenEventosSqlite {
             .collect()
     }
 
-    /// Guarda un evento `MovimientoRegistrado` (original o ajuste), con
-    /// `cuenta_id` en la columna dedicada para poder listarlo por cuenta.
+    /// Guarda un evento `MovimientoRegistrado`, con `cuenta_id` en la
+    /// columna dedicada para poder listarlo por cuenta.
     pub fn insertar_movimiento_registrado(
         &self,
         id: &str,
@@ -66,9 +66,9 @@ impl AlmacenEventosSqlite {
         })
     }
 
-    /// Lista los movimientos (originales y ajustes) de una cuenta, en orden
-    /// de inserción. Usa el índice por `cuenta_id` de la versión 2 del
-    /// esquema.
+    /// Lista los movimientos registrados de una cuenta (sin incluir sus
+    /// ajustes, que son eventos `MovimientoCorregido` aparte), en orden de
+    /// inserción. Usa el índice por `cuenta_id` de la versión 2 del esquema.
     pub fn listar_movimientos_registrados_por_cuenta(
         &self,
         cuenta_id: &str,
@@ -80,8 +80,9 @@ impl AlmacenEventosSqlite {
             .collect()
     }
 
-    /// Guarda un evento `MovimientoCorregido`. No llena `cuenta_id`: el
-    /// evento en sí solo referencia ids de movimientos, no una cuenta.
+    /// Guarda un evento `MovimientoCorregido` (un ajuste), con `cuenta_id`
+    /// en la columna dedicada: a diferencia de Entrega 2, el evento ya trae
+    /// su propio `cuenta_id`.
     pub fn insertar_movimiento_corregido(
         &self,
         id: &str,
@@ -89,6 +90,7 @@ impl AlmacenEventosSqlite {
         dispositivo: &str,
         evento: &MovimientoCorregido,
     ) -> Result<bool, ErrorAlmacen> {
+        let cuenta_id = evento.cuenta_id.clone();
         let datos = serde_json::to_string(evento).map_err(ErrorAlmacen::FormatoEvento)?;
 
         self.insertar(&EventoAlmacenado {
@@ -97,15 +99,27 @@ impl AlmacenEventosSqlite {
             registrado_en: registrado_en.to_string(),
             dispositivo: dispositivo.to_string(),
             datos,
-            cuenta_id: None,
+            cuenta_id: Some(cuenta_id),
         })
     }
 
-    /// Lista todos los eventos de corrección guardados, en orden de
-    /// inserción.
+    /// Lista todos los ajustes guardados, en orden de inserción.
     pub fn listar_movimientos_corregidos(&self) -> Result<Vec<MovimientoCorregido>, ErrorAlmacen> {
         self.listar_por_tipo(MovimientoCorregido::TIPO)?
             .into_iter()
+            .map(|evento| serde_json::from_str(&evento.datos).map_err(ErrorAlmacen::FormatoEvento))
+            .collect()
+    }
+
+    /// Lista los ajustes de una cuenta, en orden de inserción. Usa el
+    /// índice por `cuenta_id` de la versión 2 del esquema.
+    pub fn listar_movimientos_corregidos_por_cuenta(
+        &self,
+        cuenta_id: &str,
+    ) -> Result<Vec<MovimientoCorregido>, ErrorAlmacen> {
+        self.listar_por_cuenta(cuenta_id)?
+            .into_iter()
+            .filter(|evento| evento.tipo == MovimientoCorregido::TIPO)
             .map(|evento| serde_json::from_str(&evento.datos).map_err(ErrorAlmacen::FormatoEvento))
             .collect()
     }
@@ -116,22 +130,28 @@ impl AlmacenEventosSqlite {
 /// `INSERT OR IGNORE` del resto del almacén).
 pub fn categorias_de_fabrica() -> Vec<Categoria> {
     [
-        ("cat-sueldo", "Sueldo", TipoMovimiento::Ingreso),
+        ("cat-alimentacion", "Alimentación", TipoMovimiento::Gasto),
+        ("cat-transporte", "Transporte", TipoMovimiento::Gasto),
+        ("cat-servicios", "Servicios", TipoMovimiento::Gasto),
+        ("cat-salud", "Salud", TipoMovimiento::Gasto),
+        ("cat-educacion", "Educación", TipoMovimiento::Gasto),
+        (
+            "cat-entretenimiento",
+            "Entretenimiento",
+            TipoMovimiento::Gasto,
+        ),
+        ("cat-otros-gastos", "Otros gastos", TipoMovimiento::Gasto),
+        ("cat-salario", "Salario", TipoMovimiento::Ingreso),
+        ("cat-ventas", "Ventas", TipoMovimiento::Ingreso),
+        ("cat-regalos", "Regalos", TipoMovimiento::Ingreso),
         (
             "cat-otros-ingresos",
             "Otros ingresos",
             TipoMovimiento::Ingreso,
         ),
-        ("cat-comida", "Comida", TipoMovimiento::Gasto),
-        ("cat-transporte", "Transporte", TipoMovimiento::Gasto),
-        ("cat-servicios", "Servicios", TipoMovimiento::Gasto),
-        ("cat-otros-gastos", "Otros gastos", TipoMovimiento::Gasto),
     ]
     .into_iter()
-    .map(|(id, nombre, tipo)| {
-        Categoria::crear(IdCategoria::nuevo(id), nombre, tipo)
-            .expect("las categorías de fábrica siempre tienen un nombre válido")
-    })
+    .map(|(id, nombre, tipo)| Categoria::nueva(IdCategoria::nuevo(id), nombre, tipo))
     .collect()
 }
 
@@ -159,11 +179,7 @@ pub fn cargar_categorias_de_fabrica(
 mod tests {
     use super::*;
 
-    fn movimiento_de_prueba(
-        id: &str,
-        cuenta_id: &str,
-        ajusta_a: Option<&str>,
-    ) -> MovimientoRegistrado {
+    fn movimiento_de_prueba(id: &str, cuenta_id: &str) -> MovimientoRegistrado {
         MovimientoRegistrado {
             movimiento_id: id.to_string(),
             cuenta_id: cuenta_id.to_string(),
@@ -171,7 +187,22 @@ mod tests {
             tipo: TipoMovimiento::Gasto,
             monto: "50.00".to_string(),
             fecha: "2026-10-22".to_string(),
-            ajusta_a: ajusta_a.map(|id| id.to_string()),
+            nota: None,
+        }
+    }
+
+    fn correccion_de_prueba(
+        ajuste_id: &str,
+        movimiento_id: &str,
+        cuenta_id: &str,
+    ) -> MovimientoCorregido {
+        MovimientoCorregido {
+            ajuste_id: ajuste_id.to_string(),
+            cuenta_id: cuenta_id.to_string(),
+            movimiento_id: movimiento_id.to_string(),
+            monto_correcto: "40.00".to_string(),
+            diferencia: "10.00".to_string(),
+            fecha: "2026-10-22".to_string(),
         }
     }
 
@@ -198,7 +229,7 @@ mod tests {
     #[test]
     fn insertar_movimiento_dos_veces_es_idempotente() {
         let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
-        let evento = movimiento_de_prueba("mov-1", "c-1", None);
+        let evento = movimiento_de_prueba("mov-1", "c-1");
 
         assert!(
             almacen
@@ -223,14 +254,14 @@ mod tests {
     }
 
     #[test]
-    fn lista_movimientos_de_una_cuenta_incluidos_sus_ajustes() {
+    fn lista_movimientos_registrados_de_una_cuenta() {
         let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
 
-        let original = movimiento_de_prueba("mov-1", "c-1", None);
-        let ajuste = movimiento_de_prueba("mov-2", "c-1", Some("mov-1"));
-        let de_otra_cuenta = movimiento_de_prueba("mov-3", "c-2", None);
+        let de_c1 = movimiento_de_prueba("mov-1", "c-1");
+        let otro_de_c1 = movimiento_de_prueba("mov-2", "c-1");
+        let de_c2 = movimiento_de_prueba("mov-3", "c-2");
 
-        for evento in [&original, &ajuste, &de_otra_cuenta] {
+        for evento in [&de_c1, &otro_de_c1, &de_c2] {
             almacen
                 .insertar_movimiento_registrado(
                     &evento.movimiento_id,
@@ -241,20 +272,17 @@ mod tests {
                 .expect("no se pudo insertar");
         }
 
-        let de_c1 = almacen
+        let resultado = almacen
             .listar_movimientos_registrados_por_cuenta("c-1")
             .expect("no se pudo listar");
 
-        assert_eq!(de_c1, vec![original, ajuste]);
+        assert_eq!(resultado, vec![de_c1, otro_de_c1]);
     }
 
     #[test]
     fn insertar_y_listar_movimiento_corregido() {
         let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
-        let evento = MovimientoCorregido {
-            movimiento_id: "mov-1".to_string(),
-            ajuste_id: "mov-2".to_string(),
-        };
+        let evento = correccion_de_prueba("ajuste-1", "mov-1", "c-1");
 
         almacen
             .insertar_movimiento_corregido(
@@ -269,6 +297,31 @@ mod tests {
             .listar_movimientos_corregidos()
             .expect("no se pudo listar");
         assert_eq!(corregidos, vec![evento]);
+    }
+
+    #[test]
+    fn lista_movimientos_corregidos_de_una_cuenta() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        let de_c1 = correccion_de_prueba("ajuste-1", "mov-1", "c-1");
+        let de_c2 = correccion_de_prueba("ajuste-2", "mov-2", "c-2");
+
+        for evento in [&de_c1, &de_c2] {
+            almacen
+                .insertar_movimiento_corregido(
+                    &evento.ajuste_id,
+                    "2026-10-22T00:00:00Z",
+                    "dispositivo-prueba",
+                    evento,
+                )
+                .expect("no se pudo insertar");
+        }
+
+        let resultado = almacen
+            .listar_movimientos_corregidos_por_cuenta("c-1")
+            .expect("no se pudo listar");
+
+        assert_eq!(resultado, vec![de_c1]);
     }
 
     #[test]

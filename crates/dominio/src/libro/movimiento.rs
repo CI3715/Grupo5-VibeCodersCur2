@@ -1,8 +1,10 @@
-use crate::cambio::{Moneda, Monto};
+use rust_decimal::Decimal;
+
+use crate::cambio::Monto;
 
 use super::{
-    Categoria, Cuenta, ErrorMovimiento, IdCategoria, IdCuenta, MovimientoCorregido,
-    MovimientoRegistrado, TipoMovimiento,
+    Categoria, Cuenta, ErrorMovimiento, Fecha, IdCategoria, IdCuenta, MovimientoRegistrado,
+    TipoMovimiento,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -18,111 +20,106 @@ impl IdMovimiento {
     }
 }
 
-/// Un movimiento (ingreso o gasto) de una cuenta, o un ajuste que corrige
-/// otro movimiento (`ajusta_a` en `Some`).
+/// Ingreso o gasto de una cuenta. Inmutable: no hay forma de modificarlo (INV-04).
 ///
-/// Los movimientos son inmutables (RF-MOV-03): corregir uno no lo cambia,
-/// crea un ajuste nuevo con la diferencia entre el monto corregido y el
-/// original (ver [`Movimiento::corregir`]).
+/// ```
+/// use dominio::cambio::catalogo_de_fabrica;
+/// use dominio::libro::*;
+///
+/// let cuenta = Cuenta::crear(IdCuenta::nuevo("c-1"), "Banco", TipoCuenta::Banco, &catalogo_de_fabrica()[1], "100").unwrap();
+/// let comida = Categoria::nueva(IdCategoria::nuevo("cat-1"), "Comida", TipoMovimiento::Gasto);
+/// let hoy = Fecha::desde_texto("2026-10-20").unwrap();
+/// let gasto = Movimiento::registrar(IdMovimiento::nuevo("m-1"), &cuenta, TipoMovimiento::Gasto, "25.5", "2026-10-20", &comida, hoy).unwrap();
+/// assert_eq!(gasto.monto().cantidad().to_string(), "25.50");
+/// ```
+///
+/// No compila cambiarle el monto:
+///
+/// ```compile_fail
+/// use dominio::cambio::{Monto, catalogo_de_fabrica};
+/// use dominio::libro::*;
+///
+/// let cuenta = Cuenta::crear(IdCuenta::nuevo("c-1"), "Banco", TipoCuenta::Banco, &catalogo_de_fabrica()[1], "100").unwrap();
+/// let comida = Categoria::nueva(IdCategoria::nuevo("cat-1"), "Comida", TipoMovimiento::Gasto);
+/// let hoy = Fecha::desde_texto("2026-10-20").unwrap();
+/// let mut gasto = Movimiento::registrar(IdMovimiento::nuevo("m-1"), &cuenta, TipoMovimiento::Gasto, "25.5", "2026-10-20", &comida, hoy).unwrap();
+/// gasto.monto = Monto::cero(cuenta.moneda());
+/// ```
+///
+/// Ni a traves de `monto()`:
+///
+/// ```compile_fail
+/// use dominio::cambio::{Monto, catalogo_de_fabrica};
+/// use dominio::libro::*;
+///
+/// let cuenta = Cuenta::crear(IdCuenta::nuevo("c-1"), "Banco", TipoCuenta::Banco, &catalogo_de_fabrica()[1], "100").unwrap();
+/// let comida = Categoria::nueva(IdCategoria::nuevo("cat-1"), "Comida", TipoMovimiento::Gasto);
+/// let hoy = Fecha::desde_texto("2026-10-20").unwrap();
+/// let mut gasto = Movimiento::registrar(IdMovimiento::nuevo("m-1"), &cuenta, TipoMovimiento::Gasto, "25.5", "2026-10-20", &comida, hoy).unwrap();
+/// *gasto.monto() = Monto::cero(cuenta.moneda());
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Movimiento {
     id: IdMovimiento,
     cuenta_id: IdCuenta,
-    categoria_id: IdCategoria,
     tipo: TipoMovimiento,
-    // Siempre positivo en un movimiento original; puede ser negativo en un
-    // ajuste (es una diferencia, no una cantidad cobrada o pagada).
     monto: Monto,
-    fecha: String,
-    ajusta_a: Option<IdMovimiento>,
+    fecha: Fecha,
+    categoria_id: IdCategoria,
 }
 
 impl Movimiento {
-    /// Registra un movimiento nuevo. Valida que el monto sea positivo y
-    /// tenga los decimales de la moneda de la cuenta, que la fecha no sea
-    /// futura (comparada con `hoy`, ambas en formato ISO "AAAA-MM-DD"), y
-    /// que la categoría sea del mismo tipo que el movimiento.
+    /// Valida y registra. El monto va como texto en la moneda de la cuenta.
     pub fn registrar(
         id: IdMovimiento,
         cuenta: &Cuenta,
-        categoria: &Categoria,
         tipo: TipoMovimiento,
         monto: &str,
         fecha: &str,
-        hoy: &str,
+        categoria: &Categoria,
+        hoy: Fecha,
     ) -> Result<Movimiento, ErrorMovimiento> {
-        if categoria.tipo() != tipo {
-            return Err(ErrorMovimiento::CategoriaTipoIncorrecto {
-                nombre: categoria.nombre().to_string(),
-                tipo_categoria: categoria.tipo().codigo().to_string(),
-                tipo_movimiento: tipo.codigo().to_string(),
-            });
+        let monto =
+            Monto::desde_texto(monto, cuenta.moneda()).map_err(ErrorMovimiento::MontoInvalido)?;
+        if monto.cantidad() <= Decimal::ZERO {
+            return Err(ErrorMovimiento::MontoNoPositivo);
         }
 
-        let monto = monto_positivo(monto, cuenta.moneda())?;
-
+        let fecha = Fecha::desde_texto(fecha)?;
         if fecha > hoy {
             return Err(ErrorMovimiento::FechaFutura);
+        }
+
+        if categoria.tipo() != tipo {
+            return Err(ErrorMovimiento::CategoriaDeOtroTipo {
+                categoria: categoria.nombre().to_string(),
+            });
         }
 
         Ok(Movimiento {
             id,
             cuenta_id: cuenta.id().clone(),
-            categoria_id: categoria.id().clone(),
             tipo,
             monto,
-            fecha: fecha.to_string(),
-            ajusta_a: None,
+            fecha,
+            categoria_id: categoria.id().clone(),
         })
     }
 
-    /// Corrige `self` (que no debe ser ya un ajuste) a un `nuevo_monto`.
-    /// Devuelve un movimiento de ajuste que referencia a `self`, con el
-    /// monto igual a la diferencia entre `nuevo_monto` y el monto original
-    /// (puede quedar negativo). La fecha del ajuste es `hoy`.
-    pub fn corregir(
-        &self,
-        id: IdMovimiento,
-        nuevo_monto: &str,
-        moneda: &Moneda,
-        hoy: &str,
-    ) -> Result<Movimiento, ErrorMovimiento> {
-        if self.es_ajuste() {
-            return Err(ErrorMovimiento::NoSePuedeCorregirUnAjuste);
-        }
-
-        let nuevo_monto = monto_positivo(nuevo_monto, moneda)?;
-        let diferencia = nuevo_monto
-            .diferencia(&self.monto)
-            .map_err(ErrorMovimiento::MontoInvalido)?;
-
-        Ok(Movimiento {
-            id,
-            cuenta_id: self.cuenta_id.clone(),
-            categoria_id: self.categoria_id.clone(),
-            tipo: self.tipo,
-            monto: diferencia,
-            fecha: hoy.to_string(),
-            ajusta_a: Some(self.id.clone()),
-        })
-    }
-
-    /// Reconstruye el movimiento desde su evento.
+    /// Reconstruye desde su evento con la moneda de su cuenta. No revalida:
+    /// el evento ya ocurrio.
     pub fn desde_evento(
         evento: &MovimientoRegistrado,
-        moneda: &Moneda,
+        cuenta: &Cuenta,
     ) -> Result<Movimiento, ErrorMovimiento> {
-        let monto =
-            Monto::desde_texto(&evento.monto, moneda).map_err(ErrorMovimiento::MontoInvalido)?;
-
         Ok(Movimiento {
             id: IdMovimiento::nuevo(&evento.movimiento_id),
             cuenta_id: IdCuenta::nuevo(&evento.cuenta_id),
-            categoria_id: IdCategoria::nuevo(&evento.categoria_id),
             tipo: evento.tipo,
-            monto,
-            fecha: evento.fecha.clone(),
-            ajusta_a: evento.ajusta_a.as_deref().map(IdMovimiento::nuevo),
+            monto: Monto::desde_texto(&evento.monto, cuenta.moneda())
+                .map_err(ErrorMovimiento::MontoInvalido)?,
+            fecha: Fecha::desde_texto(&evento.fecha)?,
+            categoria_id: IdCategoria::nuevo(&evento.categoria_id),
         })
     }
 
@@ -130,21 +127,14 @@ impl Movimiento {
         MovimientoRegistrado {
             movimiento_id: self.id.valor().to_string(),
             cuenta_id: self.cuenta_id.valor().to_string(),
-            categoria_id: self.categoria_id.valor().to_string(),
+            // La nota pertenece al evento de registro y será completada
+            // por el caso de uso cuando el usuario haya proporcionado una.
+            nota: None,
             tipo: self.tipo,
             monto: self.monto.cantidad().to_string(),
-            fecha: self.fecha.clone(),
-            ajusta_a: self.ajusta_a.as_ref().map(|id| id.valor().to_string()),
+            fecha: self.fecha.to_string(),
+            categoria_id: self.categoria_id.valor().to_string(),
         }
-    }
-
-    /// `Some` solo si `self` es un ajuste: marca al movimiento original
-    /// como corregido por este.
-    pub fn evento_correccion(&self) -> Option<MovimientoCorregido> {
-        self.ajusta_a.as_ref().map(|original| MovimientoCorregido {
-            movimiento_id: original.valor().to_string(),
-            ajuste_id: self.id.valor().to_string(),
-        })
     }
 
     pub fn id(&self) -> &IdMovimiento {
@@ -155,10 +145,6 @@ impl Movimiento {
         &self.cuenta_id
     }
 
-    pub fn categoria_id(&self) -> &IdCategoria {
-        &self.categoria_id
-    }
-
     pub fn tipo(&self) -> TipoMovimiento {
         self.tipo
     }
@@ -167,101 +153,98 @@ impl Movimiento {
         &self.monto
     }
 
-    pub fn fecha(&self) -> &str {
-        &self.fecha
+    pub fn fecha(&self) -> Fecha {
+        self.fecha
     }
 
-    pub fn es_ajuste(&self) -> bool {
-        self.ajusta_a.is_some()
+    pub fn categoria_id(&self) -> &IdCategoria {
+        &self.categoria_id
     }
-
-    pub fn ajusta_a(&self) -> Option<&IdMovimiento> {
-        self.ajusta_a.as_ref()
-    }
-}
-
-fn monto_positivo(texto: &str, moneda: &Moneda) -> Result<Monto, ErrorMovimiento> {
-    let monto = Monto::desde_texto(texto, moneda).map_err(ErrorMovimiento::MontoInvalido)?;
-    if monto.cantidad().is_sign_negative() || monto.cantidad().is_zero() {
-        return Err(ErrorMovimiento::MontoNoPositivo);
-    }
-    Ok(monto)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cambio::{ErrorMonto, catalogo_de_fabrica};
-    use crate::libro::{Cuenta, IdCuenta, TipoCuenta};
+    use crate::cambio::{ErrorMonto, Moneda, catalogo_de_fabrica};
+    use crate::libro::{TipoCuenta, buscar_moneda};
 
-    fn usd() -> Moneda {
-        catalogo_de_fabrica()
-            .into_iter()
-            .find(|m| m.codigo() == "USD")
-            .unwrap()
-    }
-
-    fn cuenta() -> Cuenta {
+    fn cuenta_en(moneda: &Moneda) -> Cuenta {
         Cuenta::crear(
             IdCuenta::nuevo("c-1"),
-            "Efectivo",
-            TipoCuenta::Efectivo,
-            &usd(),
-            "0",
+            "Banco",
+            TipoCuenta::Banco,
+            moneda,
+            "100",
         )
         .unwrap()
     }
 
-    fn categoria(tipo: TipoMovimiento) -> Categoria {
-        Categoria::crear(IdCategoria::nuevo("cat-1"), "Sueldo", tipo).unwrap()
+    fn cuenta_usd() -> Cuenta {
+        cuenta_en(&buscar_moneda(&catalogo_de_fabrica(), "USD").unwrap())
     }
 
-    fn registrar(
-        tipo: TipoMovimiento,
-        monto: &str,
-        fecha: &str,
-        hoy: &str,
-    ) -> Result<Movimiento, ErrorMovimiento> {
+    fn comida() -> Categoria {
+        Categoria::nueva(IdCategoria::nuevo("cat-g"), "Comida", TipoMovimiento::Gasto)
+    }
+
+    fn sueldo() -> Categoria {
+        Categoria::nueva(
+            IdCategoria::nuevo("cat-i"),
+            "Sueldo",
+            TipoMovimiento::Ingreso,
+        )
+    }
+
+    fn hoy() -> Fecha {
+        Fecha::desde_texto("2026-10-20").unwrap()
+    }
+
+    fn gasto(cuenta: &Cuenta, monto: &str, fecha: &str) -> Result<Movimiento, ErrorMovimiento> {
         Movimiento::registrar(
-            IdMovimiento::nuevo("mov-1"),
-            &cuenta(),
-            &categoria(tipo),
-            tipo,
+            IdMovimiento::nuevo("m-1"),
+            cuenta,
+            TipoMovimiento::Gasto,
             monto,
             fecha,
-            hoy,
+            &comida(),
+            hoy(),
         )
     }
 
     #[test]
-    fn registra_un_movimiento_valido() {
-        let movimiento =
-            registrar(TipoMovimiento::Gasto, "50.00", "2026-10-20", "2026-10-22").unwrap();
+    fn registra_un_gasto_valido() {
+        let movimiento = gasto(&cuenta_usd(), "25.5", "2026-10-20").unwrap();
 
+        assert_eq!(movimiento.id().valor(), "m-1");
+        assert_eq!(movimiento.cuenta_id().valor(), "c-1");
         assert_eq!(movimiento.tipo(), TipoMovimiento::Gasto);
-        assert_eq!(movimiento.monto().cantidad().to_string(), "50.00");
-        assert_eq!(movimiento.fecha(), "2026-10-20");
-        assert!(!movimiento.es_ajuste());
+        assert_eq!(movimiento.monto().cantidad().to_string(), "25.50");
+        assert_eq!(movimiento.monto().moneda().codigo(), "USD");
+        assert_eq!(movimiento.fecha(), hoy());
+        assert_eq!(movimiento.categoria_id().valor(), "cat-g");
+    }
+
+    #[test]
+    fn rechaza_monto_cero_o_negativo() {
+        for monto in ["0", "0.00", "-5"] {
+            let error = gasto(&cuenta_usd(), monto, "2026-10-20").unwrap_err();
+
+            assert_eq!(error, ErrorMovimiento::MontoNoPositivo, "{monto}");
+            assert_eq!(error.campo(), "monto");
+        }
     }
 
     #[test]
     fn rechaza_un_monto_que_no_es_cantidad() {
-        let error = registrar(
-            TipoMovimiento::Gasto,
-            "cincuenta",
-            "2026-10-20",
-            "2026-10-22",
-        )
-        .unwrap_err();
+        let error = gasto(&cuenta_usd(), "abc", "2026-10-20").unwrap_err();
 
         assert_eq!(error.campo(), "monto");
+        assert_eq!(error.to_string(), "«abc» no es una cantidad válida.");
     }
 
     #[test]
-    fn rechaza_un_monto_con_decimales_de_mas() {
-        let error =
-            registrar(TipoMovimiento::Gasto, "10.005", "2026-10-20", "2026-10-22").unwrap_err();
-
+    fn usa_los_decimales_de_la_moneda_de_la_cuenta() {
+        let error = gasto(&cuenta_usd(), "10.005", "2026-10-20").unwrap_err();
         assert_eq!(
             error,
             ErrorMovimiento::MontoInvalido(ErrorMonto::DemasiadosDecimales {
@@ -269,149 +252,108 @@ mod tests {
                 maximo: 2,
             })
         );
-        assert_eq!(error.campo(), "monto");
+
+        let sin_decimales = cuenta_en(&Moneda::nueva("JPY", "Yen", "¥", 0).unwrap());
+        assert_eq!(
+            gasto(&sin_decimales, "10.5", "2026-10-20")
+                .unwrap_err()
+                .campo(),
+            "monto"
+        );
+        assert_eq!(
+            gasto(&sin_decimales, "10", "2026-10-20")
+                .unwrap()
+                .monto()
+                .cantidad()
+                .to_string(),
+            "10"
+        );
     }
 
     #[test]
-    fn rechaza_un_monto_cero_o_negativo() {
-        for monto in ["0", "0.00", "-10.00"] {
-            let error =
-                registrar(TipoMovimiento::Gasto, monto, "2026-10-20", "2026-10-22").unwrap_err();
-
-            assert_eq!(error, ErrorMovimiento::MontoNoPositivo);
-            assert_eq!(error.campo(), "monto");
-        }
+    fn acepta_la_fecha_de_hoy_y_anteriores() {
+        assert!(gasto(&cuenta_usd(), "1", "2026-10-20").is_ok());
+        assert!(gasto(&cuenta_usd(), "1", "2025-01-01").is_ok());
     }
 
     #[test]
     fn rechaza_una_fecha_futura() {
-        let error =
-            registrar(TipoMovimiento::Gasto, "10.00", "2026-10-23", "2026-10-22").unwrap_err();
+        let error = gasto(&cuenta_usd(), "1", "2026-10-21").unwrap_err();
 
         assert_eq!(error, ErrorMovimiento::FechaFutura);
         assert_eq!(error.campo(), "fecha");
     }
 
     #[test]
-    fn acepta_la_fecha_de_hoy() {
-        assert!(registrar(TipoMovimiento::Gasto, "10.00", "2026-10-22", "2026-10-22").is_ok());
+    fn rechaza_una_fecha_invalida() {
+        let error = gasto(&cuenta_usd(), "1", "20/10/2026").unwrap_err();
+
+        assert_eq!(error.campo(), "fecha");
+        assert_eq!(error.to_string(), "«20/10/2026» no es una fecha válida.");
     }
 
     #[test]
     fn rechaza_una_categoria_de_otro_tipo() {
-        let error = Movimiento::registrar(
-            IdMovimiento::nuevo("mov-1"),
-            &cuenta(),
-            &categoria(TipoMovimiento::Ingreso),
+        let gasto_con_sueldo = Movimiento::registrar(
+            IdMovimiento::nuevo("m-1"),
+            &cuenta_usd(),
             TipoMovimiento::Gasto,
-            "10.00",
+            "10",
             "2026-10-20",
-            "2026-10-22",
+            &sueldo(),
+            hoy(),
+        )
+        .unwrap_err();
+        let ingreso_con_comida = Movimiento::registrar(
+            IdMovimiento::nuevo("m-2"),
+            &cuenta_usd(),
+            TipoMovimiento::Ingreso,
+            "10",
+            "2026-10-20",
+            &comida(),
+            hoy(),
         )
         .unwrap_err();
 
         assert_eq!(
-            error,
-            ErrorMovimiento::CategoriaTipoIncorrecto {
-                nombre: "Sueldo".to_string(),
-                tipo_categoria: "ingreso".to_string(),
-                tipo_movimiento: "gasto".to_string(),
+            gasto_con_sueldo,
+            ErrorMovimiento::CategoriaDeOtroTipo {
+                categoria: "Sueldo".to_string()
             }
         );
-        assert_eq!(error.campo(), "categoria_id");
-    }
-
-    #[test]
-    fn corregir_calcula_el_ajuste_por_diferencia() {
-        let original =
-            registrar(TipoMovimiento::Gasto, "50.00", "2026-10-20", "2026-10-22").unwrap();
-
-        let ajuste = original
-            .corregir(IdMovimiento::nuevo("mov-2"), "70.00", &usd(), "2026-10-22")
-            .unwrap();
-
-        assert!(ajuste.es_ajuste());
-        assert_eq!(ajuste.ajusta_a(), Some(original.id()));
-        assert_eq!(ajuste.monto().cantidad().to_string(), "20.00");
-        assert_eq!(ajuste.tipo(), TipoMovimiento::Gasto);
-        assert_eq!(ajuste.fecha(), "2026-10-22");
-    }
-
-    #[test]
-    fn corregir_a_un_monto_menor_da_un_ajuste_negativo() {
-        let original = registrar(
-            TipoMovimiento::Ingreso,
-            "100.00",
-            "2026-10-20",
-            "2026-10-22",
-        )
-        .unwrap();
-
-        let ajuste = original
-            .corregir(IdMovimiento::nuevo("mov-2"), "80.00", &usd(), "2026-10-22")
-            .unwrap();
-
-        assert_eq!(ajuste.monto().cantidad().to_string(), "-20.00");
-    }
-
-    #[test]
-    fn no_se_puede_corregir_un_ajuste() {
-        let original =
-            registrar(TipoMovimiento::Gasto, "50.00", "2026-10-20", "2026-10-22").unwrap();
-        let ajuste = original
-            .corregir(IdMovimiento::nuevo("mov-2"), "70.00", &usd(), "2026-10-22")
-            .unwrap();
-
-        let error = ajuste
-            .corregir(IdMovimiento::nuevo("mov-3"), "90.00", &usd(), "2026-10-22")
-            .unwrap_err();
-
-        assert_eq!(error, ErrorMovimiento::NoSePuedeCorregirUnAjuste);
-    }
-
-    #[test]
-    fn el_evento_de_correccion_solo_existe_para_un_ajuste() {
-        let original =
-            registrar(TipoMovimiento::Gasto, "50.00", "2026-10-20", "2026-10-22").unwrap();
-        assert_eq!(original.evento_correccion(), None);
-
-        let ajuste = original
-            .corregir(IdMovimiento::nuevo("mov-2"), "70.00", &usd(), "2026-10-22")
-            .unwrap();
-
-        assert_eq!(
-            ajuste.evento_correccion(),
-            Some(MovimientoCorregido {
-                movimiento_id: "mov-1".to_string(),
-                ajuste_id: "mov-2".to_string(),
-            })
-        );
+        assert_eq!(gasto_con_sueldo.campo(), "categoria");
+        assert_eq!(ingreso_con_comida.campo(), "categoria");
     }
 
     #[test]
     fn el_evento_reconstruye_el_mismo_movimiento() {
-        let movimiento =
-            registrar(TipoMovimiento::Gasto, "50.00", "2026-10-20", "2026-10-22").unwrap();
+        let cuenta = cuenta_usd();
+        let movimiento = gasto(&cuenta, "25.5", "2026-10-20").unwrap();
 
         let evento = movimiento.evento_registro();
-        let reconstruido = Movimiento::desde_evento(&evento, &usd()).unwrap();
 
-        assert_eq!(reconstruido, movimiento);
+        assert_eq!(
+            Movimiento::desde_evento(&evento, &cuenta).unwrap(),
+            movimiento
+        );
     }
 
     #[test]
-    fn el_evento_de_un_ajuste_reconstruye_el_ajuste() {
-        let original =
-            registrar(TipoMovimiento::Gasto, "50.00", "2026-10-20", "2026-10-22").unwrap();
-        let ajuste = original
-            .corregir(IdMovimiento::nuevo("mov-2"), "30.00", &usd(), "2026-10-22")
-            .unwrap();
+    fn el_evento_se_guarda_con_esta_forma_en_json() {
+        let evento = gasto(&cuenta_usd(), "25.5", "2026-10-20")
+            .unwrap()
+            .evento_registro();
 
-        let evento = ajuste.evento_registro();
-        assert_eq!(evento.ajusta_a.as_deref(), Some("mov-1"));
-        assert_eq!(evento.monto, "-20.00");
-
-        let reconstruido = Movimiento::desde_evento(&evento, &usd()).unwrap();
-        assert_eq!(reconstruido, ajuste);
+        assert_eq!(
+            serde_json::to_value(&evento).unwrap(),
+            serde_json::json!({
+                "movimiento_id": "m-1",
+                "cuenta_id": "c-1",
+                "tipo": "gasto",
+                "monto": "25.50",
+                "fecha": "2026-10-20",
+                "categoria_id": "cat-g"
+            })
+        );
     }
 }

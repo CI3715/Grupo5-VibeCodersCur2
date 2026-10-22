@@ -1,7 +1,7 @@
 use std::fmt::Debug;
 
 use aplicacion::fakes::AlmacenEventosMemoria;
-use aplicacion::puertos::{AlmacenEventos, EventoLibro};
+use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
 use dominio::libro::{CuentaCreada, TipoCuenta};
 use tempfile::tempdir;
 
@@ -12,13 +12,13 @@ fn evento(id: &str, cuenta_id: &str) -> EventoLibro {
         id: id.to_string(),
         momento: "2026-10-20T12:00:00Z".to_string(),
         dispositivo_origen: format!("dispositivo-{cuenta_id}"),
-        datos: CuentaCreada {
+        datos: DatosEvento::CuentaCreada(CuentaCreada {
             cuenta_id: cuenta_id.to_string(),
             nombre: format!("Cuenta {cuenta_id}"),
             tipo: TipoCuenta::Banco,
             moneda: "USD".to_string(),
             saldo_inicial: "123.45".to_string(),
-        },
+        }),
     }
 }
 
