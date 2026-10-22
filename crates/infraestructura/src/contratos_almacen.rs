@@ -2,12 +2,16 @@ use std::fmt::Debug;
 
 use aplicacion::fakes::AlmacenEventosMemoria;
 use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
-use dominio::libro::{CuentaCreada, TipoCuenta};
+use dominio::libro::{
+    CategoriaCreada, CuentaCreada, MovimientoCorregido, MovimientoRegistrado, TipoCuenta,
+    TipoMovimiento,
+};
+use rust_decimal::Decimal;
 use tempfile::tempdir;
 
 use crate::sqlite_eventos::{AlmacenEventosSqlite, ruta_base_datos};
 
-fn evento(id: &str, cuenta_id: &str) -> EventoLibro {
+fn evento_cuenta(id: &str, cuenta_id: &str) -> EventoLibro {
     EventoLibro {
         id: id.to_string(),
         momento: "2026-10-20T12:00:00Z".to_string(),
@@ -18,6 +22,52 @@ fn evento(id: &str, cuenta_id: &str) -> EventoLibro {
             tipo: TipoCuenta::Banco,
             moneda: "USD".to_string(),
             saldo_inicial: "123.45".to_string(),
+        }),
+    }
+}
+
+fn evento_categoria(id: &str) -> EventoLibro {
+    EventoLibro {
+        id: id.to_string(),
+        momento: "2026-10-20T12:01:00Z".to_string(),
+        dispositivo_origen: "dispositivo-1".to_string(),
+        datos: DatosEvento::CategoriaCreada(CategoriaCreada {
+            categoria_id: "cat-alimentacion".to_string(),
+            nombre: "Alimentación".to_string(),
+            tipo: TipoMovimiento::Gasto,
+        }),
+    }
+}
+
+fn evento_movimiento(id: &str, cuenta_id: &str) -> EventoLibro {
+    EventoLibro {
+        id: id.to_string(),
+        momento: "2026-10-20T12:02:00Z".to_string(),
+        dispositivo_origen: format!("dispositivo-{cuenta_id}"),
+        datos: DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+            movimiento_id: "movimiento-1".to_string(),
+            cuenta_id: cuenta_id.to_string(),
+            tipo: TipoMovimiento::Gasto,
+            monto: "500.01".to_string(),
+            fecha: "2026-10-20".to_string(),
+            categoria_id: "cat-alimentacion".to_string(),
+            nota: Some("Gasto erróneo".to_string()),
+        }),
+    }
+}
+
+fn evento_ajuste(id: &str, cuenta_id: &str, original_id: &str) -> EventoLibro {
+    EventoLibro {
+        id: id.to_string(),
+        momento: "2026-10-20T12:03:00Z".to_string(),
+        dispositivo_origen: format!("dispositivo-{cuenta_id}"),
+        datos: DatosEvento::MovimientoCorregido(MovimientoCorregido {
+            ajuste_id: "ajuste-1".to_string(),
+            cuenta_id: cuenta_id.to_string(),
+            movimiento_id: original_id.to_string(),
+            monto_correcto: "50.01".to_string(),
+            diferencia: "450.00".to_string(),
+            fecha: "2026-10-20".to_string(),
         }),
     }
 }
@@ -35,28 +85,54 @@ where
     );
 
     let mut almacen = crear_almacen();
-    let guardado = evento("evento-1", "cuenta-1");
-    AlmacenEventos::guardar(&mut almacen, guardado.clone())
-        .expect("guardar un evento debe funcionar");
+    let ev_cuenta = evento_cuenta("evento-1", "cuenta-1");
+    let ev_cat = evento_categoria("evento-2");
+    let ev_mov = evento_movimiento("evento-3", "cuenta-1");
+    let ev_ajuste = evento_ajuste("evento-4", "cuenta-1", "movimiento-1");
+
+    let esperados = vec![ev_cuenta, ev_cat.clone(), ev_mov.clone(), ev_ajuste.clone()];
+
+    for evento in esperados.iter().cloned() {
+        AlmacenEventos::guardar(&mut almacen, evento)
+            .expect("guardar el evento de contrato debe funcionar");
+    }
+
+    let recuperados = AlmacenEventos::listar(&almacen).expect("listar eventos debe funcionar");
+    assert_eq!(recuperados, esperados);
+
+    let DatosEvento::MovimientoRegistrado(movimiento) = &recuperados[2].datos else {
+        panic!("se esperaba recuperar un movimiento registrado");
+    };
     assert_eq!(
-        AlmacenEventos::listar(&almacen).expect("listar eventos debe funcionar"),
-        vec![guardado]
+        movimiento,
+        match &ev_mov.datos {
+            DatosEvento::MovimientoRegistrado(movimiento) => movimiento,
+            _ => unreachable!(),
+        }
+    );
+    assert_eq!(
+        Decimal::from_str_exact(&movimiento.monto).expect("monto decimal válido"),
+        Decimal::new(50_001, 2)
     );
 
-    let mut almacen = crear_almacen();
-    let primero = evento("evento-1", "cuenta-1");
-    let segundo = evento("evento-2", "cuenta-2");
-    AlmacenEventos::guardar(&mut almacen, primero.clone())
-        .expect("guardar el primer evento debe funcionar");
-    AlmacenEventos::guardar(&mut almacen, segundo.clone())
-        .expect("guardar el segundo evento debe funcionar");
+    let DatosEvento::MovimientoCorregido(ajuste) = &recuperados[3].datos else {
+        panic!("se esperaba recuperar un ajuste");
+    };
+    assert_eq!(ajuste.movimiento_id, movimiento.movimiento_id);
     assert_eq!(
-        AlmacenEventos::listar(&almacen).expect("listar eventos debe funcionar"),
-        vec![primero, segundo]
+        Decimal::from_str_exact(&ajuste.diferencia).expect("diferencia decimal válida"),
+        Decimal::new(45_000, 2)
     );
 
+    let DatosEvento::CategoriaCreada(categoria) = &recuperados[1].datos else {
+        panic!("se esperaba recuperar la categoría");
+    };
+    assert_eq!(categoria.categoria_id, "cat-alimentacion");
+    assert_eq!(categoria.tipo, TipoMovimiento::Gasto);
+
+    // Prueba de idempotencia (INV-13): guardar un evento duplicado no altera el estado
     let mut almacen = crear_almacen();
-    let guardado = evento("evento-1", "cuenta-1");
+    let guardado = evento_categoria("cat-alimentacion");
     AlmacenEventos::guardar(&mut almacen, guardado.clone())
         .expect("guardar el evento por primera vez debe funcionar");
     AlmacenEventos::guardar(&mut almacen, guardado.clone())
@@ -65,6 +141,17 @@ where
         AlmacenEventos::listar(&almacen).expect("listar eventos debe funcionar"),
         vec![guardado]
     );
+
+    // Una corrección se agrega al historial y no reemplaza ni modifica al original (INV-04).
+    let mut almacen = crear_almacen();
+    AlmacenEventos::guardar(&mut almacen, ev_mov.clone())
+        .expect("guardar el movimiento original debe funcionar");
+    AlmacenEventos::guardar(&mut almacen, ev_ajuste.clone())
+        .expect("guardar el ajuste debe funcionar");
+    let historial =
+        AlmacenEventos::listar(&almacen).expect("listar el historial corregido debe funcionar");
+    assert_eq!(historial, vec![ev_mov.clone(), ev_ajuste]);
+    assert_eq!(historial[0], ev_mov);
 }
 
 #[test]
@@ -84,8 +171,10 @@ fn almacen_eventos_sqlite_persiste_eventos_tras_cerrar_y_reabrir() {
     let directorio = tempdir().expect("no se pudo crear directorio temporal");
     let ruta = ruta_base_datos(directorio.path()).expect("no se pudo preparar la ruta");
     let esperados = vec![
-        evento("evento-1", "cuenta-1"),
-        evento("evento-2", "cuenta-2"),
+        evento_cuenta("evento-1", "cuenta-1"),
+        evento_categoria("evento-2"),
+        evento_movimiento("evento-3", "cuenta-1"),
+        evento_ajuste("evento-4", "cuenta-1", "movimiento-1"),
     ];
 
     {

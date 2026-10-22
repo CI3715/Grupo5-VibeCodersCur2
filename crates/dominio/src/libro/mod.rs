@@ -2,14 +2,14 @@
 
 mod ajuste;
 mod categoria;
-mod cuenta;
+pub mod cuenta;
 mod error;
 mod eventos;
 mod fecha;
 mod movimiento;
 mod saldo;
 mod tipo_cuenta;
-mod tipo_movimiento;
+pub mod tipo_movimiento;
 
 pub use ajuste::Ajuste;
 pub use categoria::{Categoria, IdCategoria};
