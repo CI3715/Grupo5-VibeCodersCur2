@@ -1,7 +1,7 @@
+use aplicacion::puertos::IdentificadorDispositivo;
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
-use aplicacion::puertos::IdentificadorDispositivo;
 
 pub struct IdentificadorDispositivoArchivo {
     id: String,
@@ -27,13 +27,13 @@ impl IdentificadorDispositivoArchivo {
 
     fn crear_y_guardar(ruta: &Path) -> Result<String, Box<dyn std::error::Error>> {
         let nuevo_id = Uuid::new_v4().to_string();
-        
-        if let Some(parent) = ruta.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+
+        if let Some(parent) = ruta.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
-        
+
         fs::write(ruta, &nuevo_id)?;
         Ok(nuevo_id)
     }
