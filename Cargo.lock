@@ -849,6 +849,7 @@ dependencies = [
 name = "dominio"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "proptest",
  "rust_decimal",
  "rust_decimal_macros",

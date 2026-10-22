@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
 rust_decimal.workspace = true
 serde.workspace = true
 thiserror.workspace = true

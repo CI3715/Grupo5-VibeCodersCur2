@@ -1,47 +1,54 @@
 use crate::cambio::{ErrorMonto, Monto};
 
-use super::{Cuenta, Movimiento, TipoMovimiento};
+use super::{Ajuste, Cuenta, Movimiento, TipoMovimiento};
 
-/// Saldo actual de una cuenta, desglosado en cómo se compone: el saldo
-/// inicial más los ingresos y menos los gastos (incluidos los ajustes, que
-/// ya traen el signo correcto por ser una diferencia).
+/// Saldo de una cuenta y como se compone (RF-LIB-09):
+/// `saldo = saldo_inicial + ingresos - gastos + ajustes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposicionSaldo {
     pub saldo_inicial: Monto,
     pub ingresos: Monto,
     pub gastos: Monto,
-    pub saldo_actual: Monto,
+    /// Suma de los ajustes, con signo.
+    pub ajustes: Monto,
+    pub saldo: Monto,
 }
 
-/// Calcula el saldo actual de `cuenta` a partir de su saldo inicial y
-/// `movimientos` (deben ser todos de esa cuenta; esto no se valida aquí).
-/// Nunca mezcla monedas: todo movimiento de una cuenta usa la moneda de esa
-/// cuenta, fijada al validarlo con [`Movimiento::registrar`].
+/// Calcula el saldo de la cuenta. Ignora movimientos y ajustes de otras cuentas.
 pub fn calcular_saldo(
     cuenta: &Cuenta,
     movimientos: &[Movimiento],
+    ajustes: &[Ajuste],
 ) -> Result<ComposicionSaldo, ErrorMonto> {
     let moneda = cuenta.moneda();
     let mut ingresos = Monto::cero(moneda);
     let mut gastos = Monto::cero(moneda);
+    let mut total_ajustes = Monto::cero(moneda);
 
-    for movimiento in movimientos {
+    for movimiento in movimientos.iter().filter(|m| m.cuenta_id() == cuenta.id()) {
         match movimiento.tipo() {
             TipoMovimiento::Ingreso => ingresos = ingresos.sumar(movimiento.monto())?,
             TipoMovimiento::Gasto => gastos = gastos.sumar(movimiento.monto())?,
         }
     }
+    for ajuste in ajustes.iter().filter(|a| a.cuenta_id() == cuenta.id()) {
+        total_ajustes = total_ajustes.sumar(ajuste.diferencia())?;
+    }
 
-    let saldo_actual = cuenta
+    let saldo = cuenta
         .saldo_inicial()
-        .sumar(&ingresos)?
-        .diferencia(&gastos)?;
+        .cantidad()
+        .checked_add(ingresos.cantidad())
+        .and_then(|s| s.checked_sub(gastos.cantidad()))
+        .and_then(|s| s.checked_add(total_ajustes.cantidad()))
+        .ok_or(ErrorMonto::Desbordamiento)?;
 
     Ok(ComposicionSaldo {
         saldo_inicial: cuenta.saldo_inicial().clone(),
         ingresos,
         gastos,
-        saldo_actual,
+        ajustes: total_ajustes,
+        saldo: Monto::nuevo(saldo, moneda)?,
     })
 }
 
@@ -49,75 +56,85 @@ pub fn calcular_saldo(
 mod tests {
     use super::*;
     use crate::cambio::catalogo_de_fabrica;
-    use crate::libro::{Categoria, IdCategoria, IdCuenta, IdMovimiento, TipoCuenta};
+    use crate::libro::{Categoria, Fecha, IdCategoria, IdCuenta, IdMovimiento, TipoCuenta};
 
-    fn usd() -> crate::cambio::Moneda {
-        catalogo_de_fabrica()
-            .into_iter()
-            .find(|m| m.codigo() == "USD")
-            .unwrap()
-    }
-
-    fn cuenta(saldo_inicial: &str) -> Cuenta {
+    fn cuenta(id: &str) -> Cuenta {
         Cuenta::crear(
-            IdCuenta::nuevo("c-1"),
-            "Efectivo",
-            TipoCuenta::Efectivo,
-            &usd(),
-            saldo_inicial,
+            IdCuenta::nuevo(id),
+            "Banco",
+            TipoCuenta::Banco,
+            &catalogo_de_fabrica()[1],
+            "1000",
         )
         .unwrap()
     }
 
-    fn movimiento(id: &str, tipo: TipoMovimiento, monto: &str) -> Movimiento {
-        let categoria = Categoria::crear(IdCategoria::nuevo("cat-1"), "Cat", tipo).unwrap();
+    fn movimiento(cuenta: &Cuenta, id: &str, tipo: TipoMovimiento, monto: &str) -> Movimiento {
+        let categoria = Categoria::nueva(IdCategoria::nuevo("cat"), "Varios", tipo);
         Movimiento::registrar(
             IdMovimiento::nuevo(id),
-            &cuenta("0"),
-            &categoria,
+            cuenta,
             tipo,
             monto,
-            "2026-10-20",
-            "2026-10-22",
+            "2026-10-15",
+            &categoria,
+            Fecha::desde_texto("2026-10-20").unwrap(),
         )
         .unwrap()
     }
 
-    #[test]
-    fn sin_movimientos_el_saldo_actual_es_el_inicial() {
-        let composicion = calcular_saldo(&cuenta("100.00"), &[]).unwrap();
-
-        assert_eq!(composicion.ingresos.cantidad().to_string(), "0.00");
-        assert_eq!(composicion.gastos.cantidad().to_string(), "0.00");
-        assert_eq!(composicion.saldo_actual.cantidad().to_string(), "100.00");
+    fn texto(monto: &Monto) -> String {
+        monto.cantidad().to_string()
     }
 
     #[test]
-    fn suma_ingresos_y_resta_gastos() {
-        let movimientos = vec![
-            movimiento("mov-1", TipoMovimiento::Ingreso, "500.00"),
-            movimiento("mov-2", TipoMovimiento::Gasto, "120.00"),
-            movimiento("mov-3", TipoMovimiento::Gasto, "30.00"),
-        ];
+    fn sin_movimientos_el_saldo_es_el_inicial() {
+        let composicion = calcular_saldo(&cuenta("c-1"), &[], &[]).unwrap();
 
-        let composicion = calcular_saldo(&cuenta("1000.00"), &movimientos).unwrap();
-
-        assert_eq!(composicion.ingresos.cantidad().to_string(), "500.00");
-        assert_eq!(composicion.gastos.cantidad().to_string(), "150.00");
-        assert_eq!(composicion.saldo_actual.cantidad().to_string(), "1350.00");
+        assert_eq!(texto(&composicion.saldo), "1000.00");
+        assert_eq!(texto(&composicion.ingresos), "0.00");
+        assert_eq!(texto(&composicion.gastos), "0.00");
+        assert_eq!(texto(&composicion.ajustes), "0.00");
     }
 
     #[test]
-    fn un_ajuste_corrige_la_composicion() {
-        let original = movimiento("mov-1", TipoMovimiento::Gasto, "100.00");
-        let ajuste = original
-            .corregir(IdMovimiento::nuevo("mov-2"), "80.00", &usd(), "2026-10-22")
-            .unwrap();
+    fn muestra_cada_parte_del_saldo() {
+        let c = cuenta("c-1");
+        let sueldo = movimiento(&c, "m-1", TipoMovimiento::Ingreso, "500");
+        let comida = movimiento(&c, "m-2", TipoMovimiento::Gasto, "100");
+        let ajuste =
+            Ajuste::por_diferencia(IdMovimiento::nuevo("a-1"), &comida, &[], "80").unwrap();
 
-        let composicion = calcular_saldo(&cuenta("1000.00"), &[original, ajuste]).unwrap();
+        let composicion = calcular_saldo(&c, &[sueldo, comida], &[ajuste]).unwrap();
 
-        // El gasto quedó en 80 tras el ajuste (100 - 20), no en 100 ni en 120.
-        assert_eq!(composicion.gastos.cantidad().to_string(), "80.00");
-        assert_eq!(composicion.saldo_actual.cantidad().to_string(), "920.00");
+        assert_eq!(texto(&composicion.saldo_inicial), "1000.00");
+        assert_eq!(texto(&composicion.ingresos), "500.00");
+        assert_eq!(texto(&composicion.gastos), "100.00");
+        assert_eq!(texto(&composicion.ajustes), "20.00");
+        assert_eq!(texto(&composicion.saldo), "1420.00");
+    }
+
+    #[test]
+    fn un_gasto_puede_dejar_el_saldo_en_negativo() {
+        let c = cuenta("c-1");
+        let gasto = movimiento(&c, "m-1", TipoMovimiento::Gasto, "1500");
+
+        assert_eq!(
+            texto(&calcular_saldo(&c, &[gasto], &[]).unwrap().saldo),
+            "-500.00"
+        );
+    }
+
+    #[test]
+    fn ignora_lo_de_otras_cuentas() {
+        let c1 = cuenta("c-1");
+        let c2 = cuenta("c-2");
+        let de_otra = movimiento(&c2, "m-1", TipoMovimiento::Gasto, "300");
+        let ajuste_de_otra =
+            Ajuste::por_diferencia(IdMovimiento::nuevo("a-1"), &de_otra, &[], "200").unwrap();
+
+        let composicion = calcular_saldo(&c1, &[de_otra], &[ajuste_de_otra]).unwrap();
+
+        assert_eq!(texto(&composicion.saldo), "1000.00");
     }
 }
