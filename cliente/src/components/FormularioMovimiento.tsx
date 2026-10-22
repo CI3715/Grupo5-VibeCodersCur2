@@ -1,0 +1,203 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import {
+  aErrorCampo,
+  listarCategorias,
+  registrarMovimiento,
+  type Categoria,
+  type MovimientoDto,
+  type TipoMovimiento,
+} from '../services/movimientosService';
+import { aUnidades, deUnidades, fechaDeHoy, formatearMonto } from '../utils/montos';
+import FormularioCategoria from './FormularioCategoria';
+import { AvisoSaldoNegativo, Botones, Campo, ErrorGeneral, Modal, claseControl } from './formulario';
+
+interface Props {
+  cuenta: { id: string; nombre: string; saldo: string };
+  moneda: { codigo: string; simbolo: string; decimales: number };
+  onCerrar: () => void;
+  onRegistrado: (movimiento: MovimientoDto) => void;
+}
+
+const CAMPOS = ['tipo', 'categoria_id', 'monto', 'fecha'];
+
+export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegistrado }: Props) {
+  const [categorias, setCategorias] = useState<Categoria[]>([]);
+  const [tipo, setTipo] = useState<TipoMovimiento>('gasto');
+  const [categoriaId, setCategoriaId] = useState('');
+  const [monto, setMonto] = useState('');
+  const [fecha, setFecha] = useState(fechaDeHoy);
+  const [errores, setErrores] = useState<Record<string, string>>({});
+  const [enviando, setEnviando] = useState(false);
+  const [creandoCategoria, setCreandoCategoria] = useState(false);
+
+  useEffect(() => {
+    listarCategorias()
+      .then(setCategorias)
+      .catch(() => setErrores({ general: 'No se pudieron cargar las categorías.' }));
+  }, []);
+
+  const categoriasDelTipo = categorias.filter((c) => c.tipo === tipo);
+
+  // Solo un gasto puede dejar el saldo en negativo. Si el monto aún no es
+  // un número válido no se avisa: el comando lo rechazará junto al campo.
+  const saldoResultante = useMemo(() => {
+    const saldo = aUnidades(cuenta.saldo, moneda.decimales);
+    const valor = aUnidades(monto, moneda.decimales);
+    if (tipo !== 'gasto' || saldo === null || valor === null || valor <= BigInt(0)) return null;
+    return saldo - valor;
+  }, [cuenta.saldo, monto, moneda.decimales, tipo]);
+  const quedaNegativo = saldoResultante !== null && saldoResultante < BigInt(0);
+
+  const cambiarTipo = (nuevo: TipoMovimiento) => {
+    setTipo(nuevo);
+    setCategoriaId('');
+    limpiarErrorCategoria();
+  };
+
+  const limpiarErrorCategoria = () =>
+    setErrores((actuales) => {
+      const resto = { ...actuales };
+      delete resto.categoria_id;
+      return resto;
+    });
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!categoriaId) {
+      setErrores({ categoria_id: 'Elige una categoría.' });
+      return;
+    }
+    setErrores({});
+    setEnviando(true);
+    try {
+      const movimiento = await registrarMovimiento({
+        cuenta_id: cuenta.id,
+        tipo,
+        categoria_id: categoriaId,
+        monto: monto.trim(),
+        fecha,
+      });
+      onRegistrado(movimiento);
+    } catch (err) {
+      const { campo, mensaje } = aErrorCampo(err);
+      setErrores({ [CAMPOS.includes(campo) ? campo : 'general']: mensaje });
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <>
+      <Modal titulo={`Nuevo movimiento · ${cuenta.nombre}`}>
+        <ErrorGeneral mensaje={errores.general} />
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Campo etiqueta="Tipo" error={errores.tipo}>
+            <div className="grid grid-cols-2 gap-2">
+              {(['ingreso', 'gasto'] as const).map((opcion) => (
+                <button
+                  key={opcion}
+                  type="button"
+                  onClick={() => cambiarTipo(opcion)}
+                  aria-pressed={tipo === opcion}
+                  className={`py-2 rounded-xl text-sm font-medium border transition cursor-pointer ${
+                    tipo === opcion
+                      ? opcion === 'ingreso'
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-700'
+                        : 'bg-rose-50 border-rose-500 text-rose-700'
+                      : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {opcion === 'ingreso' ? '+ Ingreso' : '− Gasto'}
+                </button>
+              ))}
+            </div>
+          </Campo>
+
+          <Campo etiqueta="Categoría" error={errores.categoria_id} htmlFor="movimiento-categoria">
+            <div className="flex gap-2">
+              <select
+                id="movimiento-categoria"
+                value={categoriaId}
+                onChange={(e) => setCategoriaId(e.target.value)}
+                className={claseControl(errores.categoria_id)}
+              >
+                <option value="">Elige una categoría…</option>
+                {categoriasDelTipo.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setCreandoCategoria(true)}
+                title="Crear una categoría nueva"
+                className="shrink-0 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-medium transition cursor-pointer"
+              >
+                + Nueva
+              </button>
+            </div>
+          </Campo>
+
+          <Campo etiqueta={`Monto (${moneda.simbolo})`} error={errores.monto} htmlFor="movimiento-monto">
+            <input
+              id="movimiento-monto"
+              type="text"
+              inputMode="decimal"
+              value={monto}
+              onChange={(e) => setMonto(e.target.value)}
+              placeholder={deUnidades(BigInt(0), moneda.decimales)}
+              className={claseControl(errores.monto)}
+            />
+          </Campo>
+
+          <Campo etiqueta="Fecha" error={errores.fecha} htmlFor="movimiento-fecha">
+            <input
+              id="movimiento-fecha"
+              type="date"
+              value={fecha}
+              max={fechaDeHoy()}
+              onChange={(e) => setFecha(e.target.value)}
+              className={claseControl(errores.fecha)}
+            />
+          </Campo>
+
+          {quedaNegativo && (
+            <AvisoSaldoNegativo>
+              Con este gasto el saldo de <strong>{cuenta.nombre}</strong> quedará en{' '}
+              <strong>
+                {moneda.simbolo} {formatearMonto(deUnidades(saldoResultante!, moneda.decimales), moneda.decimales)}
+              </strong>
+              . Puedes registrarlo igual si es correcto.
+            </AvisoSaldoNegativo>
+          )}
+
+          <Botones
+            onCancelar={onCerrar}
+            textoConfirmar={quedaNegativo ? 'Registrar de todos modos' : 'Registrar'}
+            enviando={enviando}
+            peligro={quedaNegativo}
+          />
+        </form>
+      </Modal>
+
+      {creandoCategoria && (
+        <FormularioCategoria
+          tipoInicial={tipo}
+          encima
+          onCerrar={() => setCreandoCategoria(false)}
+          onCreada={(categoria) => {
+            setCategorias((actuales) => [...actuales, categoria]);
+            if (categoria.tipo !== tipo) setTipo(categoria.tipo);
+            setCategoriaId(categoria.id);
+            limpiarErrorCategoria();
+            setCreandoCategoria(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
