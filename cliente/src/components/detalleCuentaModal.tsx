@@ -1,13 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Cuenta, DetalleCuentaResponse, obtenerDetalleCuenta, Movimiento } from '../services/pingService';
+import { Cuenta } from '../services/pingService';
+import { DetalleCuenta, MovimientoDetalle, obtenerDetalleCuenta } from '../services/movimientosService';
 
 interface Props {
   cuenta: Cuenta;
   simboloMoneda: string;
   onCerrar: () => void;
-  onAbrirModalCorregir?: (movimiento: Movimiento) => void;
+  onAbrirModalCorregir?: (movimiento: MovimientoDetalle) => void;
   onAbrirModalCrearMovimiento?: (cuenta: Cuenta) => void;
 }
 
@@ -18,7 +19,7 @@ export default function DetalleCuentaModal({
   onAbrirModalCorregir,
   onAbrirModalCrearMovimiento 
 }: Props) {
-  const [detalle, setDetalle] = useState<DetalleCuentaResponse | null>(null);
+  const [detalle, setDetalle] = useState<DetalleCuenta | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,7 +44,6 @@ export default function DetalleCuentaModal({
     }
   };
 
-  // Estilos específicos para la caja de saldo actual según el tipo de cuenta
   const obtenerCajaSaldoPorTipo = (tipo: string) => {
     switch (tipo) {
       case 'efectivo': return 'bg-emerald-100/80 border-emerald-300 text-emerald-900';
@@ -54,7 +54,6 @@ export default function DetalleCuentaModal({
     }
   };
 
-  // Color del botón "+ Añadir movimiento"
   const obtenerColorBotonPorTipo = (tipo: string) => {
     switch (tipo) {
       case 'efectivo': return 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20';
@@ -69,7 +68,7 @@ export default function DetalleCuentaModal({
     const str = String(valor ?? '').trim();
     if (!str) return '0,00';
     const esNegativo = str.startsWith('-');
-    const limpio = str.replace('-', '');
+    const limpio = str.replace('-', '').replace('+', '');
     const [enteraRaw, decimalRaw = ''] = limpio.split('.');
     const enteraFormateada = enteraRaw.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     const decimalFormateada = (decimalRaw + '00').slice(0, 2);
@@ -106,7 +105,7 @@ export default function DetalleCuentaModal({
         {/* Franja superior indicadora */}
         <div className={`h-2 w-full ${barraClase}`} />
 
-        {/* Encabezado con la "X" roja */}
+        {/* Encabezado */}
         <div className="p-6 border-b border-slate-200 flex justify-between items-center shrink-0">
           <div>
             <h2 className="text-xl font-bold text-slate-900">{cuenta.nombre}</h2>
@@ -137,38 +136,38 @@ export default function DetalleCuentaModal({
               </span>
             </div>
 
-            {/* Desglose de Composición del Saldo con comprobación defensiva */}
+            {/* Desglose de Composición del Saldo */}
             <div>
               <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wider mb-3">Composición del Saldo</h3>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-center">
                 <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
                   <span className="block text-[11px] text-slate-500 font-medium">Inicial</span>
                   <span className="font-bold text-slate-800 text-sm">
-                    {simboloMoneda} {formatearMonto(detalle.composicion?.saldo_inicial ?? '0.00')}
+                    {simboloMoneda} {formatearMonto(detalle.saldo_inicial ?? '0.00')}
                   </span>
                 </div>
                 <div className="bg-white p-3 rounded-xl border border-emerald-200 shadow-xs">
                   <span className="block text-[11px] text-emerald-700 font-medium">Ingresos</span>
                   <span className="font-bold text-emerald-800 text-sm">
-                    +{simboloMoneda} {formatearMonto(detalle.composicion?.ingresos ?? '0.00')}
+                    +{simboloMoneda} {formatearMonto(detalle.total_ingresos ?? '0.00')}
                   </span>
                 </div>
                 <div className="bg-white p-3 rounded-xl border border-rose-200 shadow-xs">
                   <span className="block text-[11px] text-rose-700 font-medium">Gastos</span>
                   <span className="font-bold text-rose-800 text-sm">
-                    -{simboloMoneda} {formatearMonto(detalle.composicion?.gastos ?? '0.00')}
+                    -{simboloMoneda} {formatearMonto(detalle.total_gastos ?? '0.00')}
                   </span>
                 </div>
                 <div className="bg-white p-3 rounded-xl border border-amber-200 shadow-xs">
                   <span className="block text-[11px] text-amber-700 font-medium">Ajustes</span>
                   <span className="font-bold text-amber-800 text-sm">
-                    ±{simboloMoneda} {formatearMonto(detalle.composicion?.ajustes ?? '0.00')}
+                    ±{simboloMoneda} {formatearMonto(detalle.total_ajustes ?? '0.00')}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Encabezado del Historial de Movimientos + Botón "+ Añadir movimiento" */}
+            {/* Historial de Movimientos */}
             <div>
               <div className="flex justify-between items-center mb-3">
                 <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wider">Historial de Movimientos</h3>
@@ -188,8 +187,8 @@ export default function DetalleCuentaModal({
               ) : (
                 <div className="space-y-3">
                   {detalle.movimientos.map((mov) => {
-                    const esAjuste = mov.ajuste_de !== null && mov.ajuste_de !== undefined && mov.ajuste_de !== '';
-                    const esGasto = (mov.monto_con_signo ?? '').startsWith('-');
+                    const esAjuste = mov.es_ajuste || (mov.movimiento_original_id !== null && mov.movimiento_original_id !== undefined && mov.movimiento_original_id !== '');
+                    const esGasto = (mov.monto ?? '').startsWith('-');
 
                     return (
                       <div
@@ -208,19 +207,8 @@ export default function DetalleCuentaModal({
                                 title="Corregir movimiento"
                                 className="p-1 rounded-lg text-slate-700 hover:text-black hover:bg-slate-100 transition cursor-pointer flex items-center justify-center"
                               >
-                                <svg
-                                  className="w-4 h-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                  xmlns="http://www.w3.org/2000/svg"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth="2"
-                                    d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-                                  />
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
                                 </svg>
                               </button>
                             )}
@@ -253,7 +241,7 @@ export default function DetalleCuentaModal({
                                 : 'text-emerald-600'
                             }`}
                           >
-                            {simboloMoneda} {formatearMonto((mov.monto_con_signo ?? '').replace('+', ''))}
+                            {simboloMoneda} {formatearMonto(mov.monto)}
                           </span>
                         </div>
                       </div>

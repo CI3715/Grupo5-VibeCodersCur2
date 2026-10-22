@@ -23,7 +23,7 @@ export default function Home() {
   const [cargando, setCargando] = useState(true);
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
 
-  // Estados de modales y vistas (Tus estados + los de tu compañero)
+  // Estados de modales y vistas
   const [cuentaSeleccionada, setCuentaSeleccionada] = useState<Cuenta | null>(null);
   const [mostrarModal, setMostrarModal] = useState(false);
   const [nombre, setNombre] = useState('');
@@ -33,7 +33,7 @@ export default function Home() {
   
   const [erroresForm, setErroresForm] = useState<{ [key: string]: string }>({});
 
-  // Formularios y avisos de la Entrega 3 (Aportados por tu compañero)
+  // Formularios y avisos de la Entrega 3
   const [registrandoEn, setRegistrandoEn] = useState<Cuenta | null>(null);
   const [mostrarNuevaCategoria, setMostrarNuevaCategoria] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -45,7 +45,7 @@ export default function Home() {
     return { codigo, simbolo: m ? m.simbolo : codigo, decimales: m ? m.decimales : 2 };
   };
   
-  // Función para dar formato local sobre el texto sin perder precisión con parseFloat
+  // Función para dar formato local sobre el texto sin perder precisión
   const formatearMonto = (valor: string | number): string => {
     const str = String(valor ?? '').trim();
     if (!str) return '0,00';
@@ -402,7 +402,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* Modales de la Entrega 3 (Aportados por tu compañero) */}
+        {/* Modales de la Entrega 3 */}
         {registrandoEn && registrandoEn.id && (
           <FormularioMovimiento
             cuenta={{ id: registrandoEn.id, nombre: registrandoEn.nombre, saldo: registrandoEn.saldo }}
