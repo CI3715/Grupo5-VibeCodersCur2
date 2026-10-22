@@ -110,3 +110,14 @@ cargo test --workspace
 ```
 
 El comando compila y ejecuta las pruebas de todos los crates miembros del workspace, incluidas las pruebas de documentación. Espera a que Cargo termine y confirma que el resumen final indique que las pruebas pasaron; si alguna falla, Cargo mostrará el crate y la prueba correspondiente.
+
+### Ejecucion del ejemplo contable de la Sección 2.2
+
+```bash
+cargo test -p dominio --test ejemplo_contable_1750
+```
+
+### Verificacion los contratos de almacenamiento
+ ```bash
+ cargo test -p infraestructura contratos_almacen
+ ```
