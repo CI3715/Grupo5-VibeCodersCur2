@@ -2,11 +2,16 @@ use std::convert::Infallible;
 
 use crate::puertos::{AlmacenEventos, EventoLibro};
 
+/// Implementación en memoria del puerto AlmacenEventos.
+///
+/// Se utiliza principalmente en pruebas para ejecutar los casos
+/// de uso sin depender de SQLite ni de otros recursos externos.
 #[derive(Debug, Default)]
 pub struct AlmacenEventosMemoria {
     eventos: Vec<EventoLibro>,
 }
 
+/// Crea un almacén de eventos vacío.
 impl AlmacenEventosMemoria {
     pub fn nuevo() -> Self {
         Self::default()
@@ -16,6 +21,8 @@ impl AlmacenEventosMemoria {
 impl AlmacenEventos for AlmacenEventosMemoria {
     type Error = Infallible;
 
+    /// Guarda el evento únicamente si no existe otro
+    /// con el mismo identificador.
     fn guardar(&mut self, evento: EventoLibro) -> Result<(), Self::Error> {
         let ya_existe = self
             .eventos
@@ -29,6 +36,7 @@ impl AlmacenEventos for AlmacenEventosMemoria {
         Ok(())
     }
 
+    /// Devuelve una copia de los eventos almacenados.
     fn listar(&self) -> Result<Vec<EventoLibro>, Self::Error> {
         Ok(self.eventos.clone())
     }

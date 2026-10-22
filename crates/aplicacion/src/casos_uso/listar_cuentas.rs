@@ -3,6 +3,8 @@ use crate::puertos::AlmacenEventos;
 use dominio::cambio::{ErrorMonto, Monto, catalogo_de_fabrica};
 use dominio::libro::{Cuenta, ErrorCuenta};
 
+/// Representación de una cuenta preparada para ser enviada
+/// a las capas exteriores de la aplicación.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CuentaListada {
     pub id: String,
@@ -12,18 +14,25 @@ pub struct CuentaListada {
     pub saldo: String,
 }
 
+/// Representa el total acumulado de las cuentas
+/// que utilizan una misma moneda.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubtotalMoneda {
     pub moneda: String,
     pub total: String,
 }
 
+/// Resultado completo del caso de uso ListarCuentas.
+///
+/// Incluye las cuentas existentes y los subtotales
+/// calculados de forma independiente por moneda.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultadoListarCuentas {
     pub cuentas: Vec<CuentaListada>,
     pub subtotales: Vec<SubtotalMoneda>,
 }
 
+/// Errores que pueden ocurrir al reconstruir y listar las cuentas.
 #[derive(Debug)]
 pub enum ErrorListarCuentas<E> {
     Almacen(E),
@@ -31,6 +40,8 @@ pub enum ErrorListarCuentas<E> {
     Monto(ErrorMonto),
 }
 
+/// Caso de uso encargado de recuperar las cuentas
+/// a partir del historial de eventos.
 pub struct ListarCuentas<'a, A>
 where
     A: AlmacenEventos,
@@ -41,11 +52,14 @@ where
 impl<'a, A> ListarCuentas<'a, A>
 where
     A: AlmacenEventos,
-{
+{   
+    /// Construye el caso de uso utilizando un almacén de eventos.
     pub fn nuevo(almacen: &'a A) -> Self {
         Self { almacen }
     }
 
+    /// Reconstruye las cuentas existentes y calcula
+    /// sus subtotales separados por moneda.
     pub fn ejecutar(&self) -> Result<ResultadoListarCuentas, ErrorListarCuentas<A::Error>> {
         // Recupera los eventos guardados.
         let eventos = self.almacen.listar().map_err(ErrorListarCuentas::Almacen)?;

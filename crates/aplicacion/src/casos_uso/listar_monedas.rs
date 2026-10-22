@@ -1,5 +1,7 @@
 use dominio::cambio::catalogo_de_fabrica;
 
+/// Representación de una moneda preparada para ser
+/// consumida por la interfaz de usuario.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonedaDisponible {
     pub codigo: String,
@@ -8,12 +10,17 @@ pub struct MonedaDisponible {
     pub decimales: u32,
 }
 
+/// Caso de uso encargado de exponer el catálogo
+/// de monedas definido por el dominio.
 pub struct ListarMonedas;
 
 impl ListarMonedas {
+    /// Devuelve las monedas disponibles en el catálogo de fábrica.
     pub fn ejecutar() -> Vec<MonedaDisponible> {
         catalogo_de_fabrica()
             .into_iter()
+            // Convierte cada Moneda del dominio a una estructura
+            // simple que pueda enviarse a la interfaz.
             .map(|moneda| MonedaDisponible {
                 codigo: moneda.codigo().to_string(),
                 nombre: moneda.nombre().to_string(),
