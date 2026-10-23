@@ -8,9 +8,8 @@ import {
   Moneda, 
   Cuenta, 
   Subtotal 
-} from '../services/pingService'; 
-import type { MovimientoDto } from '../services/movimientosService';
-
+} from '../services/pingService';
+import type { TipoMovimiento } from '../services/movimientosService';
 import DetalleCuentaModal from '../components/detalleCuentaModal';
 import FormularioMovimiento from '../components/FormularioMovimiento';
 import FormularioCategoria from '../components/FormularioCategoria';
@@ -37,8 +36,13 @@ export default function Home() {
   const [registrandoEn, setRegistrandoEn] = useState<Cuenta | null>(null);
   const [mostrarNuevaCategoria, setMostrarNuevaCategoria] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [ultimo, setUltimo] = useState<{ cuenta: Cuenta; movimiento: MovimientoDto } | null>(null);
-  const [corrigiendo, setCorrigiendo] = useState(false);
+  // Movimiento original que se está corrigiendo desde el detalle; `monto` es el vigente.
+  const [corrigiendo, setCorrigiendo] = useState<{
+    cuenta: Cuenta;
+    movimiento: { id: string; tipo: TipoMovimiento; monto: string; fecha: string; categoria: string };
+  } | null>(null);
+  // Cambia después de registrar o corregir para que el detalle abierto se vuelva a cargar.
+  const [versionDetalle, setVersionDetalle] = useState(0);
 
   const monedaDe = (codigo: string) => {
     const m = monedas.find((mon) => mon.codigo === codigo);
@@ -156,23 +160,13 @@ export default function Home() {
         {aviso && (
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-sm mb-4 shadow-sm shrink-0 flex justify-between items-center gap-3">
             <span>{aviso}</span>
-            <div className="flex gap-3 shrink-0">
-              {ultimo && (
-                <button
-                  onClick={() => setCorrigiendo(true)}
-                  className="font-semibold underline underline-offset-2 hover:text-emerald-950 cursor-pointer"
-                >
-                  Corregir
-                </button>
-              )}
-              <button
-                onClick={() => { setAviso(null); setUltimo(null); }}
-                aria-label="Cerrar aviso"
-                className="hover:text-emerald-950 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
+            <button
+              onClick={() => setAviso(null)}
+              aria-label="Cerrar aviso"
+              className="shrink-0 hover:text-emerald-950 cursor-pointer"
+            >
+              ✕
+            </button>
           </div>
         )}
 
@@ -277,26 +271,17 @@ export default function Home() {
         )}
 
         {/* Modal de Detalle de Cuenta */}
-	{cuentaSeleccionada && (
-	  <DetalleCuentaModal
-	    cuenta={cuentaSeleccionada}
-	    simboloMoneda={
-	      monedas.find((m) => m.codigo === cuentaSeleccionada.moneda)?.simbolo || cuentaSeleccionada.moneda
-	    }
-	    onCerrar={() => setCuentaSeleccionada(null)}
-	    onAbrirModalCrearMovimiento={(cta) => {
-	      setCuentaSeleccionada(null); // Cierra el modal de detalles
-	      setRegistrandoEn(cta);      
-	    }}
-	    onAbrirModalCorregir={(mov) => {
-	      // Conexión opcional para corregir directamente desde una fila del detalle
-	      if (cuentaSeleccionada) {
-		setUltimo({ cuenta: cuentaSeleccionada, movimiento: mov as any });
-		setCorrigiendo(true);
-	      }
-	    }}
-	  />
-	)}
+        {cuentaSeleccionada && (
+          <DetalleCuentaModal
+            key={`${cuentaSeleccionada.id}-${versionDetalle}`}
+            cuenta={cuentaSeleccionada}
+            moneda={monedaDe(cuentaSeleccionada.moneda)}
+            onCerrar={() => setCuentaSeleccionada(null)}
+            // Los formularios se abren encima del detalle, que queda abierto detrás.
+            onAbrirModalCrearMovimiento={(cta) => setRegistrandoEn(cta)}
+            onAbrirModalCorregir={(movimiento) => setCorrigiendo({ cuenta: cuentaSeleccionada, movimiento })}
+          />
+        )}
 
         {/* Modal de Creación de Cuenta */}
         {mostrarModal && (
@@ -409,13 +394,13 @@ export default function Home() {
             moneda={monedaDe(registrandoEn.moneda)}
             onCerrar={() => setRegistrandoEn(null)}
             onRegistrado={async (movimiento) => {
-              setUltimo({ cuenta: registrandoEn, movimiento });
               setAviso(
                 movimiento.saldo_negativo
                   ? `Movimiento registrado. ${registrandoEn.nombre} quedó en negativo.`
                   : `Movimiento registrado en ${registrandoEn.nombre}.`,
               );
               setRegistrandoEn(null);
+              setVersionDetalle((v) => v + 1);
               await cargarDatos();
             }}
           />
@@ -426,25 +411,25 @@ export default function Home() {
             onCerrar={() => setMostrarNuevaCategoria(false)}
             onCreada={(categoria) => {
               setMostrarNuevaCategoria(false);
-              setUltimo(null);
               setAviso(`Categoría «${categoria.nombre}» creada.`);
             }}
           />
         )}
 
-        {corrigiendo && ultimo && (
+        {corrigiendo && (
           <DialogoCorregir
             cuenta={{
-              nombre: ultimo.cuenta.nombre,
-              saldo: (cuentas.find((c) => c.id === ultimo.cuenta.id) ?? ultimo.cuenta).saldo,
+              nombre: corrigiendo.cuenta.nombre,
+              // El saldo ya recargado, que incluye todas las correcciones anteriores.
+              saldo: (cuentas.find((c) => c.id === corrigiendo.cuenta.id) ?? corrigiendo.cuenta).saldo,
             }}
-            moneda={monedaDe(ultimo.cuenta.moneda)}
-            movimiento={ultimo.movimiento}
-            onCerrar={() => setCorrigiendo(false)}
-            onCorregido={async (ajuste) => {
-              setCorrigiendo(false);
-              setAviso(`Movimiento corregido: se registró un ajuste en ${ultimo.cuenta.nombre}.`);
-              setUltimo({ ...ultimo, movimiento: { ...ultimo.movimiento, monto: ajuste.monto_correcto } });
+            moneda={monedaDe(corrigiendo.cuenta.moneda)}
+            movimiento={corrigiendo.movimiento}
+            onCerrar={() => setCorrigiendo(null)}
+            onCorregido={async () => {
+              setAviso(`Movimiento corregido: se registró un ajuste en ${corrigiendo.cuenta.nombre}.`);
+              setCorrigiendo(null);
+              setVersionDetalle((v) => v + 1);
               await cargarDatos();
             }}
           />
