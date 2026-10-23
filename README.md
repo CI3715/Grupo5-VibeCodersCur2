@@ -111,13 +111,42 @@ cargo test --workspace
 
 El comando compila y ejecuta las pruebas de todos los crates miembros del workspace, incluidas las pruebas de documentación. Espera a que Cargo termine y confirma que el resumen final indique que las pruebas pasaron; si alguna falla, Cargo mostrará el crate y la prueba correspondiente.
 
-### Ejecucion del ejemplo contable de la Sección 2.2
+### Ejemplo contable de la sección 2.2
+
+Reproduce el ejemplo del enunciado (saldo inicial 1.000,00; ingreso de 800,00; gasto de 500,00 corregido a 50,00) y comprueba que el saldo final es 1.750,00:
 
 ```bash
 cargo test -p dominio --test ejemplo_contable_1750
 ```
 
-### Verificacion los contratos de almacenamiento
- ```bash
- cargo test -p infraestructura contratos_almacen
- ```
+El mismo ejemplo también se prueba a través de los comandos Tauri, que es lo que usa la interfaz:
+
+```bash
+cargo test -p cliente_cuentas_claras registra_corrige_y_el_detalle
+```
+
+Para verlo en la aplicación, con `npm run tauri dev` crea la cuenta "Billetera dólares" en USD con saldo inicial `1000`, registra un ingreso de `800` (Salario) y un gasto de `500` (Alimentación), y en el detalle de la cuenta usa **Corregir** sobre el gasto con monto correcto `50`. El saldo queda en **$ 1.750,00**, el gasto queda marcado como corregido y el ajuste de **+$ 450,00** indica a qué movimiento corrige.
+
+### Contratos de almacenamiento
+
+Verifica que el almacén en memoria y el de SQLite guardan y leen igual los eventos, y que al cerrar y reabrir la base los movimientos, las marcas de corregido y los saldos siguen idénticos:
+
+```bash
+cargo test -p infraestructura contratos_almacen
+```
+
+### Prueba de autonomía (sección 2.5)
+
+La aplicación funciona sin internet y sin el servidor: ningún movimiento ni saldo se envía a la red (el servidor solo responde al `ping`). La prueba automática registra movimientos en dos monedas, corrige uno, cierra la base y la reabre, y comprueba que "Mis cuentas" y el detalle de cada cuenta son idénticos:
+
+```bash
+cargo test -p cliente_cuentas_claras prueba_de_autonomia
+```
+
+Para hacerla a mano en la demostración:
+
+1. Con `npm run tauri dev`, registra movimientos y corrige al menos uno. Anota los saldos de "Mis cuentas" y revisa el detalle de cada cuenta.
+2. Cierra la aplicación.
+3. Apaga el servidor (`Ctrl+C` en su terminal) y desactiva la red (Wi-Fi y cable).
+4. Vuelve a abrirla con `npm run tauri dev` (en modo desarrollo la interfaz se sirve desde la propia máquina, no desde internet).
+5. Comprueba que los saldos, los movimientos, la marca de corregido y los ajustes son exactamente los mismos, y que se puede seguir registrando y corrigiendo.

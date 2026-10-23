@@ -607,4 +607,98 @@ mod tests {
         )
         .expect("el mismo nombre en otro tipo sí se permite");
     }
+
+    fn cuenta_en(servicios: &Servicios, nombre: &str, moneda: &str, saldo: &str) -> String {
+        crear_cuenta(
+            servicios,
+            SolicitudCrearCuenta {
+                nombre: nombre.to_string(),
+                tipo: "efectivo".to_string(),
+                moneda: moneda.to_string(),
+                saldo_inicial: saldo.to_string(),
+            },
+        )
+        .unwrap()
+        .id
+    }
+
+    /// Lo que la interfaz muestra: "Mis cuentas" y el detalle de cada cuenta.
+    fn lo_que_ve_el_usuario(servicios: &Servicios, cuentas: &[&str]) -> serde_json::Value {
+        let detalles: Vec<_> = cuentas
+            .iter()
+            .map(|id| serde_json::to_value(detalle(servicios, id).unwrap()).unwrap())
+            .collect();
+        serde_json::json!({
+            "mis_cuentas": serde_json::to_value(listar_cuentas(servicios).unwrap()).unwrap(),
+            "detalles": detalles,
+        })
+    }
+
+    /// Prueba de autonomía (sección 2.5, paso 5): con la base real en disco y
+    /// sin servidor ni red (estos comandos no usan ninguno), se cierra la app
+    /// y se reabre; movimientos, marcas de corregido y saldos son idénticos.
+    #[test]
+    fn prueba_de_autonomia_cerrar_y_reabrir_conserva_todo() {
+        let id_unico = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directorio = std::env::temp_dir().join(format!("cuentas-claras-autonomia-{id_unico}"));
+
+        // Primera sesión: el flujo de la entrega en dos monedas.
+        let (usd, ves, antes) = {
+            let servicios = Servicios::abrir(&directorio).unwrap();
+            let usd = cuenta_en(&servicios, "Billetera dólares", "USD", "1000");
+            let ves = cuenta_en(&servicios, "Cartera bolívares", "VES", "300");
+
+            // Ejemplo de la sección 2.2.
+            registrar(
+                &servicios,
+                movimiento(&usd, "ingreso", "cat-salario", "800", "2026-01-10"),
+            )
+            .unwrap();
+            let gasto = registrar(
+                &servicios,
+                movimiento(&usd, "gasto", "cat-alimentacion", "500", "2026-01-11"),
+            )
+            .unwrap();
+            corregir(
+                &servicios,
+                SolicitudCorregirMovimiento {
+                    movimiento_id: gasto.id.clone(),
+                    monto_correcto: "50".to_string(),
+                },
+            )
+            .unwrap();
+
+            // Un gasto en otra moneda que deja el saldo en negativo.
+            let negativo = registrar(
+                &servicios,
+                movimiento(&ves, "gasto", "cat-transporte", "350.50", "2026-01-12"),
+            )
+            .unwrap();
+            assert!(negativo.saldo_negativo);
+
+            let antes = lo_que_ve_el_usuario(&servicios, &[&usd, &ves]);
+            assert_eq!(antes["detalles"][0]["saldo_actual"], "1750.00");
+            assert_eq!(antes["detalles"][1]["saldo_actual"], "-50.50");
+            (usd, ves, antes)
+            // Al salir del bloque se cierra la base, como al cerrar la app.
+        };
+
+        // Segunda sesión: se reabre la misma carpeta de datos.
+        let servicios = Servicios::abrir(&directorio).unwrap();
+        let despues = lo_que_ve_el_usuario(&servicios, &[&usd, &ves]);
+        drop(servicios);
+        std::fs::remove_dir_all(&directorio).ok();
+
+        assert_eq!(despues, antes, "tras reabrir, todo debe ser idéntico");
+        let historial = despues["detalles"][0]["movimientos"].as_array().unwrap();
+        assert!(historial.iter().any(|m| m["corregido"] == true));
+        assert!(
+            historial
+                .iter()
+                .any(|m| m["es_ajuste"] == true && m["monto"] == "+450.00")
+        );
+    }
 }

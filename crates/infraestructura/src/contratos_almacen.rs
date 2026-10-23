@@ -1,5 +1,6 @@
 use std::fmt::Debug;
 
+use aplicacion::casos_uso::{DetalleCuenta, ListarCuentas};
 use aplicacion::fakes::AlmacenEventosMemoria;
 use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
 use dominio::libro::{
@@ -177,16 +178,57 @@ fn almacen_eventos_sqlite_persiste_eventos_tras_cerrar_y_reabrir() {
         evento_ajuste("evento-4", "cuenta-1", "movimiento-1"),
     ];
 
-    {
+    // Lo que el usuario ve antes de cerrar: el detalle (saldo, composición,
+    // movimientos y marcas) y el listado de "Mis cuentas".
+    let (detalle_antes, listado_antes) = {
         let mut almacen = AlmacenEventosSqlite::abrir(&ruta).expect("no se pudo abrir SQLite");
         for evento in esperados.iter().cloned() {
             AlmacenEventos::guardar(&mut almacen, evento).expect("no se pudo guardar el evento");
         }
-    }
+        (
+            DetalleCuenta::nuevo(&almacen)
+                .ejecutar("cuenta-1")
+                .expect("no se pudo calcular el detalle"),
+            ListarCuentas::nuevo(&almacen)
+                .ejecutar()
+                .expect("no se pudieron listar las cuentas"),
+        )
+    };
 
     let almacen = AlmacenEventosSqlite::abrir(&ruta).expect("no se pudo reabrir SQLite");
     let recuperados =
         AlmacenEventos::listar(&almacen).expect("no se pudieron recuperar los eventos");
 
     assert_eq!(recuperados, esperados);
+
+    // Movimientos, marca de corregido y saldos idénticos tras reabrir.
+    let detalle = DetalleCuenta::nuevo(&almacen)
+        .ejecutar("cuenta-1")
+        .expect("no se pudo calcular el detalle tras reabrir");
+    assert_eq!(detalle, detalle_antes);
+    assert_eq!(
+        ListarCuentas::nuevo(&almacen)
+            .ejecutar()
+            .expect("no se pudieron listar las cuentas tras reabrir"),
+        listado_antes
+    );
+
+    // 123.45 − 500.01 + 450.00 (ajuste) = 73.44
+    assert_eq!(detalle.saldo_actual, "73.44");
+    assert_eq!(listado_antes.cuentas[0].saldo, "73.44");
+    let original = detalle
+        .movimientos
+        .iter()
+        .find(|m| m.id == "movimiento-1")
+        .expect("el original sigue en el historial");
+    assert!(original.corregido);
+    let ajuste = detalle
+        .movimientos
+        .iter()
+        .find(|m| m.es_ajuste)
+        .expect("el ajuste sigue en el historial");
+    assert_eq!(
+        ajuste.movimiento_original_id.as_deref(),
+        Some("movimiento-1")
+    );
 }
