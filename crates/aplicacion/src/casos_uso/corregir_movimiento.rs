@@ -350,4 +350,79 @@ mod tests {
         // Pasar de 50 a 80 en un gasto resta 30 al saldo.
         assert_eq!(segundo.diferencia().cantidad().to_string(), "-30.00");
     }
+
+    #[test]
+    fn rechaza_movimiento_inexistente() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+
+        let generador = GeneradorIdsFalso::nuevo(vec![]);
+
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+        let error = {
+            let mut caso =
+                CorregirMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+            caso.ejecutar(SolicitudCorregirMovimiento {
+                movimiento_id: "mov-no-existe".to_string(),
+                monto_correcto: "50.00".to_string(),
+            })
+            .unwrap_err()
+        };
+
+        assert_eq!(error.campo(), Some("movimiento"));
+    }
+
+    #[test]
+    fn rechaza_monto_correcto_negativo() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+
+        let generador = GeneradorIdsFalso::nuevo(vec!["ajuste-1".to_string()]);
+
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+        let error = {
+            let mut caso =
+                CorregirMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+            caso.ejecutar(SolicitudCorregirMovimiento {
+                movimiento_id: "mov-1".to_string(),
+                monto_correcto: "-10.00".to_string(),
+            })
+            .unwrap_err()
+        };
+
+        assert_eq!(error.campo(), Some("monto"));
+    }
+
+    #[test]
+    fn rechaza_monto_correcto_con_demasiados_decimales() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+
+        let generador = GeneradorIdsFalso::nuevo(vec!["ajuste-1".to_string()]);
+
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+        let error = {
+            let mut caso =
+                CorregirMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+            caso.ejecutar(SolicitudCorregirMovimiento {
+                movimiento_id: "mov-1".to_string(),
+                monto_correcto: "50.005".to_string(),
+            })
+            .unwrap_err()
+        };
+
+        assert_eq!(error.campo(), Some("monto"));
+    }
 }

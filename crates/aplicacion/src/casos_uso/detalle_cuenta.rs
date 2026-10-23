@@ -254,3 +254,127 @@ fn monto_ajuste(ajuste: &Ajuste) -> String {
         format!("+{cantidad}")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::fakes::AlmacenEventosMemoria;
+    use crate::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
+
+    use dominio::libro::{
+        CuentaCreada, MovimientoCorregido, MovimientoRegistrado, TipoCuenta, TipoMovimiento,
+    };
+
+    fn guardar_evento(
+        almacen: &mut AlmacenEventosMemoria,
+        id: &str,
+        momento: &str,
+        datos: DatosEvento,
+    ) {
+        almacen
+            .guardar(EventoLibro {
+                id: id.to_string(),
+                momento: momento.to_string(),
+                dispositivo_origen: "test".to_string(),
+                datos,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn calcula_saldo_y_composicion_desde_el_historial() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        // Saldo inicial: 1000 USD.
+        guardar_evento(
+            &mut almacen,
+            "e-cuenta",
+            "2026-10-20T08:00:00Z",
+            DatosEvento::CuentaCreada(CuentaCreada {
+                cuenta_id: "cuenta-1".to_string(),
+                nombre: "Billetera dólares".to_string(),
+                tipo: TipoCuenta::Billetera,
+                moneda: "USD".to_string(),
+                saldo_inicial: "1000.00".to_string(),
+            }),
+        );
+
+        // Ingreso de 800 USD.
+        guardar_evento(
+            &mut almacen,
+            "e-ingreso",
+            "2026-10-20T09:00:00Z",
+            DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+                movimiento_id: "ingreso-1".to_string(),
+                cuenta_id: "cuenta-1".to_string(),
+                tipo: TipoMovimiento::Ingreso,
+                monto: "800.00".to_string(),
+                fecha: "2026-10-20".to_string(),
+                categoria_id: "cat-salario".to_string(),
+                nota: Some("Pago mensual".to_string()),
+            }),
+        );
+
+        // Gasto de 500 que realmente debía ser 50.
+        guardar_evento(
+            &mut almacen,
+            "e-gasto",
+            "2026-10-20T10:00:00Z",
+            DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+                movimiento_id: "gasto-1".to_string(),
+                cuenta_id: "cuenta-1".to_string(),
+                tipo: TipoMovimiento::Gasto,
+                monto: "500.00".to_string(),
+                fecha: "2026-10-20".to_string(),
+                categoria_id: "cat-alimentacion".to_string(),
+                nota: Some("Mercado".to_string()),
+            }),
+        );
+
+        // Ajuste de +450.
+        guardar_evento(
+            &mut almacen,
+            "e-ajuste",
+            "2026-10-20T11:00:00Z",
+            DatosEvento::MovimientoCorregido(MovimientoCorregido {
+                ajuste_id: "ajuste-1".to_string(),
+                cuenta_id: "cuenta-1".to_string(),
+                movimiento_id: "gasto-1".to_string(),
+                monto_correcto: "50.00".to_string(),
+                diferencia: "450.00".to_string(),
+                fecha: "2026-10-20".to_string(),
+            }),
+        );
+
+        let detalle = DetalleCuenta::nuevo(&almacen).ejecutar("cuenta-1").unwrap();
+
+        assert_eq!(detalle.saldo_inicial, "1000.00");
+        assert_eq!(detalle.total_ingresos, "800.00");
+        assert_eq!(detalle.total_gastos, "500.00");
+        assert_eq!(detalle.total_ajustes, "450.00");
+
+        // 1000 + 800 - 500 + 450 = 1750.
+        assert_eq!(detalle.saldo_actual, "1750.00");
+
+        assert_eq!(detalle.movimientos.len(), 3);
+
+        let gasto = detalle
+            .movimientos
+            .iter()
+            .find(|movimiento| movimiento.id == "gasto-1")
+            .unwrap();
+
+        assert!(gasto.corregido);
+        assert_eq!(gasto.nota.as_deref(), Some("Mercado"));
+
+        let ajuste = detalle
+            .movimientos
+            .iter()
+            .find(|movimiento| movimiento.id == "ajuste-1")
+            .unwrap();
+
+        assert!(ajuste.es_ajuste);
+        assert_eq!(ajuste.movimiento_original_id.as_deref(), Some("gasto-1"));
+    }
+}

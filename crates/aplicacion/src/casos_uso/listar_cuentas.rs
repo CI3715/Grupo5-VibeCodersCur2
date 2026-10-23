@@ -174,7 +174,7 @@ mod tests {
     use crate::fakes::AlmacenEventosMemoria;
     use crate::puertos::{AlmacenEventos, EventoLibro};
 
-    use dominio::libro::{CuentaCreada, TipoCuenta};
+    use dominio::libro::{CuentaCreada, MovimientoRegistrado, TipoCuenta, TipoMovimiento};
 
     fn evento(
         id_evento: &str,
@@ -256,5 +256,42 @@ mod tests {
 
         assert!(resultado.cuentas.is_empty());
         assert!(resultado.subtotales.is_empty());
+    }
+
+    #[test]
+    fn muestra_el_saldo_actual_incluyendo_movimientos() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        almacen
+            .guardar(evento("e-cuenta", "cuenta-1", "Banco", "USD", "100.00"))
+            .unwrap();
+
+        almacen
+            .guardar(EventoLibro {
+                id: "e-ingreso".to_string(),
+                momento: "2026-10-20T12:00:00Z".to_string(),
+                dispositivo_origen: "test".to_string(),
+
+                datos: DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+                    movimiento_id: "m-1".to_string(),
+                    cuenta_id: "cuenta-1".to_string(),
+                    tipo: TipoMovimiento::Ingreso,
+                    monto: "50.00".to_string(),
+                    fecha: "2026-10-20".to_string(),
+                    categoria_id: "cat-salario".to_string(),
+                    nota: None,
+                }),
+            })
+            .unwrap();
+
+        let resultado = ListarCuentas::nuevo(&almacen).ejecutar().unwrap();
+
+        assert_eq!(resultado.cuentas.len(), 1);
+
+        // El saldo mostrado debe incluir los movimientos,
+        // no solamente el saldo inicial de la cuenta.
+        assert_eq!(resultado.cuentas[0].saldo, "150.00");
+
+        assert_eq!(resultado.subtotales[0].total, "150.00");
     }
 }

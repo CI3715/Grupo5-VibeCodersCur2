@@ -212,4 +212,26 @@ mod tests {
 
         assert_eq!(error.campo(), Some("nombre"));
     }
+    #[test]
+    fn rechaza_nombre_vacio() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        let reloj = RelojFalso::nuevo("2026-10-22T12:00:00Z");
+
+        let generador = GeneradorIdsFalso::nuevo(vec![]);
+
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+        let error = {
+            let mut caso = CrearCategoria::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+            caso.ejecutar(SolicitudCrearCategoria {
+                nombre: "   ".to_string(),
+                tipo: "gasto".to_string(),
+            })
+            .unwrap_err()
+        };
+
+        assert_eq!(error.campo(), Some("nombre"));
+    }
 }
