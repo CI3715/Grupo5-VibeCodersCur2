@@ -56,9 +56,35 @@ export async function obtenerCuentas(): Promise<ListarCuentasResponse> {
 
   if (!isTauri) {
     await new Promise((resolve) => setTimeout(resolve, 400));
+    // Devuelve cuentas de prueba con saldos y subtotales por moneda para pruebas sin backend
     return {
-      cuentas: [],
-      subtotales: [],
+      cuentas: [
+        {
+          id: 'cta-1',
+          nombre: 'Billetera dólares',
+          tipo: 'billetera',
+          moneda: 'USD',
+          saldo: '1750.00',
+        },
+        {
+          id: 'cta-2',
+          nombre: 'Cuenta Banco Principal',
+          tipo: 'banco',
+          moneda: 'VES',
+          saldo: '25000.50',
+        },
+        {
+          id: 'cta-3',
+          nombre: 'Efectivo en Caja',
+          tipo: 'efectivo',
+          moneda: 'USD',
+          saldo: '120.00',
+        },
+      ],
+      subtotales: [
+        { moneda: 'USD', total: '1870.00' },
+        { moneda: 'VES', total: '25000.50' },
+      ],
     };
   }
 
@@ -70,12 +96,12 @@ export async function crearCuenta(data: CrearCuentaRequest): Promise<any> {
 
   if (!isTauri) {
     await new Promise((resolve) => setTimeout(resolve, 400));
-    // Simulación de validación de error si el nombre está vacío para pruebas locales
     if (!data.nombre.trim()) {
       throw { campo: 'nombre', mensaje: 'El nombre de la cuenta es obligatorio.' };
     }
     return { ok: true };
   }
 
+  // Se pasa { ...data } para corregir la firma de tipos en Tauri/Next build
   return await invoke('crear_cuenta', { ...data });
 }
