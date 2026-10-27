@@ -9,6 +9,8 @@ import {
   Cuenta, 
   Subtotal 
 } from '../services/pingService';
+import Link from 'next/link';
+
 import type { TipoMovimiento } from '../services/movimientosService';
 import DetalleCuentaModal from '../components/detalleCuentaModal';
 import FormularioMovimiento from '../components/FormularioMovimiento';
@@ -21,6 +23,8 @@ export default function Home() {
   const [monedas, setMonedas] = useState<Moneda[]>([]);
   const [cargando, setCargando] = useState(true);
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
+  
+  const [menuAbierto, setMenuAbierto] = useState(false);
 
   // Estados de modales y vistas
   const [cuentaSeleccionada, setCuentaSeleccionada] = useState<Cuenta | null>(null);
@@ -36,12 +40,10 @@ export default function Home() {
   const [registrandoEn, setRegistrandoEn] = useState<Cuenta | null>(null);
   const [mostrarNuevaCategoria, setMostrarNuevaCategoria] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
-  // Movimiento original que se está corrigiendo desde el detalle; `monto` es el vigente.
   const [corrigiendo, setCorrigiendo] = useState<{
     cuenta: Cuenta;
     movimiento: { id: string; tipo: TipoMovimiento; monto: string; fecha: string; categoria: string };
   } | null>(null);
-  // Cambia después de registrar o corregir para que el detalle abierto se vuelva a cargar.
   const [versionDetalle, setVersionDetalle] = useState(0);
 
   const monedaDe = (codigo: string) => {
@@ -49,7 +51,6 @@ export default function Home() {
     return { codigo, simbolo: m ? m.simbolo : codigo, decimales: m ? m.decimales : 2 };
   };
   
-  // Función para dar formato local sobre el texto sin perder precisión
   const formatearMonto = (valor: string | number): string => {
     const str = String(valor ?? '').trim();
     if (!str) return '0,00';
@@ -136,12 +137,41 @@ export default function Home() {
     <main className="h-screen bg-slate-100 text-slate-800 p-6 md:p-10 flex flex-col items-center overflow-hidden">
       <div className="max-w-2xl w-full h-full flex flex-col">
         
-        {/* Encabezado */}
-        <div className="flex justify-between items-start mb-4 shrink-0">
-          <div>
+        {/* Encabezado Principal con Menú Hamburguesa interactivo*/}
+        <div className="flex justify-between items-center mb-4 shrink-0">
+          <div className="flex items-center gap-3 relative">
+            
+            {/* Menú Hamburguesa*/}
+            <div>
+              <button
+                onClick={() => setMenuAbierto(!menuAbierto)}
+                aria-label="Menú de navegación"
+                className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
+              >
+                ☰
+              </button>
+
+              {/* El menú se muestra u oculta según el estado `menuAbierto` */}
+              {menuAbierto && (
+                <div className="absolute left-0 mt-2 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                  <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
+                    Mis Cuentas
+                  </div>
+                  <Link
+                    href="/patrimonio"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Patrimonio
+                  </Link>
+                </div>
+              )}
+            </div>
+
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Mis Cuentas</h1>
           </div>
-          <div className="flex gap-2">
+
+          <div className="flex gap-2 items-center">
             <button
               onClick={() => setMostrarNuevaCategoria(true)}
               className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer"
@@ -229,7 +259,7 @@ export default function Home() {
                         {cta.id && (
                           <button
                             onClick={(e) => {
-                              e.stopPropagation(); // Evita que se abra el modal de detalles al hacer clic en el botón de movimiento
+                              e.stopPropagation();
                               setRegistrandoEn(cta);
                             }}
                             className="shrink-0 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-3 py-1.5 rounded-xl transition shadow-sm shadow-blue-500/20 cursor-pointer"
@@ -277,7 +307,6 @@ export default function Home() {
             cuenta={cuentaSeleccionada}
             moneda={monedaDe(cuentaSeleccionada.moneda)}
             onCerrar={() => setCuentaSeleccionada(null)}
-            // Los formularios se abren encima del detalle, que queda abierto detrás.
             onAbrirModalCrearMovimiento={(cta) => setRegistrandoEn(cta)}
             onAbrirModalCorregir={(movimiento) => setCorrigiendo({ cuenta: cuentaSeleccionada, movimiento })}
           />
@@ -420,7 +449,6 @@ export default function Home() {
           <DialogoCorregir
             cuenta={{
               nombre: corrigiendo.cuenta.nombre,
-              // El saldo ya recargado, que incluye todas las correcciones anteriores.
               saldo: (cuentas.find((c) => c.id === corrigiendo.cuenta.id) ?? corrigiendo.cuenta).saldo,
             }}
             moneda={monedaDe(corrigiendo.cuenta.moneda)}
