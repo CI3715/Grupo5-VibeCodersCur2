@@ -122,6 +122,36 @@ impl AlmacenEventosSqlite {
             .map(|evento| serde_json::from_str(&evento.datos).map_err(ErrorAlmacen::FormatoEvento))
             .collect()
     }
+
+    /// Movimientos registrados de una cuenta con fecha menor o igual a
+    /// `hasta` ("AAAA-MM-DD"), para reconstruir el patrimonio en una fecha
+    /// pasada. La comparación es de texto ISO, igual que en el dominio
+    /// (funciona porque el formato es de ancho fijo).
+    pub fn listar_movimientos_registrados_por_cuenta_hasta(
+        &self,
+        cuenta_id: &str,
+        hasta: &str,
+    ) -> Result<Vec<MovimientoRegistrado>, ErrorAlmacen> {
+        Ok(self
+            .listar_movimientos_registrados_por_cuenta(cuenta_id)?
+            .into_iter()
+            .filter(|evento| evento.fecha.as_str() <= hasta)
+            .collect())
+    }
+
+    /// Ajustes de una cuenta con fecha menor o igual a `hasta`
+    /// ("AAAA-MM-DD"), para el mismo patrimonio histórico.
+    pub fn listar_movimientos_corregidos_por_cuenta_hasta(
+        &self,
+        cuenta_id: &str,
+        hasta: &str,
+    ) -> Result<Vec<MovimientoCorregido>, ErrorAlmacen> {
+        Ok(self
+            .listar_movimientos_corregidos_por_cuenta(cuenta_id)?
+            .into_iter()
+            .filter(|evento| evento.fecha.as_str() <= hasta)
+            .collect())
+    }
 }
 
 /// Inserta las categorías de fábrica que todavía no existan. Llamarlo en
@@ -294,6 +324,62 @@ mod tests {
             .expect("no se pudo listar");
 
         assert_eq!(resultado, vec![de_c1]);
+    }
+
+    #[test]
+    fn lista_movimientos_registrados_por_cuenta_hasta_una_fecha() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        let mut antes = movimiento_de_prueba("mov-1", "c-1");
+        antes.fecha = "2026-10-10".to_string();
+        let mut en_la_fecha = movimiento_de_prueba("mov-2", "c-1");
+        en_la_fecha.fecha = "2026-10-15".to_string();
+        let mut despues = movimiento_de_prueba("mov-3", "c-1");
+        despues.fecha = "2026-10-20".to_string();
+
+        for evento in [&antes, &en_la_fecha, &despues] {
+            almacen
+                .insertar_movimiento_registrado(
+                    &evento.movimiento_id,
+                    "2026-10-22T00:00:00Z",
+                    "dispositivo-prueba",
+                    evento,
+                )
+                .expect("no se pudo insertar");
+        }
+
+        let resultado = almacen
+            .listar_movimientos_registrados_por_cuenta_hasta("c-1", "2026-10-15")
+            .expect("no se pudo listar");
+
+        assert_eq!(resultado, vec![antes, en_la_fecha]);
+    }
+
+    #[test]
+    fn lista_movimientos_corregidos_por_cuenta_hasta_una_fecha() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        let mut antes = correccion_de_prueba("ajuste-1", "mov-1", "c-1");
+        antes.fecha = "2026-10-10".to_string();
+        let mut despues = correccion_de_prueba("ajuste-2", "mov-2", "c-1");
+        despues.fecha = "2026-10-20".to_string();
+
+        for evento in [&antes, &despues] {
+            almacen
+                .insertar_movimiento_corregido(
+                    &evento.ajuste_id,
+                    "2026-10-22T00:00:00Z",
+                    "dispositivo-prueba",
+                    evento,
+                )
+                .expect("no se pudo insertar");
+        }
+
+        let resultado = almacen
+            .listar_movimientos_corregidos_por_cuenta_hasta("c-1", "2026-10-15")
+            .expect("no se pudo listar");
+
+        assert_eq!(resultado, vec![antes]);
     }
 
     #[test]
