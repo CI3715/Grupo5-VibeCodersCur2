@@ -69,8 +69,19 @@ impl ErrorCampoDto {
 }
 
 #[tauri::command]
-pub fn listar_monedas() -> Vec<MonedaDto> {
-    ListarMonedas::ejecutar()
+pub fn listar_monedas(servicios: State<'_, Servicios>) -> Result<Vec<MonedaDto>, ErrorCampoDto> {
+    const NO_SE_PUDO_LEER: &str = "No se pudieron cargar las monedas. Intenta de nuevo.";
+
+    // Lee el almacen porque ahora incluye las monedas propias
+    let almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
+    let monedas = ListarMonedas::nuevo(&*almacen)
+        .ejecutar()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
+
+    Ok(monedas
         .into_iter()
         .map(|moneda| MonedaDto {
             codigo: moneda.codigo,
@@ -78,7 +89,7 @@ pub fn listar_monedas() -> Vec<MonedaDto> {
             simbolo: moneda.simbolo,
             decimales: moneda.decimales,
         })
-        .collect()
+        .collect())
 }
 
 #[tauri::command]

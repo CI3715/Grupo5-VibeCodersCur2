@@ -1,3 +1,4 @@
+use dominio::cambio::MonedaCreada;
 use dominio::libro::{
     CategoriaCreada, CuentaCreada, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
     TasaEliminada, TasaRegistrada,
@@ -19,6 +20,7 @@ pub enum DatosEvento {
     TasaRegistrada(TasaRegistrada),
     TasaEliminada(TasaEliminada),
     MonedaBaseCambiada(MonedaBaseCambiada),
+    MonedaCreada(MonedaCreada),
 }
 
 impl DatosEvento {
@@ -33,6 +35,7 @@ impl DatosEvento {
             DatosEvento::TasaRegistrada(_) => TasaRegistrada::TIPO,
             DatosEvento::TasaEliminada(_) => TasaEliminada::TIPO,
             DatosEvento::MonedaBaseCambiada(_) => MonedaBaseCambiada::TIPO,
+            DatosEvento::MonedaCreada(_) => MonedaCreada::TIPO,
         }
     }
 
@@ -48,7 +51,8 @@ impl DatosEvento {
             DatosEvento::MovimientoCorregido(evento) => Some(&evento.cuenta_id),
             DatosEvento::TasaRegistrada(_)
             | DatosEvento::TasaEliminada(_)
-            | DatosEvento::MonedaBaseCambiada(_) => None,
+            | DatosEvento::MonedaBaseCambiada(_)
+            | DatosEvento::MonedaCreada(_) => None,
         }
     }
 }

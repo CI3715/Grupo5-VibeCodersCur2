@@ -1,11 +1,12 @@
 use crate::puertos::{AlmacenEventos, DatosEvento};
 
-use dominio::cambio::{ErrorMonto, catalogo_de_fabrica};
+use dominio::cambio::ErrorMonto;
 use dominio::libro::{
     Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Movimiento, TipoMovimiento, calcular_saldo,
 };
 
 use super::categorias::{categorias_disponibles, codigo_tipo};
+use super::monedas::monedas_disponibles;
 
 /// Movimiento preparado para mostrarse en el detalle de una cuenta.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,7 +79,7 @@ where
     ) -> Result<ResultadoDetalleCuenta, ErrorDetalleCuenta<A::Error>> {
         let eventos = self.almacen.listar().map_err(ErrorDetalleCuenta::Almacen)?;
 
-        let catalogo = catalogo_de_fabrica();
+        let catalogo = monedas_disponibles(&eventos);
 
         // Busca el evento con el que fue creada la cuenta.
         let evento_cuenta = eventos

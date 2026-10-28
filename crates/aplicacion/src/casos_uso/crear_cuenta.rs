@@ -2,8 +2,9 @@ use crate::puertos::{
     AlmacenEventos, DatosEvento, EventoLibro, GeneradorIds, IdentificadorDispositivo, Reloj,
 };
 
-use dominio::cambio::catalogo_de_fabrica;
 use dominio::libro::{Cuenta, ErrorCuenta, IdCuenta, TipoCuenta, buscar_moneda};
+
+use super::monedas::monedas_disponibles;
 
 /// Error que puede producir el caso de uso CrearCuenta.
 #[derive(Debug)]
@@ -71,7 +72,11 @@ where
         &mut self,
         solicitud: SolicitudCrearCuenta,
     ) -> Result<Cuenta, ErrorCrearCuenta<A::Error>> {
-        let catalogo = catalogo_de_fabrica();
+        // Recupera los eventos existentes: dan las monedas disponibles
+        // (de fabrica y propias) y los nombres de cuenta ya usados.
+        let eventos = self.almacen.listar().map_err(ErrorCrearCuenta::Almacen)?;
+
+        let catalogo = monedas_disponibles(&eventos);
 
         // Convierte el tipo recibido como texto al TipoCuenta del dominio.
         let tipo = TipoCuenta::desde_codigo(&solicitud.tipo)?;
@@ -88,10 +93,6 @@ where
             &moneda,
             &solicitud.saldo_inicial,
         )?;
-
-        // Recupera los eventos existentes para verificar que no exista
-        // otra cuenta con el mismo nombre.
-        let eventos = self.almacen.listar().map_err(ErrorCrearCuenta::Almacen)?;
 
         // Solo los eventos CuentaCreada participan en la validación
         // de nombres repetidos. Los demás eventos del libro se ignoran.
