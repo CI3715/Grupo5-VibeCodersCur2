@@ -2,8 +2,9 @@ use crate::puertos::{
     AlmacenEventos, DatosEvento, EventoLibro, GeneradorIds, IdentificadorDispositivo, Reloj,
 };
 
-use dominio::cambio::catalogo_de_fabrica;
 use dominio::libro::{Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, IdMovimiento, Movimiento};
+
+use super::monedas::monedas_disponibles;
 
 /// Datos necesarios para corregir un movimiento existente.
 pub struct SolicitudCorregirMovimiento {
@@ -101,7 +102,7 @@ where
                 movimiento_id: solicitud.movimiento_id.clone(),
             })?;
 
-        let catalogo = catalogo_de_fabrica();
+        let catalogo = monedas_disponibles(&eventos);
 
         // Recupera la cuenta del movimiento para reconstruir
         // correctamente sus montos y moneda.

@@ -2,12 +2,13 @@ use crate::puertos::{
     AlmacenEventos, DatosEvento, EventoLibro, GeneradorIds, IdentificadorDispositivo, Reloj,
 };
 
-use dominio::cambio::{ErrorMonto, Monto, catalogo_de_fabrica};
+use dominio::cambio::{ErrorMonto, Monto};
 use dominio::libro::{
     Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Fecha, IdMovimiento, Movimiento, calcular_saldo,
 };
 
 use super::categorias::{categorias_disponibles, tipo_desde_codigo};
+use super::monedas::monedas_disponibles;
 
 /// Datos necesarios para registrar un ingreso o gasto.
 ///
@@ -110,7 +111,7 @@ where
             .listar()
             .map_err(ErrorRegistrarMovimiento::Almacen)?;
 
-        let catalogo = catalogo_de_fabrica();
+        let catalogo = monedas_disponibles(&eventos);
 
         // Busca el evento con el que fue creada la cuenta seleccionada.
         let evento_cuenta = eventos
