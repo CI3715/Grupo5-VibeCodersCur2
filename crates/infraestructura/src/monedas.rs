@@ -10,19 +10,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use dominio::libro::MonedaBaseCambiada;
+
 use crate::sqlite_eventos::{AlmacenEventosSqlite, ErrorAlmacen, EventoAlmacenado};
 
 /// Moneda base cuando no hay ningún evento `MonedaBaseCambiada` guardado.
 pub const MONEDA_BASE_POR_DEFECTO: &str = "USD";
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MonedaBaseCambiada {
-    pub codigo: String,
-}
-
-impl MonedaBaseCambiada {
-    pub const TIPO: &str = "MonedaBaseCambiada";
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MonedaCreada {

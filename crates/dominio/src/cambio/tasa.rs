@@ -1,0 +1,504 @@
+use std::str::FromStr;
+
+use rust_decimal::Decimal;
+use thiserror::Error;
+
+use crate::libro::{Fecha, TasaRegistrada};
+
+use super::Moneda;
+
+/// Identificador estable de una tasa registrada.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IdTasa(String);
+
+impl IdTasa {
+    pub fn nuevo(valor: &str) -> IdTasa {
+        IdTasa(valor.to_string())
+    }
+
+    pub fn valor(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Tasa de cambio entre dos monedas del catálogo.
+///
+/// El valor indica cuántas unidades de la moneda de destino
+/// equivalen a una unidad de la moneda de origen.
+///
+/// Ejemplo:
+/// 1 USD = 887 VES
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tasa {
+    id: IdTasa,
+    origen: Moneda,
+    destino: Moneda,
+    valor: Decimal,
+    fecha: Fecha,
+    fuente: String,
+}
+
+/// Errores que pueden ocurrir al registrar o reconstruir una tasa.
+///
+/// `campo()` permite que la capa exterior sepa junto a qué
+/// campo del formulario debe mostrar el mensaje.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorTasa {
+    #[error("La moneda de origen «{codigo}» no está en el catálogo.")]
+    OrigenDesconocido { codigo: String },
+
+    #[error("La moneda de destino «{codigo}» no está en el catálogo.")]
+    DestinoDesconocido { codigo: String },
+
+    #[error("La moneda de destino debe ser distinta de la moneda de origen.")]
+    MonedasIguales,
+
+    #[error("«{texto}» no es un valor de tasa válido.")]
+    ValorInvalido { texto: String },
+
+    #[error("El valor de la tasa debe ser mayor que cero.")]
+    ValorNoPositivo,
+
+    #[error("Una tasa admite como máximo 8 decimales.")]
+    DemasiadosDecimales,
+
+    #[error("«{texto}» no es una fecha válida.")]
+    FechaInvalida { texto: String },
+
+    #[error("La fecha no puede ser posterior a hoy.")]
+    FechaFutura,
+
+    #[error("La fuente de la tasa es obligatoria.")]
+    FuenteVacia,
+}
+
+impl ErrorTasa {
+    /// Devuelve el campo del formulario asociado al error.
+    pub fn campo(&self) -> &str {
+        match self {
+            ErrorTasa::OrigenDesconocido { .. } => "origen",
+
+            ErrorTasa::DestinoDesconocido { .. } | ErrorTasa::MonedasIguales => "destino",
+
+            ErrorTasa::ValorInvalido { .. }
+            | ErrorTasa::ValorNoPositivo
+            | ErrorTasa::DemasiadosDecimales => "valor",
+
+            ErrorTasa::FechaInvalida { .. } | ErrorTasa::FechaFutura => "fecha",
+
+            ErrorTasa::FuenteVacia => "fuente",
+        }
+    }
+}
+
+impl Tasa {
+    /// Valida y registra una tasa.
+    ///
+    /// Recibe el catálogo completo como parámetro para que pueda
+    /// trabajar tanto con monedas de fábrica como con monedas propias.
+    pub fn registrar(
+        id: IdTasa,
+        catalogo: &[Moneda],
+        origen: &str,
+        destino: &str,
+        valor: &str,
+        fecha: &str,
+        fuente: &str,
+        hoy: Fecha,
+    ) -> Result<Tasa, ErrorTasa> {
+        let codigo_origen = origen.trim().to_uppercase();
+        let codigo_destino = destino.trim().to_uppercase();
+
+        // Ambas monedas deben existir en el catálogo.
+        let origen = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == codigo_origen.as_str())
+            .cloned()
+            .ok_or_else(|| ErrorTasa::OrigenDesconocido {
+                codigo: codigo_origen.clone(),
+            })?;
+
+        let destino = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == codigo_destino.as_str())
+            .cloned()
+            .ok_or_else(|| ErrorTasa::DestinoDesconocido {
+                codigo: codigo_destino.clone(),
+            })?;
+
+        // Una tasa entre una moneda y ella misma no tiene sentido.
+        if origen.codigo() == destino.codigo() {
+            return Err(ErrorTasa::MonedasIguales);
+        }
+
+        let valor = parsear_valor(valor)?;
+
+        // Reutilizamos Fecha del dominio para mantener el mismo
+        // formato AAAA-MM-DD utilizado por los movimientos.
+        let fecha = Fecha::desde_texto(fecha).map_err(|_| ErrorTasa::FechaInvalida {
+            texto: fecha.to_string(),
+        })?;
+
+        if fecha > hoy {
+            return Err(ErrorTasa::FechaFutura);
+        }
+
+        let fuente = fuente.trim();
+
+        if fuente.is_empty() {
+            return Err(ErrorTasa::FuenteVacia);
+        }
+
+        Ok(Tasa {
+            id,
+            origen,
+            destino,
+            valor,
+            fecha,
+            fuente: fuente.to_string(),
+        })
+    }
+
+    /// Reconstruye una tasa que ya fue registrada previamente.
+    ///
+    /// No aplica nuevamente las reglas de registro, pero sí necesita
+    /// el catálogo para recuperar las monedas asociadas a sus códigos.
+    pub fn desde_evento(evento: &TasaRegistrada, catalogo: &[Moneda]) -> Result<Tasa, ErrorTasa> {
+        let origen = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == evento.origen.as_str())
+            .cloned()
+            .ok_or_else(|| ErrorTasa::OrigenDesconocido {
+                codigo: evento.origen.clone(),
+            })?;
+
+        let destino = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == evento.destino.as_str())
+            .cloned()
+            .ok_or_else(|| ErrorTasa::DestinoDesconocido {
+                codigo: evento.destino.clone(),
+            })?;
+
+        let valor = Decimal::from_str(&evento.valor).map_err(|_| ErrorTasa::ValorInvalido {
+            texto: evento.valor.clone(),
+        })?;
+
+        let fecha = Fecha::desde_texto(&evento.fecha).map_err(|_| ErrorTasa::FechaInvalida {
+            texto: evento.fecha.clone(),
+        })?;
+
+        Ok(Tasa {
+            id: IdTasa::nuevo(&evento.tasa_id),
+            origen,
+            destino,
+            valor,
+            fecha,
+            fuente: evento.fuente.clone(),
+        })
+    }
+
+    /// Genera el evento inmutable que representa el registro
+    /// de esta tasa.
+    pub fn evento_registro(&self) -> TasaRegistrada {
+        TasaRegistrada {
+            tasa_id: self.id.valor().to_string(),
+            origen: self.origen.codigo().to_string(),
+            destino: self.destino.codigo().to_string(),
+            valor: self.valor.to_string(),
+            fecha: self.fecha.to_string(),
+            fuente: self.fuente.clone(),
+        }
+    }
+
+    pub fn id(&self) -> &IdTasa {
+        &self.id
+    }
+
+    pub fn origen(&self) -> &Moneda {
+        &self.origen
+    }
+
+    pub fn destino(&self) -> &Moneda {
+        &self.destino
+    }
+
+    pub fn valor(&self) -> Decimal {
+        self.valor
+    }
+
+    pub fn fecha(&self) -> Fecha {
+        self.fecha
+    }
+
+    pub fn fuente(&self) -> &str {
+        &self.fuente
+    }
+
+    /// Convierte una cantidad en el sentido declarado por la tasa.
+    ///
+    /// No redondea: el redondeo debe ocurrir una sola vez al final
+    /// de la consolidación del patrimonio.
+    pub fn convertir_directa(&self, cantidad: Decimal) -> Decimal {
+        cantidad * self.valor
+    }
+
+    /// Convierte una cantidad utilizando la tasa en sentido inverso.
+    ///
+    /// Si 1 USD = 887 VES, convertir VES a USD equivale a
+    /// dividir entre 887. Tampoco se redondea aquí.
+    pub fn convertir_inversa(&self, cantidad: Decimal) -> Decimal {
+        cantidad / self.valor
+    }
+}
+
+/// Selecciona la tasa aplicable para una fecha de consulta.
+///
+/// `tasas` debe conservar el orden en que fueron registradas.
+///
+/// Primero se consideran únicamente las tasas cuya fecha sea menor
+/// o igual a la fecha consultada. Entre ellas se selecciona la fecha
+/// más reciente. Si existen varias tasas en esa misma fecha, gana
+/// la última registrada.
+pub fn seleccionar_tasa_vigente(tasas: &[Tasa], fecha_consulta: Fecha) -> Option<&Tasa> {
+    let mut seleccionada: Option<&Tasa> = None;
+
+    for tasa in tasas.iter().filter(|tasa| tasa.fecha() <= fecha_consulta) {
+        match seleccionada {
+            None => {
+                seleccionada = Some(tasa);
+            }
+
+            // El >= es intencional:
+            // si tienen la misma fecha, la que aparece después
+            // en el vector fue registrada más recientemente.
+            Some(actual) if tasa.fecha() >= actual.fecha() => {
+                seleccionada = Some(tasa);
+            }
+
+            Some(_) => {}
+        }
+    }
+
+    seleccionada
+}
+
+/// Valida el valor textual de la tasa.
+///
+/// Las tasas admiten como máximo ocho cifras después del punto
+/// decimal y deben ser estrictamente mayores que cero.
+fn parsear_valor(texto: &str) -> Result<Decimal, ErrorTasa> {
+    let limpio = texto.trim();
+
+    // Permitimos el signo negativo durante el análisis para poder
+    // devolver específicamente ValorNoPositivo después.
+    let sin_signo = limpio.strip_prefix('-').unwrap_or(limpio);
+
+    let (entera, fraccion) = match sin_signo.split_once('.') {
+        Some((entera, fraccion)) if !fraccion.is_empty() => (entera, fraccion),
+
+        Some(_) => {
+            return Err(ErrorTasa::ValorInvalido {
+                texto: texto.to_string(),
+            });
+        }
+
+        None => (sin_signo, ""),
+    };
+
+    let son_digitos = |parte: &str| parte.bytes().all(|b| b.is_ascii_digit());
+
+    if entera.is_empty() || !son_digitos(entera) || !son_digitos(fraccion) {
+        return Err(ErrorTasa::ValorInvalido {
+            texto: texto.to_string(),
+        });
+    }
+
+    if fraccion.len() > 8 {
+        return Err(ErrorTasa::DemasiadosDecimales);
+    }
+
+    let valor = Decimal::from_str(limpio).map_err(|_| ErrorTasa::ValorInvalido {
+        texto: texto.to_string(),
+    })?;
+
+    if valor <= Decimal::ZERO {
+        return Err(ErrorTasa::ValorNoPositivo);
+    }
+
+    Ok(valor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::cambio::catalogo_de_fabrica;
+
+    fn hoy() -> Fecha {
+        Fecha::desde_texto("2026-10-28").unwrap()
+    }
+
+    fn tasa(valor: &str, fecha: &str) -> Result<Tasa, ErrorTasa> {
+        Tasa::registrar(
+            IdTasa::nuevo("t-1"),
+            &catalogo_de_fabrica(),
+            "USD",
+            "VES",
+            valor,
+            fecha,
+            "BCV",
+            hoy(),
+        )
+    }
+
+    #[test]
+    fn registra_una_tasa_valida() {
+        let tasa = tasa("887.00000000", "2026-10-28").unwrap();
+
+        assert_eq!(tasa.origen().codigo(), "USD");
+
+        assert_eq!(tasa.destino().codigo(), "VES");
+
+        assert_eq!(tasa.valor().to_string(), "887.00000000");
+
+        assert_eq!(tasa.fuente(), "BCV");
+    }
+
+    #[test]
+    fn rechaza_monedas_desconocidas_o_iguales() {
+        let catalogo = catalogo_de_fabrica();
+
+        let origen = Tasa::registrar(
+            IdTasa::nuevo("t-1"),
+            &catalogo,
+            "ABC",
+            "VES",
+            "1",
+            "2026-10-28",
+            "fuente",
+            hoy(),
+        )
+        .unwrap_err();
+
+        assert_eq!(origen.campo(), "origen");
+
+        let destino = Tasa::registrar(
+            IdTasa::nuevo("t-1"),
+            &catalogo,
+            "USD",
+            "ABC",
+            "1",
+            "2026-10-28",
+            "fuente",
+            hoy(),
+        )
+        .unwrap_err();
+
+        assert_eq!(destino.campo(), "destino");
+
+        let iguales = Tasa::registrar(
+            IdTasa::nuevo("t-1"),
+            &catalogo,
+            "USD",
+            "USD",
+            "1",
+            "2026-10-28",
+            "fuente",
+            hoy(),
+        )
+        .unwrap_err();
+
+        assert_eq!(iguales, ErrorTasa::MonedasIguales);
+    }
+
+    #[test]
+    fn rechaza_valor_cero_negativo_o_con_mas_de_ocho_decimales() {
+        for valor in ["0", "-1"] {
+            let error = tasa(valor, "2026-10-28").unwrap_err();
+
+            assert_eq!(error, ErrorTasa::ValorNoPositivo);
+
+            assert_eq!(error.campo(), "valor");
+        }
+
+        assert_eq!(
+            tasa("1.123456789", "2026-10-28").unwrap_err(),
+            ErrorTasa::DemasiadosDecimales
+        );
+    }
+
+    #[test]
+    fn rechaza_fecha_futura_y_fuente_vacia() {
+        assert_eq!(tasa("1", "2026-10-29").unwrap_err(), ErrorTasa::FechaFutura);
+
+        let error = Tasa::registrar(
+            IdTasa::nuevo("t-1"),
+            &catalogo_de_fabrica(),
+            "USD",
+            "VES",
+            "1",
+            "2026-10-28",
+            "   ",
+            hoy(),
+        )
+        .unwrap_err();
+
+        assert_eq!(error, ErrorTasa::FuenteVacia);
+
+        assert_eq!(error.campo(), "fuente");
+    }
+
+    #[test]
+    fn selecciona_fecha_mas_reciente_y_en_empate_la_ultima_registrada() {
+        let catalogo = catalogo_de_fabrica();
+
+        let crear = |id: &str, valor: &str, fecha: &str| {
+            Tasa::registrar(
+                IdTasa::nuevo(id),
+                &catalogo,
+                "USD",
+                "VES",
+                valor,
+                fecha,
+                "BCV",
+                hoy(),
+            )
+            .unwrap()
+        };
+
+        let tasas = vec![
+            crear("t-1", "880", "2026-10-20"),
+            crear("t-2", "887", "2026-10-23"),
+            crear("t-3", "890", "2026-10-23"),
+            // Está registrada después, pero su fecha es
+            // posterior a la consulta y no debe utilizarse.
+            crear("t-4", "900", "2026-10-27"),
+        ];
+
+        let consulta = Fecha::desde_texto("2026-10-23").unwrap();
+
+        let vigente = seleccionar_tasa_vigente(&tasas, consulta).unwrap();
+
+        // t-2 y t-3 tienen la fecha más reciente permitida.
+        // t-3 gana porque fue registrada después.
+        assert_eq!(vigente.id().valor(), "t-3");
+
+        assert_eq!(vigente.valor().to_string(), "890");
+    }
+
+    #[test]
+    fn conversion_directa_e_inversa_no_redondean() {
+        let tasa = tasa("887", "2026-10-28").unwrap();
+
+        assert_eq!(
+            tasa.convertir_directa(Decimal::from(200)),
+            Decimal::from(177400)
+        );
+
+        assert_eq!(
+            tasa.convertir_inversa(Decimal::from(88700)),
+            Decimal::from(100)
+        );
+    }
+}

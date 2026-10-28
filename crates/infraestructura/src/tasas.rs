@@ -12,39 +12,9 @@
 
 use std::collections::HashSet;
 
-use serde::{Deserialize, Serialize};
+use dominio::libro::{TasaEliminada, TasaRegistrada};
 
 use crate::sqlite_eventos::{AlmacenEventosSqlite, ErrorAlmacen, EventoAlmacenado};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TasaRegistrada {
-    pub tasa_id: String,
-    /// Código de la moneda de origen ("USD").
-    pub origen: String,
-    /// Código de la moneda de destino ("VES").
-    pub destino: String,
-    /// Texto con hasta 8 decimales ("887.00000000").
-    pub valor: String,
-    /// "AAAA-MM-DD".
-    pub fecha: String,
-    pub fuente: String,
-}
-
-impl TasaRegistrada {
-    pub const TIPO: &str = "TasaRegistrada";
-}
-
-/// Marca una tasa como eliminada. El evento `TasaRegistrada` original no se
-/// borra (los eventos son inmutables): simplemente deja de considerarse
-/// vigente.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TasaEliminada {
-    pub tasa_id: String,
-}
-
-impl TasaEliminada {
-    pub const TIPO: &str = "TasaEliminada";
-}
 
 impl AlmacenEventosSqlite {
     pub fn insertar_tasa_registrada(

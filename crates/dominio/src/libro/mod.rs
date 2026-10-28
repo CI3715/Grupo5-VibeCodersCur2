@@ -15,7 +15,10 @@ pub use ajuste::Ajuste;
 pub use categoria::{Categoria, IdCategoria};
 pub use cuenta::{Cuenta, IdCuenta, buscar_moneda};
 pub use error::{ErrorCuenta, ErrorMovimiento};
-pub use eventos::{CategoriaCreada, CuentaCreada, MovimientoCorregido, MovimientoRegistrado};
+pub use eventos::{
+    CategoriaCreada, CuentaCreada, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    TasaEliminada, TasaRegistrada,
+};
 pub use fecha::Fecha;
 pub use movimiento::{IdMovimiento, Movimiento};
 pub use saldo::{ComposicionSaldo, calcular_saldo};

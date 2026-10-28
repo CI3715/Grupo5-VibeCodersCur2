@@ -72,6 +72,49 @@ impl MovimientoCorregido {
     pub const TIPO: &str = "MovimientoCorregido";
 }
 
+/// Evento que representa el registro de una tasa de cambio.
+///
+/// Mantiene exactamente la estructura acordada con infraestructura
+/// para evitar conversiones o estructuras duplicadas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TasaRegistrada {
+    pub tasa_id: String,
+    pub origen: String,
+    pub destino: String,
+    pub valor: String,
+    pub fecha: String,
+    pub fuente: String,
+}
+
+impl TasaRegistrada {
+    pub const TIPO: &str = "TasaRegistrada";
+}
+
+/// Evento que marca una tasa como eliminada.
+///
+/// La tasa original nunca se modifica ni se borra del libro.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TasaEliminada {
+    pub tasa_id: String,
+}
+
+impl TasaEliminada {
+    pub const TIPO: &str = "TasaEliminada";
+}
+
+/// Evento que cambia la moneda utilizada para presentar
+/// el patrimonio consolidado.
+///
+/// Cambiar la moneda base no modifica cuentas ni movimientos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MonedaBaseCambiada {
+    pub codigo: String,
+}
+
+impl MonedaBaseCambiada {
+    pub const TIPO: &str = "MonedaBaseCambiada";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

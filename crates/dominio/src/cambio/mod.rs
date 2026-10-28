@@ -2,6 +2,8 @@
 
 pub mod moneda;
 mod monto;
+mod tasa;
 
 pub use moneda::{ErrorMoneda, Moneda, catalogo_de_fabrica};
 pub use monto::{ErrorMonto, Monto};
+pub use tasa::{ErrorTasa, IdTasa, Tasa, seleccionar_tasa_vigente};
