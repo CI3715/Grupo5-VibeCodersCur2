@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use crate::libro::{Fecha, TasaRegistrada};
 
-use super::Moneda;
+use super::{ErrorMonto, Moneda, Monto};
 
 /// Identificador estable de una tasa registrada.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -329,6 +329,152 @@ fn parsear_valor(texto: &str) -> Result<Decimal, ErrorTasa> {
     Ok(valor)
 }
 
+/// Describe cómo debe convertirse un subtotal hacia
+/// la moneda base.
+///
+/// Si la moneda del monto ya es la moneda base,
+/// `tasa` puede ser None.
+///
+/// Si `inversa` es false:
+///     origen --tasa--> base
+///
+/// Si `inversa` es true:
+///     base --tasa--> origen
+/// y para convertir se utiliza 1 / valor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversionMoneda {
+    monto: Monto,
+    tasa: Option<Tasa>,
+    inversa: bool,
+}
+
+impl ConversionMoneda {
+    /// Un monto que ya está expresado en la moneda base
+    /// no necesita ninguna tasa.
+    pub fn sin_tasa(monto: Monto) -> Self {
+        Self {
+            monto,
+            tasa: None,
+            inversa: false,
+        }
+    }
+
+    /// Un monto que necesita una tasa explícita
+    /// para convertirse a la moneda base.
+    pub fn con_tasa(monto: Monto, tasa: Tasa, inversa: bool) -> Self {
+        Self {
+            monto,
+            tasa: Some(tasa),
+            inversa,
+        }
+    }
+}
+
+/// Errores posibles durante una consolidación.
+///
+/// En particular, INV-02 prohíbe sumar monedas
+/// distintas cuando no existe una tasa explícita.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorConversion {
+    #[error("Falta una tasa de {origen} a {destino}.")]
+    TasaFaltante { origen: String, destino: String },
+
+    #[error(
+        "La tasa {origen_tasa}→{destino_tasa} no corresponde a la conversión {origen}→{destino}."
+    )]
+    TasaIncompatible {
+        origen: String,
+        destino: String,
+        origen_tasa: String,
+        destino_tasa: String,
+    },
+
+    #[error(transparent)]
+    Monto(ErrorMonto),
+}
+
+/// Consolida varios subtotales en una moneda base.
+///
+/// IMPORTANTE:
+/// - Las conversiones utilizan Decimal exacto.
+/// - No se redondea cada conversión.
+/// - Se suman primero todos los valores con precisión completa.
+/// - El redondeo ocurre UNA sola vez al final, según los
+///   decimales de la moneda base.
+pub fn consolidar_en_moneda_base(
+    moneda_base: &Moneda,
+    conversiones: &[ConversionMoneda],
+) -> Result<Monto, ErrorConversion> {
+    let mut total = Decimal::ZERO;
+
+    for conversion in conversiones {
+        let origen = conversion.monto.moneda();
+
+        let convertido = if origen.codigo() == moneda_base.codigo() {
+            // Ya está expresado en la moneda base.
+            conversion.monto.cantidad()
+        } else {
+            let tasa = conversion
+                .tasa
+                .as_ref()
+                .ok_or_else(|| ErrorConversion::TasaFaltante {
+                    origen: origen.codigo().to_string(),
+                    destino: moneda_base.codigo().to_string(),
+                })?;
+
+            if conversion.inversa {
+                // Para una conversión inversa esperamos:
+                //
+                // base -> origen
+                //
+                // Ejemplo:
+                // USD -> VES
+                // para convertir VES -> USD.
+                if tasa.origen().codigo() != moneda_base.codigo()
+                    || tasa.destino().codigo() != origen.codigo()
+                {
+                    return Err(ErrorConversion::TasaIncompatible {
+                        origen: origen.codigo().to_string(),
+                        destino: moneda_base.codigo().to_string(),
+                        origen_tasa: tasa.origen().codigo().to_string(),
+                        destino_tasa: tasa.destino().codigo().to_string(),
+                    });
+                }
+
+                tasa.convertir_inversa(conversion.monto.cantidad())
+            } else {
+                // Para una conversión directa esperamos:
+                //
+                // origen -> base
+                if tasa.origen().codigo() != origen.codigo()
+                    || tasa.destino().codigo() != moneda_base.codigo()
+                {
+                    return Err(ErrorConversion::TasaIncompatible {
+                        origen: origen.codigo().to_string(),
+                        destino: moneda_base.codigo().to_string(),
+                        origen_tasa: tasa.origen().codigo().to_string(),
+                        destino_tasa: tasa.destino().codigo().to_string(),
+                    });
+                }
+
+                tasa.convertir_directa(conversion.monto.cantidad())
+            }
+        };
+
+        // Sumamos todavía con toda la precisión Decimal.
+        total = total
+            .checked_add(convertido)
+            .ok_or_else(|| ErrorConversion::Monto(ErrorMonto::Desbordamiento))?;
+    }
+
+    // INV-03:
+    // el redondeo ocurre solamente aquí,
+    // después de haber sumado todas las conversiones.
+    let total_redondeado = total.round_dp(moneda_base.decimales());
+
+    Monto::nuevo(total_redondeado, moneda_base).map_err(ErrorConversion::Monto)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,5 +646,132 @@ mod tests {
             tasa.convertir_inversa(Decimal::from(88700)),
             Decimal::from(100)
         );
+    }
+
+    #[test]
+    fn inv02_no_consolida_monedas_distintas_sin_tasa() {
+        let catalogo = catalogo_de_fabrica();
+
+        let ves = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "VES")
+            .unwrap();
+
+        let usd = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "USD")
+            .unwrap();
+
+        let monto = Monto::desde_texto("100", ves).unwrap();
+
+        let error =
+            consolidar_en_moneda_base(usd, &[ConversionMoneda::sin_tasa(monto)]).unwrap_err();
+
+        assert_eq!(
+            error,
+            ErrorConversion::TasaFaltante {
+                origen: "VES".to_string(),
+                destino: "USD".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn consolida_utilizando_una_tasa_inversa() {
+        let catalogo = catalogo_de_fabrica();
+
+        let ves = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "VES")
+            .unwrap();
+
+        let usd = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "USD")
+            .unwrap();
+
+        // Tenemos USD -> VES...
+        let tasa = Tasa::registrar(
+            IdTasa::nuevo("t-1"),
+            &catalogo,
+            "USD",
+            "VES",
+            "887",
+            "2026-10-20",
+            "BCV",
+            hoy(),
+        )
+        .unwrap();
+
+        // ...pero queremos convertir VES -> USD.
+        let monto = Monto::desde_texto("88700", ves).unwrap();
+
+        let total =
+            consolidar_en_moneda_base(usd, &[ConversionMoneda::con_tasa(monto, tasa, true)])
+                .unwrap();
+
+        assert_eq!(total.cantidad().to_string(), "100.00");
+    }
+
+    #[test]
+    fn redondea_una_sola_vez_al_final() {
+        let catalogo = catalogo_de_fabrica();
+
+        let ves = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "VES")
+            .unwrap();
+
+        let eur = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "EUR")
+            .unwrap();
+
+        let usd = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "USD")
+            .unwrap();
+
+        // Cada conversión produce 0.005 USD.
+        let tasa_ves = Tasa::registrar(
+            IdTasa::nuevo("t-ves"),
+            &catalogo,
+            "VES",
+            "USD",
+            "0.005",
+            "2026-10-20",
+            "Prueba",
+            hoy(),
+        )
+        .unwrap();
+
+        let tasa_eur = Tasa::registrar(
+            IdTasa::nuevo("t-eur"),
+            &catalogo,
+            "EUR",
+            "USD",
+            "0.005",
+            "2026-10-20",
+            "Prueba",
+            hoy(),
+        )
+        .unwrap();
+
+        let ves_uno = Monto::desde_texto("1", ves).unwrap();
+
+        let eur_uno = Monto::desde_texto("1", eur).unwrap();
+
+        let total = consolidar_en_moneda_base(
+            usd,
+            &[
+                ConversionMoneda::con_tasa(ves_uno, tasa_ves, false),
+                ConversionMoneda::con_tasa(eur_uno, tasa_eur, false),
+            ],
+        )
+        .unwrap();
+
+        // 0.005 + 0.005 = 0.010
+        // y recién entonces se redondea a 2 decimales.
+        assert_eq!(total.cantidad().to_string(), "0.01");
     }
 }

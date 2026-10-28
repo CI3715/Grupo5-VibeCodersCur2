@@ -6,4 +6,7 @@ mod tasa;
 
 pub use moneda::{ErrorMoneda, Moneda, catalogo_de_fabrica};
 pub use monto::{ErrorMonto, Monto};
-pub use tasa::{ErrorTasa, IdTasa, Tasa, seleccionar_tasa_vigente};
+pub use tasa::{
+    ConversionMoneda, ErrorConversion, ErrorTasa, IdTasa, Tasa, consolidar_en_moneda_base,
+    seleccionar_tasa_vigente,
+};
