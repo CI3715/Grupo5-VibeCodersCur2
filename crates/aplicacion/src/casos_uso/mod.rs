@@ -4,6 +4,7 @@ mod consultar_patrimonio;
 mod corregir_movimiento;
 mod crear_categoria;
 mod crear_cuenta;
+mod crear_moneda;
 mod detalle_cuenta;
 mod eliminar_tasa;
 mod listar_categorias;
@@ -24,6 +25,8 @@ pub use listar_cuentas::{
 };
 
 pub use listar_monedas::{ListarMonedas, MonedaDisponible};
+
+pub use crear_moneda::{CrearMoneda, ErrorCrearMoneda, SolicitudCrearMoneda};
 
 pub use crear_categoria::{CrearCategoria, ErrorCrearCategoria, SolicitudCrearCategoria};
 
