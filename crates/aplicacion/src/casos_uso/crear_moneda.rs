@@ -194,4 +194,20 @@ mod tests {
             assert!(almacen.listar().unwrap().is_empty());
         }
     }
+
+    #[test]
+    fn rechaza_el_codigo_de_una_moneda_propia_ya_creada() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        crear(&mut almacen, solicitud("COP", "Peso colombiano", "$", 2)).unwrap();
+
+        let error = error_de_validacion(crear(&mut almacen, solicitud("cop", "Otro", "?", 0)));
+
+        assert_eq!(
+            error,
+            ErrorMoneda::CodigoRepetido {
+                codigo: "COP".to_string()
+            }
+        );
+        assert_eq!(almacen.listar().unwrap().len(), 1);
+    }
 }

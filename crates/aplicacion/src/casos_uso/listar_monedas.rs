@@ -64,4 +64,34 @@ mod tests {
 
         assert!(monedas.iter().all(|moneda| moneda.decimales == 2));
     }
+
+    #[test]
+    fn incluye_las_propias_despues_de_las_de_fabrica() {
+        use crate::puertos::{DatosEvento, EventoLibro};
+        use dominio::cambio::Moneda;
+
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        let clp = Moneda::nueva("CLP", "Peso chileno", "$", 0).unwrap();
+        almacen
+            .guardar(EventoLibro {
+                id: "e-1".to_string(),
+                momento: "2026-10-28T12:00:00Z".to_string(),
+                dispositivo_origen: "dispositivo-test".to_string(),
+                datos: DatosEvento::MonedaCreada(clp.evento_creacion()),
+            })
+            .unwrap();
+
+        let monedas = ListarMonedas::nuevo(&almacen).ejecutar().unwrap();
+
+        assert_eq!(monedas.len(), 5);
+        assert_eq!(
+            monedas[4],
+            MonedaDisponible {
+                codigo: "CLP".to_string(),
+                nombre: "Peso chileno".to_string(),
+                simbolo: "$".to_string(),
+                decimales: 0,
+            }
+        );
+    }
 }
