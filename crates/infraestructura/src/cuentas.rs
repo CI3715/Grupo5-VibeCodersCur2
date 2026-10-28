@@ -7,7 +7,10 @@
 
 use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
 
-use dominio::libro::{CategoriaCreada, CuentaCreada, MovimientoCorregido, MovimientoRegistrado};
+use dominio::libro::{
+    CategoriaCreada, CuentaCreada, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    TasaEliminada, TasaRegistrada,
+};
 
 use crate::sqlite_eventos::{AlmacenEventosSqlite, ErrorAlmacen, EventoAlmacenado};
 
@@ -31,6 +34,12 @@ impl AlmacenEventos for AlmacenEventosSqlite {
             DatosEvento::MovimientoRegistrado(datos) => serde_json::to_string(datos),
 
             DatosEvento::MovimientoCorregido(datos) => serde_json::to_string(datos),
+
+            DatosEvento::TasaRegistrada(datos) => serde_json::to_string(datos),
+
+            DatosEvento::TasaEliminada(datos) => serde_json::to_string(datos),
+
+            DatosEvento::MonedaBaseCambiada(datos) => serde_json::to_string(datos),
         }
         .map_err(ErrorAlmacen::FormatoEvento)?;
 
@@ -67,6 +76,18 @@ impl AlmacenEventos for AlmacenEventosSqlite {
 
                         MovimientoCorregido::TIPO => serde_json::from_str(&evento.datos)
                             .map(DatosEvento::MovimientoCorregido),
+
+                        TasaRegistrada::TIPO => {
+                            serde_json::from_str(&evento.datos).map(DatosEvento::TasaRegistrada)
+                        }
+
+                        TasaEliminada::TIPO => {
+                            serde_json::from_str(&evento.datos).map(DatosEvento::TasaEliminada)
+                        }
+
+                        MonedaBaseCambiada::TIPO => {
+                            serde_json::from_str(&evento.datos).map(DatosEvento::MonedaBaseCambiada)
+                        }
 
                         // Si en SQLite existe un evento perteneciente a otra
                         // versión del sistema, esta aplicación simplemente lo ignora.
