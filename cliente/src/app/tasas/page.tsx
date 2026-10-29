@@ -32,6 +32,9 @@ export default function PantallaTasas() {
   const [cargando, setCargando] = useState(true);
   const [errorCarga, setErrorCarga] = useState<string>();
 
+  // Estado para el menú hamburguesa
+  const [menuAbierto, setMenuAbierto] = useState(false);
+
   // Formulario de tasa
   const [origen, setOrigen] = useState('USD');
   const [destino, setDestino] = useState('VES');
@@ -106,11 +109,44 @@ export default function PantallaTasas() {
   return (
     <main className="min-h-screen bg-slate-100 text-slate-800 p-6 md:p-10 flex flex-col items-center">
       <div className="max-w-2xl w-full space-y-4">
-        <div>
-          <Link href="/" className="text-sm text-blue-600 hover:text-blue-500 font-medium">
-            ← Mis cuentas
-          </Link>
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Tasas y monedas</h1>
+        
+        {/* Encabezado con Menú Hamburguesa y Título */}
+        <div className="flex justify-between items-center mb-2 shrink-0">
+          <div className="flex items-center gap-3 relative">
+            <div>
+              <button
+                onClick={() => setMenuAbierto(!menuAbierto)}
+                aria-label="Menú de navegación"
+                className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
+              >
+                ☰
+              </button>
+
+              {menuAbierto && (
+                <div className="absolute left-0 mt-2 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                  <Link
+                    href="/"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Mis Cuentas
+                  </Link>
+                  <Link
+                    href="/patrimonio"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Patrimonio
+                  </Link>
+                  <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
+                    Tasas
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Tasas y monedas</h1>
+          </div>
         </div>
 
         <ErrorGeneral mensaje={errorCarga} />
@@ -241,7 +277,6 @@ export default function PantallaTasas() {
                           {de} → {a}
                         </h3>
                         <ul className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
-                          {/* Lo último registrado primero. */}
                           {[...historial].reverse().map((tasa) => (
                             <li key={tasa.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
                               <div>
