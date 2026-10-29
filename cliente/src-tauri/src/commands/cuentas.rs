@@ -10,6 +10,7 @@ use std::fmt::Debug;
 use aplicacion::casos_uso::{
     CrearCuenta, ErrorCrearCuenta, ListarCuentas, ListarMonedas, SolicitudCrearCuenta,
 };
+use dominio::cambio::catalogo_de_fabrica;
 use dominio::libro::Cuenta;
 use serde::Serialize;
 use tauri::State;
@@ -23,6 +24,8 @@ pub struct MonedaDto {
     pub nombre: String,
     pub simbolo: String,
     pub decimales: u32,
+    /// true para VES, USD, EUR y USDT, que no se pueden modificar ni eliminar.
+    pub de_fabrica: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,16 +72,8 @@ impl ErrorCampoDto {
 }
 
 #[tauri::command]
-pub fn listar_monedas() -> Vec<MonedaDto> {
-    ListarMonedas::ejecutar()
-        .into_iter()
-        .map(|moneda| MonedaDto {
-            codigo: moneda.codigo,
-            nombre: moneda.nombre,
-            simbolo: moneda.simbolo,
-            decimales: moneda.decimales,
-        })
-        .collect()
+pub fn listar_monedas(servicios: State<'_, Servicios>) -> Result<Vec<MonedaDto>, ErrorCampoDto> {
+    listar_monedas_en(&servicios)
 }
 
 #[tauri::command]
@@ -106,6 +101,31 @@ pub fn crear_cuenta(
             saldo_inicial,
         },
     )
+}
+
+pub(crate) fn listar_monedas_en(servicios: &Servicios) -> Result<Vec<MonedaDto>, ErrorCampoDto> {
+    const NO_SE_PUDO_LEER: &str = "No se pudieron cargar las monedas. Intenta de nuevo.";
+
+    // Lee el almacen porque ahora incluye las monedas propias
+    let almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
+    let monedas = ListarMonedas::nuevo(&*almacen)
+        .ejecutar()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
+    let fabrica = catalogo_de_fabrica();
+
+    Ok(monedas
+        .into_iter()
+        .map(|moneda| MonedaDto {
+            de_fabrica: fabrica.iter().any(|f| f.codigo() == moneda.codigo),
+            codigo: moneda.codigo,
+            nombre: moneda.nombre,
+            simbolo: moneda.simbolo,
+            decimales: moneda.decimales,
+        })
+        .collect())
 }
 
 pub(crate) fn listar(servicios: &Servicios) -> Result<ListadoCuentasDto, ErrorCampoDto> {

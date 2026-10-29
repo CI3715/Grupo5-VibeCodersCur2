@@ -1,12 +1,20 @@
+mod cambiar_moneda_base;
 mod categorias;
+mod consultar_patrimonio;
 mod corregir_movimiento;
 mod crear_categoria;
 mod crear_cuenta;
+mod crear_moneda;
 mod detalle_cuenta;
+mod eliminar_tasa;
 mod listar_categorias;
 mod listar_cuentas;
 mod listar_monedas;
+mod listar_tasas;
+mod monedas;
+mod obtener_moneda_base;
 mod registrar_movimiento;
+mod registrar_tasa;
 
 pub use categorias::categorias_de_fabrica;
 
@@ -17,6 +25,8 @@ pub use listar_cuentas::{
 };
 
 pub use listar_monedas::{ListarMonedas, MonedaDisponible};
+
+pub use crear_moneda::{CrearMoneda, ErrorCrearMoneda, SolicitudCrearMoneda};
 
 pub use crear_categoria::{CrearCategoria, ErrorCrearCategoria, SolicitudCrearCategoria};
 
@@ -33,4 +43,19 @@ pub use registrar_movimiento::{
 
 pub use detalle_cuenta::{
     DetalleCuenta, ErrorDetalleCuenta, MovimientoDetalle, ResultadoDetalleCuenta,
+};
+
+pub use registrar_tasa::{ErrorRegistrarTasa, RegistrarTasa, SolicitudRegistrarTasa};
+
+pub use eliminar_tasa::{EliminarTasa, ErrorEliminarTasa};
+
+pub use listar_tasas::{ErrorListarTasas, HistorialParTasas, ListarTasas, TasaListada};
+
+pub use cambiar_moneda_base::{CambiarMonedaBase, ErrorCambiarMonedaBase};
+
+pub use obtener_moneda_base::{ErrorObtenerMonedaBase, ObtenerMonedaBase};
+
+pub use consultar_patrimonio::{
+    ConsolidadoPatrimonio, ConsultarPatrimonio, CuentaPatrimonio, ErrorConsultarPatrimonio,
+    ResultadoPatrimonio, SubtotalPatrimonio, TasaFaltantePatrimonio, TasaUsadaPatrimonio,
 };

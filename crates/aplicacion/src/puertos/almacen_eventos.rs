@@ -1,4 +1,8 @@
-use dominio::libro::{CategoriaCreada, CuentaCreada, MovimientoCorregido, MovimientoRegistrado};
+use dominio::cambio::MonedaCreada;
+use dominio::libro::{
+    CategoriaCreada, CuentaCreada, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    TasaEliminada, TasaRegistrada,
+};
 
 /// Datos específicos de cualquiera de los eventos que forman parte
 /// del libro local de Cuentas Claras.
@@ -12,6 +16,11 @@ pub enum DatosEvento {
     CategoriaCreada(CategoriaCreada),
     MovimientoRegistrado(MovimientoRegistrado),
     MovimientoCorregido(MovimientoCorregido),
+
+    TasaRegistrada(TasaRegistrada),
+    TasaEliminada(TasaEliminada),
+    MonedaBaseCambiada(MonedaBaseCambiada),
+    MonedaCreada(MonedaCreada),
 }
 
 impl DatosEvento {
@@ -23,6 +32,10 @@ impl DatosEvento {
             DatosEvento::CategoriaCreada(_) => CategoriaCreada::TIPO,
             DatosEvento::MovimientoRegistrado(_) => MovimientoRegistrado::TIPO,
             DatosEvento::MovimientoCorregido(_) => MovimientoCorregido::TIPO,
+            DatosEvento::TasaRegistrada(_) => TasaRegistrada::TIPO,
+            DatosEvento::TasaEliminada(_) => TasaEliminada::TIPO,
+            DatosEvento::MonedaBaseCambiada(_) => MonedaBaseCambiada::TIPO,
+            DatosEvento::MonedaCreada(_) => MonedaCreada::TIPO,
         }
     }
 
@@ -36,6 +49,10 @@ impl DatosEvento {
             DatosEvento::CategoriaCreada(_) => None,
             DatosEvento::MovimientoRegistrado(evento) => Some(&evento.cuenta_id),
             DatosEvento::MovimientoCorregido(evento) => Some(&evento.cuenta_id),
+            DatosEvento::TasaRegistrada(_)
+            | DatosEvento::TasaEliminada(_)
+            | DatosEvento::MonedaBaseCambiada(_)
+            | DatosEvento::MonedaCreada(_) => None,
         }
     }
 }

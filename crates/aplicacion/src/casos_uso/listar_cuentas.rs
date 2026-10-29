@@ -1,8 +1,10 @@
 use crate::puertos::{AlmacenEventos, DatosEvento};
 
-use dominio::cambio::{ErrorMonto, Monto, catalogo_de_fabrica};
+use dominio::cambio::{ErrorMonto, Monto};
 
 use dominio::libro::{Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Movimiento, calcular_saldo};
+
+use super::monedas::monedas_disponibles;
 
 /// Representación de una cuenta preparada para ser enviada
 /// a las capas exteriores de la aplicación.
@@ -66,7 +68,7 @@ where
         // Recupera los eventos guardados.
         let eventos = self.almacen.listar().map_err(ErrorListarCuentas::Almacen)?;
 
-        let catalogo = catalogo_de_fabrica();
+        let catalogo = monedas_disponibles(&eventos);
 
         // Del libro completo solamente seleccionamos los eventos
         // CuentaCreada para reconstruir las cuentas existentes.
