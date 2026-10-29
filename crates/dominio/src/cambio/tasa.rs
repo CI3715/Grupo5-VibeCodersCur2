@@ -96,6 +96,7 @@ impl Tasa {
     ///
     /// Recibe el catálogo completo como parámetro para que pueda
     /// trabajar tanto con monedas de fábrica como con monedas propias.
+    #[allow(clippy::too_many_arguments)] // Agrupar esto en un struct es decisión de Daniela, no la tomo por mi cuenta.
     pub fn registrar(
         id: IdTasa,
         catalogo: &[Moneda],
@@ -464,7 +465,7 @@ pub fn consolidar_en_moneda_base(
         // Sumamos todavía con toda la precisión Decimal.
         total = total
             .checked_add(convertido)
-            .ok_or_else(|| ErrorConversion::Monto(ErrorMonto::Desbordamiento))?;
+            .ok_or(ErrorConversion::Monto(ErrorMonto::Desbordamiento))?;
     }
 
     // INV-03:
