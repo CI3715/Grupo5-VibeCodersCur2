@@ -23,6 +23,13 @@ pub fn run() {
             commands::movimientos::registrar_movimiento,
             commands::movimientos::corregir_movimiento,
             commands::movimientos::detalle_cuenta,
+            commands::cambio::crear_moneda,
+            commands::cambio::registrar_tasa,
+            commands::cambio::eliminar_tasa,
+            commands::cambio::listar_tasas,
+            commands::cambio::obtener_moneda_base,
+            commands::cambio::cambiar_moneda_base,
+            commands::cambio::consultar_patrimonio,
         ])
         .setup(|app| {
             // Logs en consola solo en desarrollo (`npm run tauri dev`).
