@@ -2,13 +2,17 @@
 
 import { useState, useEffect } from 'react';
 import { 
-  consultarPatrimonio, 
+  consultarPatrimonio,  
+  RespuestaPatrimonio 
+} from '../../services/pingService';
+
+import { 
   obtenerMonedaBase, 
   cambiarMonedaBase, 
-  RespuestaPatrimonio, 
-  obtenerMonedas, 
-  Moneda 
-} from '../../services/pingService';
+  listarMonedas,
+  MonedaCatalogo 
+} from '../../services/cambioService';
+
 import Link from 'next/link';
 
 export default function PantallaPatrimonio() {
@@ -16,7 +20,7 @@ export default function PantallaPatrimonio() {
   
   const [fechaConsulta, setFechaConsulta] = useState(hoyStr);
   const [monedaBase, setMonedaBase] = useState('USD');
-  const [monedas, setMonedas] = useState<Moneda[]>([]);
+  const [monedas, setMonedas] = useState<MonedaCatalogo[]>([]);
   const [datosPatrimonio, setDatosPatrimonio] = useState<RespuestaPatrimonio | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +32,7 @@ export default function PantallaPatrimonio() {
     async function init() {
       try {
         const [listaMonedas, baseActual] = await Promise.all([
-          obtenerMonedas(),
+          listarMonedas(),
           obtenerMonedaBase()
         ]);
         setMonedas(listaMonedas);
@@ -112,6 +116,13 @@ export default function PantallaPatrimonio() {
                   <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
                     Patrimonio
                   </div>
+                  <Link 
+                    href="/tasas"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Tasas
+                  </Link>
                 </div>
               )}
             </div>
@@ -247,7 +258,7 @@ export default function PantallaPatrimonio() {
                     <div className="max-h-36 overflow-y-auto pr-1 space-y-1.5 text-xs text-blue-100">
                       {datosPatrimonio.consolidado.tasas_usadas.map((t, idx) => (
                         <div key={idx} className="bg-blue-950/50 p-2.5 rounded-lg border border-blue-800/40 w-full">
-                          1 {t.origen} = {t.valor} {t.destino} ({t.fuente} - {t.fecha}) {t.inversa ? '[Inversa]' : ''}
+                          1 {t.origen} = {t.valor} {t.destino} ({t.fecha ? t.fecha.split('-').reverse().join('/') : ''} - {t.fuente}) {t.inversa ? '[Inversa]' : ''}
                         </div>
                       ))}
                     </div>

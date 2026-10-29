@@ -1,13 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
 
-export interface Moneda {
-  codigo: string;
-  nombre: string;
-  simbolo: string;
-  decimales: number;
-  de_fabrica?: boolean; // Añadido para diferenciar de fábrica vs propias 
-}
-
 export interface Cuenta {
   id?: string;
   nombre: string;
@@ -61,35 +53,8 @@ export interface RespuestaPatrimonio {
   faltantes: FaltanteTasa[];
 }
 
-export interface CrearMonedaRequest {
-  codigo: string;
-  nombre: string;
-  simbolo: string;
-  decimales: number;
-}
-
-export interface RegistrarTasaRequest {
-  origen: string;
-  destino: string;
-  valor: string;
-  fecha: string;
-  fuente: string;
-}
-
-export interface HistorialTasaItem {
-  id: string;
-  valor: string;
-  fecha: string;
-  fuente: string;
-}
-
-export interface TasaParAgrupado {
-  par: string; // ej: "USD→VES"
-  historial: HistorialTasaItem[];
-}
-
 // Bandera para forzar simulación web si se desea probar sin backend
-const FORZAR_SIMULACION = true;
+const FORZAR_SIMULACION = false;
 
 export async function obtenerMonedas(): Promise<Moneda[]> {
   const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
@@ -143,42 +108,6 @@ export async function crearCuenta(data: CrearCuentaRequest): Promise<any> {
 }
 
 // --- FUNCIONES NUEVAS DE LA ENTREGA 4 ---
-
-export async function crearMoneda(data: CrearMonedaRequest): Promise<any> {
-  const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
-  if (!isTauri) return { ok: true };
-  return await invoke('crear_moneda', { ...data });
-}
-
-export async function registrarTasa(data: RegistrarTasaRequest): Promise<any> {
-  const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
-  if (!isTauri) return { ok: true };
-  return await invoke('registrar_tasa', { ...data });
-}
-
-export async function eliminarTasa(tasa_id: string): Promise<any> {
-  const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
-  if (!isTauri) return { ok: true };
-  return await invoke('eliminar_tasa', { tasaId: tasa_id });
-}
-
-export async function listarTasas(): Promise<TasaParAgrupado[]> {
-  const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
-  if (!isTauri) return [];
-  return await invoke<TasaParAgrupado[]>('listar_tasas');
-}
-
-export async function obtenerMonedaBase(): Promise<string> {
-  const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
-  if (!isTauri) return 'USD';
-  return await invoke<string>('obtener_moneda_base');
-}
-
-export async function cambiarMonedaBase(codigo: string): Promise<void> {
-  const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
-  if (!isTauri) return;
-  return await invoke('cambiar_moneda_base', { codigo });
-}
 
 export async function consultarPatrimonio(fecha: string): Promise<RespuestaPatrimonio> {
   const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
