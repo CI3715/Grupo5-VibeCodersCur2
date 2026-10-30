@@ -3,9 +3,10 @@ use std::fmt::Debug;
 use aplicacion::casos_uso::{DetalleCuenta, ListarCuentas};
 use aplicacion::fakes::AlmacenEventosMemoria;
 use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
+use dominio::cambio::MonedaCreada;
 use dominio::libro::{
-    CategoriaCreada, CuentaCreada, MovimientoCorregido, MovimientoRegistrado, TipoCuenta,
-    TipoMovimiento,
+    CategoriaCreada, CuentaCreada, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    TasaEliminada, TasaRegistrada, TipoCuenta, TipoMovimiento,
 };
 use rust_decimal::Decimal;
 use tempfile::tempdir;
@@ -73,6 +74,58 @@ fn evento_ajuste(id: &str, cuenta_id: &str, original_id: &str) -> EventoLibro {
     }
 }
 
+fn evento_tasa_registrada(id: &str) -> EventoLibro {
+    EventoLibro {
+        id: id.to_string(),
+        momento: "2026-10-20T12:04:00Z".to_string(),
+        dispositivo_origen: "dispositivo-1".to_string(),
+        datos: DatosEvento::TasaRegistrada(TasaRegistrada {
+            tasa_id: "tasa-usd-ves".to_string(),
+            origen: "USD".to_string(),
+            destino: "VES".to_string(),
+            valor: "36.50".to_string(),
+            fecha: "2026-10-20".to_string(),
+            fuente: "BCV".to_string(),
+        }),
+    }
+}
+
+fn evento_tasa_eliminada(id: &str) -> EventoLibro {
+    EventoLibro {
+        id: id.to_string(),
+        momento: "2026-10-20T12:05:00Z".to_string(),
+        dispositivo_origen: "dispositivo-1".to_string(),
+        datos: DatosEvento::TasaEliminada(TasaEliminada {
+            tasa_id: "tasa-usd-ves".to_string(),
+        }),
+    }
+}
+
+fn evento_moneda_base_cambiada(id: &str) -> EventoLibro {
+    EventoLibro {
+        id: id.to_string(),
+        momento: "2026-10-20T12:06:00Z".to_string(),
+        dispositivo_origen: "dispositivo-1".to_string(),
+        datos: DatosEvento::MonedaBaseCambiada(MonedaBaseCambiada {
+            codigo: "EUR".to_string(),
+        }),
+    }
+}
+
+fn evento_moneda_creada(id: &str) -> EventoLibro {
+    EventoLibro {
+        id: id.to_string(),
+        momento: "2026-10-20T12:07:00Z".to_string(),
+        dispositivo_origen: "dispositivo-1".to_string(),
+        datos: DatosEvento::MonedaCreada(MonedaCreada {
+            codigo: "CLP".to_string(),
+            nombre: "Peso chileno".to_string(),
+            simbolo: "$".to_string(),
+            decimales: 0,
+        }),
+    }
+}
+
 fn verificar_contrato<T>(mut crear_almacen: impl FnMut() -> T)
 where
     T: AlmacenEventos,
@@ -90,8 +143,21 @@ where
     let ev_cat = evento_categoria("evento-2");
     let ev_mov = evento_movimiento("evento-3", "cuenta-1");
     let ev_ajuste = evento_ajuste("evento-4", "cuenta-1", "movimiento-1");
+    let ev_tasa = evento_tasa_registrada("evento-5");
+    let ev_tasa_eliminada = evento_tasa_eliminada("evento-6");
+    let ev_moneda_base = evento_moneda_base_cambiada("evento-7");
+    let ev_moneda = evento_moneda_creada("evento-8");
 
-    let esperados = vec![ev_cuenta, ev_cat.clone(), ev_mov.clone(), ev_ajuste.clone()];
+    let esperados = vec![
+        ev_cuenta,
+        ev_cat.clone(),
+        ev_mov.clone(),
+        ev_ajuste.clone(),
+        ev_tasa,
+        ev_tasa_eliminada,
+        ev_moneda_base,
+        ev_moneda,
+    ];
 
     for evento in esperados.iter().cloned() {
         AlmacenEventos::guardar(&mut almacen, evento)
@@ -176,6 +242,10 @@ fn almacen_eventos_sqlite_persiste_eventos_tras_cerrar_y_reabrir() {
         evento_categoria("evento-2"),
         evento_movimiento("evento-3", "cuenta-1"),
         evento_ajuste("evento-4", "cuenta-1", "movimiento-1"),
+        evento_tasa_registrada("evento-5"),
+        evento_tasa_eliminada("evento-6"),
+        evento_moneda_base_cambiada("evento-7"),
+        evento_moneda_creada("evento-8"),
     ];
 
     // Lo que el usuario ve antes de cerrar: el detalle (saldo, composición,
