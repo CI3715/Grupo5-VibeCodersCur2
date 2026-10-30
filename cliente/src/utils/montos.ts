@@ -38,11 +38,22 @@ export function formatearMonto(valor: string, decimales = 2): string {
   return `${negativo ? '-' : ''}${enteraFormateada}${decimales > 0 ? `,${decimalFormateada}` : ''}`;
 }
 
-/** Fecha local de hoy en ISO ("2026-10-22"). No usa toISOString() porque
- *  esa es la fecha UTC: en Venezuela, de noche, ya sería mañana. */
+/** Fecha actual de Venezuela en ISO ("2026-10-22"), sin depender de la zona
+ *  horaria configurada en el dispositivo ni de la fecha UTC. */
 export function fechaDeHoy(): string {
-  const ahora = new Date();
-  const mes = String(ahora.getMonth() + 1).padStart(2, '0');
-  const dia = String(ahora.getDate()).padStart(2, '0');
-  return `${ahora.getFullYear()}-${mes}-${dia}`;
+  const partes = new Intl.DateTimeFormat('en', {
+    timeZone: 'America/Caracas',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const anio = partes.find((parte) => parte.type === 'year')?.value;
+  const mes = partes.find((parte) => parte.type === 'month')?.value;
+  const dia = partes.find((parte) => parte.type === 'day')?.value;
+
+  if (!anio || !mes || !dia) {
+    throw new Error('No se pudo determinar la fecha actual de Venezuela.');
+  }
+
+  return `${anio}-${mes}-${dia}`;
 }

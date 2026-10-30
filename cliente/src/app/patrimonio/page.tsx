@@ -12,11 +12,12 @@ import {
   listarMonedas,
   MonedaCatalogo 
 } from '../../services/cambioService';
+import { fechaDeHoy } from '../../utils/montos';
 
 import Link from 'next/link';
 
 export default function PantallaPatrimonio() {
-  const hoyStr = new Date().toISOString().split('T')[0];
+  const hoyStr = fechaDeHoy();
   
   const [fechaConsulta, setFechaConsulta] = useState(hoyStr);
   const [monedaBase, setMonedaBase] = useState('USD');

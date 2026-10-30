@@ -7,3 +7,4 @@ publish = false
 
 [dependencies]
 dominio = { path = "../dominio" }
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
