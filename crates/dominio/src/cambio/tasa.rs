@@ -62,6 +62,9 @@ pub enum ErrorTasa {
     #[error("Una tasa admite como máximo 8 decimales.")]
     DemasiadosDecimales,
 
+    #[error("La fecha de la tasa es obligatoria.")]
+    FechaVacia,
+
     #[error("«{texto}» no es una fecha válida.")]
     FechaInvalida { texto: String },
 
@@ -84,7 +87,9 @@ impl ErrorTasa {
             | ErrorTasa::ValorNoPositivo
             | ErrorTasa::DemasiadosDecimales => "valor",
 
-            ErrorTasa::FechaInvalida { .. } | ErrorTasa::FechaFutura => "fecha",
+            ErrorTasa::FechaVacia | ErrorTasa::FechaInvalida { .. } | ErrorTasa::FechaFutura => {
+                "fecha"
+            }
 
             ErrorTasa::FuenteVacia => "fuente",
         }
@@ -136,6 +141,14 @@ impl Tasa {
 
         // Reutilizamos Fecha del dominio para mantener el mismo
         // formato AAAA-MM-DD utilizado por los movimientos.
+        // Una fecha vacía tiene un error específico para que
+        // la interfaz indique que el campo es obligatorio.
+        let fecha = fecha.trim();
+
+        if fecha.is_empty() {
+            return Err(ErrorTasa::FechaVacia);
+        }
+
         let fecha = Fecha::desde_texto(fecha).map_err(|_| ErrorTasa::FechaInvalida {
             texto: fecha.to_string(),
         })?;
@@ -712,6 +725,17 @@ mod tests {
                 .unwrap();
 
         assert_eq!(total.cantidad().to_string(), "100.00");
+    }
+
+    #[test]
+    fn rechaza_fecha_vacia_como_campo_obligatorio() {
+        let error = tasa("1", "").unwrap_err();
+
+        assert_eq!(error, ErrorTasa::FechaVacia);
+
+        assert_eq!(error.campo(), "fecha");
+
+        assert_eq!(error.to_string(), "La fecha de la tasa es obligatoria.");
     }
 
     #[test]
