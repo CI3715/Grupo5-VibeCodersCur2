@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use chrono::{DateTime, FixedOffset};
+
 use crate::puertos::{AlmacenEventos, DatosEvento, Reloj};
 
 use dominio::cambio::{
@@ -429,6 +431,16 @@ where
 /// utilizamos la fecha de registro del evento para saber
 /// si la cuenta ya existía en la fecha consultada.
 fn fecha_desde_momento(momento: &str) -> Result<Fecha, ErrorMovimiento> {
+    if let Ok(instante) = DateTime::parse_from_rfc3339(momento) {
+        let zona_venezuela =
+            FixedOffset::west_opt(4 * 60 * 60).expect("UTC-04:00 es un desfase horario válido");
+        let fecha_venezuela = instante
+            .with_timezone(&zona_venezuela)
+            .date_naive()
+            .to_string();
+        return Fecha::desde_texto(&fecha_venezuela);
+    }
+
     let fecha = momento.get(0..10).unwrap_or(momento);
 
     Fecha::desde_texto(fecha)
@@ -645,5 +657,33 @@ mod tests {
             .unwrap();
 
         assert_eq!(despues.cuentas[0].saldo, "150.00");
+    }
+
+    #[test]
+    fn incluye_cuenta_creada_en_venezuela_el_dia_anterior_a_utc() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        almacen
+            .guardar(EventoLibro {
+                id: "e-cuenta".to_string(),
+                momento: "2026-10-30T00:15:00Z".to_string(),
+                dispositivo_origen: "test".to_string(),
+                datos: DatosEvento::CuentaCreada(CuentaCreada {
+                    cuenta_id: "c-1".to_string(),
+                    nombre: "Cuenta nocturna".to_string(),
+                    tipo: TipoCuenta::Banco,
+                    moneda: "USD".to_string(),
+                    saldo_inicial: "125.00".to_string(),
+                }),
+            })
+            .unwrap();
+
+        let reloj = RelojFalso::nuevo("2026-10-30T00:15:00Z");
+        let resultado = ConsultarPatrimonio::nuevo(&almacen, &reloj)
+            .ejecutar("2026-10-29")
+            .expect("el día local de Venezuela es válido");
+
+        assert_eq!(resultado.cuentas.len(), 1);
+        assert_eq!(resultado.cuentas[0].nombre, "Cuenta nocturna");
+        assert_eq!(resultado.cuentas[0].saldo, "125.00");
     }
 }

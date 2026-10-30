@@ -21,7 +21,7 @@ Las dependencias apuntan hacia adentro: `app → infraestructura → aplicacion 
 - Rust 1.90 o posterior y Cargo.
 - **Node.js**: Versión 22 LTS (22.13 o posterior). Descárgala desde [nodejs.org](https://nodejs.org/en/download) (el instalador incluye `npm`).
 
-Verifica que estén disponibles en una terminal:
+Comprueba las herramientas instaladas:
 
 ```bash
 git --version
@@ -77,7 +77,7 @@ curl http://127.0.0.1:8000/ping
 
 El cliente está hecho con Next.js y React. Se puede ejecutar en el navegador durante el desarrollo o, de forma opcional, como aplicación de escritorio mediante Tauri.
 
-Desde la raíz del repositorio, entra en la carpeta del cliente:
+Desde la raíz del repositorio:
 
 ```bash
 cd cliente
@@ -101,52 +101,34 @@ La aplicación de escritorio crea el archivo `cuentas-claras.db` en el directori
 
 La carpeta se crea automáticamente al iniciar la aplicación. En desarrollo, la ruta completa también aparece en el log con el prefijo `Base de datos:`.
 
+## Ejercicio 2.3: patrimonio consolidado
+
+El ejemplo se implementó como una prueba de integración en memoria y también puede reproducirse desde la aplicación. Se usan estas cuentas: efectivo de **88.700,00 VES**, banco de **200,00 USD** y billetera de **50,00 USDT**; junto con las tasas **USD → VES = 887,00** (BCV) y **USDT → VES = 1.000,00** (casa de cambio).
+
+Con VES como moneda base, el patrimonio consolidado esperado es **316.100,00 VES**. Al cambiar la base a USD, los saldos y subtotales por moneda se conservan, pero no se presenta un total porque falta convertir USDT a USD; la tasa USD → VES se usa en sentido inverso para convertir los bolívares. Al registrar **USDT → USD = 1,00**, el total pasa a **350,00 USD**.
+
+Para reproducir el escenario manualmente, crea las tres cuentas y registra las tasas indicadas en la sección **Tasas**. Consulta una fecha en la que las cuentas ya existan y las tasas sean vigentes. En una base de datos recién creada, una consulta anterior a la creación de las cuentas no las incluirá.
+
 ## Pruebas y validación
 
-Se necesita Rust 1.90 o posterior. Desde la raíz del repositorio —la carpeta que contiene el `Cargo.toml` del workspace— ejecuta:
+Desde la raíz del repositorio:
 
 ```bash
 cargo test --workspace
 ```
 
-El comando compila y ejecuta las pruebas de todos los crates miembros del workspace, incluidas las pruebas de documentación. Espera a que Cargo termine y confirma que el resumen final indique que las pruebas pasaron; si alguna falla, Cargo mostrará el crate y la prueba correspondiente.
-
-### Ejemplo contable de la sección 2.2
-
-Reproduce el ejemplo del enunciado (saldo inicial 1.000,00; ingreso de 800,00; gasto de 500,00 corregido a 50,00) y comprueba que el saldo final es 1.750,00:
+Pruebas enfocadas para la Entrega 4:
 
 ```bash
-cargo test -p dominio --test ejemplo_contable_1750
-```
+# Reproduce los escenarios del ejemplo 2.3 en memoria.
+cargo test -p aplicacion --test ejemplo_patrimonio_23
 
-El mismo ejemplo también se prueba a través de los comandos Tauri, que es lo que usa la interfaz:
+# Reglas de tasas, conversiones, INV-02, tasa vigente, inversa y redondeo final.
+cargo test -p dominio cambio::tasa::tests
 
-```bash
-cargo test -p cliente_cuentas_claras registra_corrige_y_el_detalle
-```
-
-Para verlo en la aplicación, con `npm run tauri dev` crea la cuenta "Billetera dólares" en USD con saldo inicial `1000`, registra un ingreso de `800` (Salario) y un gasto de `500` (Alimentación), y en el detalle de la cuenta usa **Corregir** sobre el gasto con monto correcto `50`. El saldo queda en **$ 1.750,00**, el gasto queda marcado como corregido y el ajuste de **+$ 450,00** indica a qué movimiento corrige.
-
-### Contratos de almacenamiento
-
-Verifica que el almacén en memoria y el de SQLite guardan y leen igual los eventos, y que al cerrar y reabrir la base los movimientos, las marcas de corregido y los saldos siguen idénticos:
-
-```bash
+# Contratos de almacenamiento y persistencia SQLite al cerrar y reabrir.
 cargo test -p infraestructura contratos_almacen
-```
 
-### Prueba de autonomía (sección 2.5)
-
-La aplicación funciona sin internet y sin el servidor: ningún movimiento ni saldo se envía a la red (el servidor solo responde al `ping`). La prueba automática registra movimientos en dos monedas, corrige uno, cierra la base y la reabre, y comprueba que "Mis cuentas" y el detalle de cada cuenta son idénticos:
-
-```bash
+# Prueba de autonomía: cerrar y reabrir conserva los datos sin depender del servidor.
 cargo test -p cliente_cuentas_claras prueba_de_autonomia
 ```
-
-Para hacerla a mano en la demostración:
-
-1. Con `npm run tauri dev`, registra movimientos y corrige al menos uno. Anota los saldos de "Mis cuentas" y revisa el detalle de cada cuenta.
-2. Cierra la aplicación.
-3. Apaga el servidor (`Ctrl+C` en su terminal) y desactiva la red (Wi-Fi y cable).
-4. Vuelve a abrirla con `npm run tauri dev` (en modo desarrollo la interfaz se sirve desde la propia máquina, no desde internet).
-5. Comprueba que los saldos, los movimientos, la marca de corregido y los ajustes son exactamente los mismos, y que se puede seguir registrando y corrigiendo.
