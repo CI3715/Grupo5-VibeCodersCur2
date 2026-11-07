@@ -9,3 +9,6 @@ chrono = "0.4.45"
 serde = { version = "1.0.229", features = ["derive"] }
 tokio = { version = "1.53.2", features = ["full"] }
 infraestructura = { path = "../crates/infraestructura" }
+thiserror.workspace = true
+# Permite definir puertos asíncronos implementables por sqlx/Postgres.
+async-trait = "0.1"

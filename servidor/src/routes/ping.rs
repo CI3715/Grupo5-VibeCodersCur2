@@ -1,4 +1,4 @@
-use axum::{Json};
+use axum::Json;
 use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
 
