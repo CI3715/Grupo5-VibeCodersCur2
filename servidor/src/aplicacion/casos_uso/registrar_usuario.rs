@@ -102,12 +102,14 @@ impl ErrorRegistrarUsuario {
 
 /// Caso de uso encargado de registrar una persona
 /// en el servidor.
+/// Caso de uso encargado de registrar una persona
+/// en el servidor.
 pub struct RegistrarUsuario<'a, R, H, Rel, G>
 where
-    R: RepositorioUsuarios,
-    H: HasherContrasenas,
-    Rel: Reloj,
-    G: GeneradorIds,
+    R: RepositorioUsuarios + ?Sized,
+    H: HasherContrasenas + ?Sized,
+    Rel: Reloj + ?Sized,
+    G: GeneradorIds + ?Sized,
 {
     repositorio: &'a R,
     hasher: &'a H,
@@ -117,10 +119,10 @@ where
 
 impl<'a, R, H, Rel, G> RegistrarUsuario<'a, R, H, Rel, G>
 where
-    R: RepositorioUsuarios,
-    H: HasherContrasenas,
-    Rel: Reloj,
-    G: GeneradorIds,
+    R: RepositorioUsuarios + ?Sized,
+    H: HasherContrasenas + ?Sized,
+    Rel: Reloj + ?Sized,
+    G: GeneradorIds + ?Sized,
 {
     pub fn nuevo(repositorio: &'a R, hasher: &'a H, reloj: &'a Rel, generador_ids: &'a G) -> Self {
         Self {
