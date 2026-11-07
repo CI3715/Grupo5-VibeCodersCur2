@@ -8,4 +8,4 @@
 
 mod usuario;
 
-pub use usuario::{Contrasena, ErrorUsuario, Usuario};
+pub use usuario::{Contrasena, ErrorUsuario, Usuario, normalizar_correo};

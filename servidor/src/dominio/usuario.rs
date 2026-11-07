@@ -122,6 +122,26 @@ impl Usuario {
     ///
     /// `hash_contrasena` debe haber sido generado previamente
     /// por el puerto de hashing de la capa de aplicación.
+
+    /// Valida y normaliza los datos públicos recibidos
+    /// durante el registro.
+    ///
+    /// Se ejecuta antes de consultar duplicados o generar
+    /// el hash de la contraseña.
+    pub fn validar_datos_registro(
+        nombre_usuario: &str,
+        nombre_visible: &str,
+        correo: &str,
+    ) -> Result<(String, String, String), ErrorUsuario> {
+        validar_nombre_usuario(nombre_usuario)?;
+
+        let nombre_visible = validar_nombre_visible(nombre_visible)?;
+
+        let correo = normalizar_correo(correo)?;
+
+        Ok((nombre_usuario.to_string(), nombre_visible, correo))
+    }
+
     pub fn nuevo(
         id: String,
         nombre_usuario: String,
@@ -130,15 +150,10 @@ impl Usuario {
         hash_contrasena: String,
         fecha_alta: String,
     ) -> Result<Self, ErrorUsuario> {
-        validar_nombre_usuario(&nombre_usuario)?;
-
-        let nombre_visible = validar_nombre_visible(&nombre_visible)?;
-
-        // El correo se almacena normalizado para que
-        // Daniela@correo.com y daniela@correo.com
-        // representen el mismo correo.
-        let correo = normalizar_correo(&correo)?;
-
+        // Reutilizamos exactamente las mismas reglas
+        // aplicadas durante el registro.
+        let (nombre_usuario, nombre_visible, correo) =
+            Self::validar_datos_registro(&nombre_usuario, &nombre_visible, &correo)?;
         Ok(Self {
             id,
             nombre_usuario,
