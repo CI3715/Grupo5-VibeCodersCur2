@@ -42,14 +42,14 @@ impl ErrorObtenerPerfil {
 /// públicos del usuario autenticado.
 pub struct ObtenerPerfil<'a, R>
 where
-    R: RepositorioUsuarios,
+    R: RepositorioUsuarios + ?Sized,
 {
     repositorio: &'a R,
 }
 
 impl<'a, R> ObtenerPerfil<'a, R>
 where
-    R: RepositorioUsuarios,
+    R: RepositorioUsuarios + ?Sized,
 {
     pub fn nuevo(repositorio: &'a R) -> Self {
         Self { repositorio }

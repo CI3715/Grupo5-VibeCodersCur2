@@ -1,6 +1,4 @@
-mod aplicacion;
-mod dominio;
-mod routes;
+use serv_cuentas_claras::routes;
 
 use infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo;
 use std::env;

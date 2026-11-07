@@ -73,10 +73,10 @@ impl ErrorIniciarSesion {
 /// y emitir una clave de acceso temporal.
 pub struct IniciarSesion<'a, R, H, T, Rel>
 where
-    R: RepositorioUsuarios,
-    H: HasherContrasenas,
-    T: EmisorTokens,
-    Rel: Reloj,
+    R: RepositorioUsuarios + ?Sized,
+    H: HasherContrasenas + ?Sized,
+    T: EmisorTokens + ?Sized,
+    Rel: Reloj + ?Sized,
 {
     repositorio: &'a R,
     hasher: &'a H,
@@ -86,10 +86,10 @@ where
 
 impl<'a, R, H, T, Rel> IniciarSesion<'a, R, H, T, Rel>
 where
-    R: RepositorioUsuarios,
-    H: HasherContrasenas,
-    T: EmisorTokens,
-    Rel: Reloj,
+    R: RepositorioUsuarios + ?Sized,
+    H: HasherContrasenas + ?Sized,
+    T: EmisorTokens + ?Sized,
+    Rel: Reloj + ?Sized,
 {
     pub fn nuevo(repositorio: &'a R, hasher: &'a H, tokens: &'a T, reloj: &'a Rel) -> Self {
         Self {
