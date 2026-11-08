@@ -6,4 +6,5 @@
 
 pub mod aplicacion;
 pub mod dominio;
+pub mod infraestructura;
 pub mod routes;

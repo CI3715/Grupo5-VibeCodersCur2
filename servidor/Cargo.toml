@@ -12,6 +12,11 @@ infraestructura = { path = "../crates/infraestructura" }
 thiserror.workspace = true
 # Permite definir puertos asíncronos implementables por sqlx/Postgres.
 async-trait = "0.1"
+# RepositorioUsuariosPostgres (docs/adr/0002-base-de-datos-del-servidor.md).
+# Consultas verificadas en tiempo de ejecución (sqlx::query/query_as), no las
+# macros query!/query_as!: así el workspace compila sin necesitar Postgres
+# disponible en el momento de compilar.
+sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "migrate"] }
 
 [dev-dependencies]
 # Permite ejecutar el Router de Axum directamente en pruebas,
