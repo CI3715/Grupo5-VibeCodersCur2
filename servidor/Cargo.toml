@@ -17,6 +17,8 @@ async-trait = "0.1"
 # macros query!/query_as!: así el workspace compila sin necesitar Postgres
 # disponible en el momento de compilar.
 sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "migrate"] }
+# HasherArgon2 ("std" da OsRng para la sal)
+argon2 = { version = "0.5", features = ["std"] }
 
 [dev-dependencies]
 # Permite ejecutar el Router de Axum directamente en pruebas,
