@@ -118,11 +118,6 @@ impl Contrasena {
 }
 
 impl Usuario {
-    /// Crea un usuario ya validado para ser almacenado.
-    ///
-    /// `hash_contrasena` debe haber sido generado previamente
-    /// por el puerto de hashing de la capa de aplicación.
-
     /// Valida y normaliza los datos públicos recibidos
     /// durante el registro.
     ///
@@ -142,6 +137,10 @@ impl Usuario {
         Ok((nombre_usuario.to_string(), nombre_visible, correo))
     }
 
+    /// Crea un usuario ya validado para ser almacenado.
+    ///
+    /// `hash_contrasena` debe haber sido generado previamente
+    /// por el puerto de hashing de la capa de aplicación.
     pub fn nuevo(
         id: String,
         nombre_usuario: String,

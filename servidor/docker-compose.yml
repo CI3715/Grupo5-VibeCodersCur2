@@ -1,0 +1,29 @@
+# Postgres local para desarrollo. Mismo motor que Neon en producción
+# (ver docs/adr/0002-base-de-datos-del-servidor.md): nada de SQLite ni
+# extensiones propietarias, para que las migraciones y las consultas se
+# comporten igual en los dos lados.
+#
+# Uso:
+#   cd servidor
+#   docker compose up -d
+#   DATABASE_URL=postgres://cuentas_claras:cuentas_claras@localhost:5432/cuentas_claras cargo run
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cuentas_claras
+      POSTGRES_PASSWORD: cuentas_claras
+      POSTGRES_DB: cuentas_claras
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_datos:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cuentas_claras -d cuentas_claras"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_datos:
