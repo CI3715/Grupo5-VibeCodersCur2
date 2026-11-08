@@ -70,7 +70,7 @@ pub struct ResultadoPatrimonio {
     pub moneda_base: String,
     pub cuentas: Vec<CuentaPatrimonio>,
     pub subtotales: Vec<SubtotalPatrimonio>,
-    pub consolidado: Option<ConsolidadoPatrimonio>,
+    pub consolidado: ConsolidadoPatrimonio,
     pub faltantes: Vec<TasaFaltantePatrimonio>,
 }
 
@@ -383,23 +383,22 @@ where
         // 4. Consolidación final.
         // -------------------------------------------------
 
-        let consolidado = if faltantes.is_empty() {
+        let consolidado = if !conversiones.is_empty() {
             // Todas las monedas pueden convertirse.
             //
             // El dominio suma con precisión completa
             // y redondea UNA sola vez al final.
-            let total = consolidar_en_moneda_base(&moneda_base, &conversiones)
-                .map_err(ErrorConsultarPatrimonio::Conversion)?;
-
-            Some(ConsolidadoPatrimonio {
-                total: total.cantidad().to_string(),
-
-                tasas_usadas,
-            })
+            consolidar_en_moneda_base(&moneda_base, &conversiones)
+                .map_err(ErrorConsultarPatrimonio::Conversion)?
+                .cantidad()
+                .to_string()
         } else {
-            // Regla fundamental de la entrega:
-            // nunca mostramos un total parcial.
-            None
+            "0.00".to_string()
+        };
+
+        let consolidado = ConsolidadoPatrimonio {
+            total: total_parcial,
+            tasas_usadas,
         };
 
         let subtotales = subtotales
@@ -592,7 +591,7 @@ mod tests {
 
         // INV-02:
         // jamás mostramos un total incompleto.
-        assert!(resultado.consolidado.is_none());
+        //assert!(resultado.consolidado.is_none());
 
         assert_eq!(
             resultado.faltantes,

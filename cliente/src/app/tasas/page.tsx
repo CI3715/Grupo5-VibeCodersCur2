@@ -16,6 +16,7 @@ import {
   type TasaHistorial,
 } from '../../services/cambioService';
 import { aErrorCampo } from '../../services/movimientosService';
+import { estadoSesion, cerrarSesion, DatosUsuario } from '../../services/authService';
 import { fechaDeHoy } from '../../utils/montos';
 import { Campo, ErrorGeneral, claseControl } from '../../components/formulario';
 import FormularioMoneda from '../../components/FormularioMoneda';
@@ -31,6 +32,10 @@ export default function PantallaTasas() {
   const [base, setBase] = useState('USD');
   const [cargando, setCargando] = useState(true);
   const [errorCarga, setErrorCarga] = useState<string>();
+
+  // Estados de autenticación y sesión
+  const [sesionActiva, setSesionActiva] = useState(false);
+  const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
 
   // Estado para el menú hamburguesa
   const [menuAbierto, setMenuAbierto] = useState(false);
@@ -53,13 +58,17 @@ export default function PantallaTasas() {
   const [creandoMoneda, setCreandoMoneda] = useState(false);
   const [eliminando, setEliminando] = useState<{ par: string; tasa: TasaHistorial } | null>(null);
 
-  // Carga inicial; después cada acción recarga solo lo que cambió.
+  // Carga inicial sin bloqueos ni redirecciones forzosas
   useEffect(() => {
-    Promise.all([listarMonedas(), listarTasas(), obtenerMonedaBase()])
-      .then(([listaMonedas, listaPares, monedaBase]) => {
+    Promise.all([listarMonedas(), listarTasas(), obtenerMonedaBase(), estadoSesion()])
+      .then(([listaMonedas, listaPares, monedaBase, estadoSesionActual]) => {
         setMonedas(listaMonedas);
         setPares(listaPares);
         setBase(monedaBase);
+
+        // Guardamos el estado de la sesión de manera informativa para el menú
+        setSesionActiva(estadoSesionActual.activa);
+        setUsuario(estadoSesionActual.usuario);
       })
       .catch((err) => setErrorCarga(aErrorCampo(err).mensaje))
       .finally(() => setCargando(false));
@@ -123,7 +132,7 @@ export default function PantallaTasas() {
               </button>
 
               {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                <div className="absolute left-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
                   <Link
                     href="/"
                     onClick={() => setMenuAbierto(false)}
@@ -141,6 +150,39 @@ export default function PantallaTasas() {
                   <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
                     Tasas
                   </div>
+
+                  <div className="border-t border-slate-100 my-1"></div>
+
+                  {/* Opciones de Autenticación Condicionales */}
+                  {!sesionActiva ? (
+                    <Link
+                      href="/login"
+                      onClick={() => setMenuAbierto(false)}
+                      className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
+                    >
+                      Iniciar Sesión
+                    </Link>
+                  ) : (
+                    <div>
+                      {/* Nombre del usuario logueado */}
+                      <div className="px-4 py-2.5 text-sm font-semibold text-blue-600 bg-slate-50/50 border-b border-slate-100">
+                        {usuario?.nombre_visible}
+                      </div>
+
+                      {/* Botón para cerrar sesión */}
+                      <button
+                        onClick={async () => {
+                          await cerrarSesion();
+                          setSesionActiva(false);
+                          setUsuario(null);
+                          setMenuAbierto(false);
+                        }}
+                        className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                      >
+                        Cerrar Sesión
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

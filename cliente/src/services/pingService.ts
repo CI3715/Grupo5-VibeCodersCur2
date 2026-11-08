@@ -25,7 +25,7 @@ export interface CrearCuentaRequest {
   saldo_inicial: string;
 }
 
-// --- NUEVAS INTERFACES DE LA ENTREGA 4 ---
+// --- INTERFACES DE LA ENTREGA 4 ---
 
 export interface TasaUsada {
   origen: string;
@@ -49,14 +49,14 @@ export interface RespuestaPatrimonio {
   consolidado: {
     total: string | number;
     tasas_usadas: TasaUsada[];
-  } | null;
+  };
   faltantes: FaltanteTasa[];
 }
 
 // Bandera para forzar simulación web si se desea probar sin backend
 const FORZAR_SIMULACION = false;
 
-export async function obtenerMonedas(): Promise<Moneda[]> {
+export async function obtenerMonedas(): Promise<any[]> {
   const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
 
   if (!isTauri) {
@@ -69,7 +69,7 @@ export async function obtenerMonedas(): Promise<Moneda[]> {
     ];
   }
 
-  return await invoke<Moneda[]>('listar_monedas');
+  return await invoke<any[]>('listar_monedas');
 }
 
 export async function obtenerCuentas(): Promise<ListarCuentasResponse> {
@@ -107,13 +107,39 @@ export async function crearCuenta(data: CrearCuentaRequest): Promise<any> {
   return await invoke('crear_cuenta', { ...data });
 }
 
-// --- FUNCIONES NUEVAS DE LA ENTREGA 4 ---
+// --- FUNCIONES DE LA ENTREGA 4 ---
 
 export async function consultarPatrimonio(fecha: string): Promise<RespuestaPatrimonio> {
   const isTauri = !FORZAR_SIMULACION && typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__;
   
   if (!isTauri) {
-    // Simulación web reflejando todas las cuentas de la página principal
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    
+    // --- ESCENARIO DE PRUEBA: Cambia a true para probar tasas faltantes en navegador ---
+    const simularFaltantes = true; 
+
+    if (simularFaltantes) {
+      return {
+        moneda_base: 'USD',
+        cuentas: [
+          { nombre: 'Billetera dólares', moneda: 'USD', saldo: '100.00' },
+          { nombre: 'Cuenta Bs', moneda: 'VES', saldo: '50000.00' }
+        ],
+        subtotales: [
+          { moneda: 'USD', total: '100.00' },
+          { moneda: 'VES', total: '50000.00' }
+        ],
+        consolidado: {
+          total: '100.00', // Parcial: solo lo que sí pudo convertirse
+          tasas_usadas: []
+        },
+        faltantes: [
+          { origen: 'VES', destino: 'USD', hasta_fecha: fecha }
+        ]
+      };
+    }
+
+    // Escenario por defecto completo exitoso
     return {
       moneda_base: 'USD',
       cuentas: [
