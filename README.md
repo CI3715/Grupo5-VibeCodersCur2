@@ -73,6 +73,37 @@ curl http://127.0.0.1:8000/
 curl http://127.0.0.1:8000/ping
 ```
 
+### Configuración local de Postgres y autenticación
+
+El contrato de las rutas está en [`servidor/openapi.yaml`](servidor/openapi.yaml). Para iniciar Postgres local y cargar `DATABASE_URL`:
+
+```bash
+cd servidor
+cp .env.example .env
+docker compose up -d
+set -a
+. ./.env
+set +a
+cd ..
+```
+
+Configura `JWT_SECRETO` (mínimo 32 caracteres) y, opcionalmente, `JWT_VIGENCIA_MINUTOS` (60 por defecto) en el entorno; no guardes secretos reales en Git.
+
+Pruebas HTTP en memoria (no requieren Postgres):
+
+```bash
+cargo test -p serv_cuentas_claras pruebas_http
+```
+
+Suite del servidor, incluidas las pruebas Postgres:
+
+```bash
+DATABASE_URL='postgres://cuentas_claras:cuentas_claras@localhost:5432/cuentas_claras' \
+cargo test -p serv_cuentas_claras -- --test-threads=1
+```
+
+Estas pruebas limpian `usuarios`: usa solo la base local. Para detener Postgres, ejecuta `cd servidor && docker compose stop`.
+
 ## Cliente
 
 El cliente está hecho con Next.js y React. Se puede ejecutar en el navegador durante el desarrollo o, de forma opcional, como aplicación de escritorio mediante Tauri.
