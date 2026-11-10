@@ -1,0 +1,235 @@
+openapi: 3.1.0
+info:
+  title: API de Cuentas Claras
+  version: 1.0.0
+  description: |
+    API de registro e inicio de sesión. El servidor almacena únicamente
+    identidades de usuario; las cuentas, movimientos, saldos y tasas
+    permanecen en el dispositivo.
+servers:
+  - url: http://127.0.0.1:8000
+    description: Desarrollo local
+paths:
+  /usuarios:
+    post:
+      operationId: registrarUsuario
+      summary: Registrar un usuario
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SolicitudRegistro"
+            example:
+              nombre_usuario: usuario_demo
+              nombre_visible: Usuario de demostración
+              correo: usuario@example.com
+              contrasena: clave-demo-123456
+      responses:
+        "201":
+          description: Usuario creado. La respuesta nunca incluye contraseña ni hash.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Usuario"
+        "400":
+          description: Datos inválidos; campo identifica el dato que debe corregirse.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "409":
+          description: El nombre de usuario o el correo ya está registrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              examples:
+                nombreUsuarioDuplicado:
+                  value:
+                    codigo: nombre_usuario_duplicado
+                    mensaje: El nombre de usuario ya está registrado.
+                    campo: nombre_usuario
+                correoDuplicado:
+                  value:
+                    codigo: correo_duplicado
+                    mensaje: El correo ya está registrado.
+                    campo: correo
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /sesiones:
+    post:
+      operationId: iniciarSesion
+      summary: Iniciar sesión
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SolicitudInicioSesion"
+            example:
+              correo: usuario@example.com
+              contrasena: clave-demo-123456
+      responses:
+        "200":
+          description: Credenciales válidas; se emite un token temporal.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sesion"
+        "401":
+          description: |
+            Credenciales incorrectas. Se devuelve el mismo mensaje exista
+            o no el usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              example:
+                codigo: credenciales_invalidas
+                mensaje: Correo o contraseña incorrectos.
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /usuarios/yo:
+    get:
+      operationId: obtenerPerfilPropio
+      summary: Obtener el perfil del usuario autenticado
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Perfil público del usuario autenticado, sin contraseña ni hash.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Usuario"
+        "401":
+          description: Falta el token, no es válido o está vencido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              examples:
+                tokenAusente:
+                  value:
+                    codigo: token_ausente
+                    mensaje: Se requiere un token de acceso.
+                tokenInvalido:
+                  value:
+                    codigo: token_invalido
+                    mensaje: El token de acceso no es válido.
+                tokenVencido:
+                  value:
+                    codigo: token_vencido
+                    mensaje: El token de acceso está vencido.
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    SolicitudRegistro:
+      type: object
+      required:
+        - nombre_usuario
+        - nombre_visible
+        - correo
+        - contrasena
+      properties:
+        nombre_usuario:
+          type: string
+          minLength: 3
+          maxLength: 30
+          pattern: "^[a-z0-9._]+$"
+        nombre_visible:
+          type: string
+          minLength: 1
+        correo:
+          type: string
+          format: email
+        contrasena:
+          type: string
+          minLength: 10
+          writeOnly: true
+    SolicitudInicioSesion:
+      type: object
+      required:
+        - correo
+        - contrasena
+      properties:
+        correo:
+          type: string
+          format: email
+        contrasena:
+          type: string
+          writeOnly: true
+    Usuario:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - nombre_usuario
+        - nombre_visible
+        - correo
+        - fecha_alta
+      properties:
+        id:
+          type: string
+        nombre_usuario:
+          type: string
+        nombre_visible:
+          type: string
+        correo:
+          type: string
+          format: email
+        fecha_alta:
+          type: string
+          format: date-time
+    Sesion:
+      type: object
+      additionalProperties: false
+      required:
+        - token
+        - vence_en
+      properties:
+        token:
+          type: string
+        vence_en:
+          type: string
+          format: date-time
+    ErrorApi:
+      type: object
+      additionalProperties: false
+      required:
+        - codigo
+        - mensaje
+      properties:
+        codigo:
+          type: string
+        mensaje:
+          type: string
+        campo:
+          type: string
+          enum:
+            - nombre_usuario
+            - nombre_visible
+            - correo
+            - contrasena
+  responses:
+    ErrorInterno:
+      description: Error interno sin detalles técnicos.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorApi"
+          example:
+            codigo: error_interno
+            mensaje: Ocurrió un error interno en el servidor.

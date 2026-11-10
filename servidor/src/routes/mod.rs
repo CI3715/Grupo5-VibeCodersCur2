@@ -109,6 +109,296 @@ mod tests {
         crear_router_con_estado(estado)
     }
 
+    #[cfg(test)]
+    mod pruebas_http {
+        use std::sync::Arc;
+
+        use axum::{
+            Router,
+            body::{Body, to_bytes},
+            http::{Request, StatusCode, header::AUTHORIZATION},
+        };
+        use tower::ServiceExt;
+
+        use crate::aplicacion::{
+            fakes::{
+                EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
+                RepositorioUsuariosMemoria,
+            },
+            puertos::EmisorTokens,
+        };
+
+        use super::{EstadoServidor, crear_router_con_estado};
+
+        const CONTRASENA: &str = "supersecreta123";
+        const AHORA: &str = "2026-11-07T15:00:00Z";
+
+        struct ContextoPrueba {
+            app: Router,
+            tokens: Arc<EmisorTokensFalso>,
+        }
+
+        fn contexto_prueba() -> ContextoPrueba {
+            let tokens = Arc::new(EmisorTokensFalso::nuevo(60));
+            let estado = EstadoServidor {
+                repositorio: Arc::new(RepositorioUsuariosMemoria::nuevo()),
+                hasher: Arc::new(HasherContrasenasFalso::nuevo()),
+                tokens: tokens.clone(),
+                reloj: Arc::new(RelojFalso::nuevo(AHORA)),
+                generador_ids: Arc::new(GeneradorIdsFalso::nuevo(
+                    (1..=10).map(|id| format!("usuario-{id}")).collect(),
+                )),
+            };
+
+            ContextoPrueba {
+                app: crear_router_con_estado(estado),
+                tokens,
+            }
+        }
+
+        fn peticion_json(metodo: &str, ruta: &str, cuerpo: String) -> Request<Body> {
+            Request::builder()
+                .method(metodo)
+                .uri(ruta)
+                .header("content-type", "application/json")
+                .body(Body::from(cuerpo))
+                .unwrap()
+        }
+
+        fn peticion_registro(
+            nombre_usuario: &str,
+            correo: &str,
+            contrasena: &str,
+        ) -> Request<Body> {
+            peticion_json(
+                "POST",
+                "/usuarios",
+                format!(
+                    r#"{{"nombre_usuario":"{nombre_usuario}","nombre_visible":"Daniela","correo":"{correo}","contrasena":"{contrasena}"}}"#
+                ),
+            )
+        }
+
+        fn peticion_inicio_sesion(correo: &str, contrasena: &str) -> Request<Body> {
+            peticion_json(
+                "POST",
+                "/sesiones",
+                format!(r#"{{"correo":"{correo}","contrasena":"{contrasena}"}}"#),
+            )
+        }
+
+        async fn enviar(app: Router, peticion: Request<Body>) -> (StatusCode, String) {
+            let respuesta = app.oneshot(peticion).await.unwrap();
+            let estado = respuesta.status();
+            let cuerpo = to_bytes(respuesta.into_body(), usize::MAX).await.unwrap();
+            (estado, String::from_utf8(cuerpo.to_vec()).unwrap())
+        }
+
+        fn comprobar_que_no_expone_contrasena(cuerpo: &str) {
+            assert!(
+                !cuerpo.contains(CONTRASENA),
+                "la respuesta expuso la contraseña"
+            );
+            assert!(!cuerpo.contains("hash_contrasena"));
+        }
+
+        async fn registrar_usuario(app: &Router) {
+            let (estado, cuerpo) = enviar(
+                app.clone(),
+                peticion_registro("daniela", "daniela@ejemplo.com", CONTRASENA),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::CREATED);
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn registro_valido_responde_201_sin_devolver_la_contrasena() {
+            let contexto = contexto_prueba();
+            let (estado, cuerpo) = enviar(
+                contexto.app,
+                peticion_registro("daniela", "daniela@ejemplo.com", CONTRASENA),
+            )
+            .await;
+
+            assert_eq!(estado, StatusCode::CREATED);
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn nombre_de_usuario_duplicado_responde_409_e_indica_el_campo() {
+            let contexto = contexto_prueba();
+            registrar_usuario(&contexto.app).await;
+
+            let (estado, cuerpo) = enviar(
+                contexto.app,
+                peticion_registro("daniela", "otra@ejemplo.com", CONTRASENA),
+            )
+            .await;
+
+            assert_eq!(estado, StatusCode::CONFLICT);
+            assert!(cuerpo.contains(r#""campo":"nombre_usuario""#));
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn correo_duplicado_ignorando_mayusculas_responde_409_e_indica_el_campo() {
+            let contexto = contexto_prueba();
+            registrar_usuario(&contexto.app).await;
+
+            let (estado, cuerpo) = enviar(
+                contexto.app,
+                peticion_registro("daniela_dos", "DANIELA@EJEMPLO.COM", CONTRASENA),
+            )
+            .await;
+
+            assert_eq!(estado, StatusCode::CONFLICT);
+            assert!(cuerpo.contains(r#""campo":"correo""#));
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn contrasena_corta_responde_400_e_indica_el_campo() {
+            let contexto = contexto_prueba();
+            let (estado, cuerpo) = enviar(
+                contexto.app,
+                peticion_registro("daniela", "daniela@ejemplo.com", "corta"),
+            )
+            .await;
+
+            assert_eq!(estado, StatusCode::BAD_REQUEST);
+            assert!(cuerpo.contains(r#""campo":"contrasena""#));
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn correo_mal_formado_responde_400_e_indica_el_campo() {
+            let contexto = contexto_prueba();
+            let (estado, cuerpo) = enviar(
+                contexto.app,
+                peticion_registro("daniela", "no-es-un-correo", CONTRASENA),
+            )
+            .await;
+
+            assert_eq!(estado, StatusCode::BAD_REQUEST);
+            assert!(cuerpo.contains(r#""campo":"correo""#));
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn inicio_de_sesion_incorrecto_usa_el_mismo_mensaje_exista_o_no_el_usuario() {
+            let contexto = contexto_prueba();
+            registrar_usuario(&contexto.app).await;
+
+            let (estado_usuario_existente, cuerpo_usuario_existente) = enviar(
+                contexto.app.clone(),
+                peticion_inicio_sesion("daniela@ejemplo.com", "incorrecta123"),
+            )
+            .await;
+            let (estado_usuario_inexistente, cuerpo_usuario_inexistente) = enviar(
+                contexto.app,
+                peticion_inicio_sesion("nadie@ejemplo.com", "incorrecta123"),
+            )
+            .await;
+
+            assert_eq!(estado_usuario_existente, StatusCode::UNAUTHORIZED);
+            assert_eq!(estado_usuario_inexistente, StatusCode::UNAUTHORIZED);
+            assert_eq!(cuerpo_usuario_existente, cuerpo_usuario_inexistente);
+            assert!(cuerpo_usuario_existente.contains("Correo o contraseña incorrectos."));
+            comprobar_que_no_expone_contrasena(&cuerpo_usuario_existente);
+        }
+
+        #[tokio::test]
+        async fn inicio_de_sesion_valido_no_devuelve_la_contrasena() {
+            let contexto = contexto_prueba();
+            registrar_usuario(&contexto.app).await;
+
+            let (estado, cuerpo) = enviar(
+                contexto.app,
+                peticion_inicio_sesion("DANIELA@EJEMPLO.COM", CONTRASENA),
+            )
+            .await;
+
+            assert_eq!(estado, StatusCode::OK);
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn perfil_con_token_valido_responde_200_sin_devolver_la_contrasena() {
+            let contexto = contexto_prueba();
+            registrar_usuario(&contexto.app).await;
+            let token = contexto
+                .tokens
+                .emitir("usuario-1", AHORA)
+                .expect("debe emitir un token de prueba")
+                .token;
+            let peticion = Request::builder()
+                .method("GET")
+                .uri("/usuarios/yo")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap();
+
+            let (estado, cuerpo) = enviar(contexto.app, peticion).await;
+
+            assert_eq!(estado, StatusCode::OK);
+            assert!(cuerpo.contains(r#""nombre_visible":"Daniela""#));
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn perfil_sin_token_responde_401() {
+            let contexto = contexto_prueba();
+            let peticion = Request::builder()
+                .method("GET")
+                .uri("/usuarios/yo")
+                .body(Body::empty())
+                .unwrap();
+
+            let (estado, cuerpo) = enviar(contexto.app, peticion).await;
+
+            assert_eq!(estado, StatusCode::UNAUTHORIZED);
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn perfil_con_token_alterado_responde_401() {
+            let contexto = contexto_prueba();
+            let peticion = Request::builder()
+                .method("GET")
+                .uri("/usuarios/yo")
+                .header(AUTHORIZATION, "Bearer token-alterado")
+                .body(Body::empty())
+                .unwrap();
+
+            let (estado, cuerpo) = enviar(contexto.app, peticion).await;
+
+            assert_eq!(estado, StatusCode::UNAUTHORIZED);
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn perfil_con_token_vencido_responde_401() {
+            let contexto = contexto_prueba();
+            let token = contexto
+                .tokens
+                .emitir("usuario-1", "2026-11-07T14:00:00Z")
+                .expect("debe emitir un token de prueba")
+                .token;
+            let peticion = Request::builder()
+                .method("GET")
+                .uri("/usuarios/yo")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap();
+
+            let (estado, cuerpo) = enviar(contexto.app, peticion).await;
+
+            assert_eq!(estado, StatusCode::UNAUTHORIZED);
+            comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+    }
+
     /// Construye la petición JSON utilizada para
     /// registrar a Daniela durante las pruebas.
     fn peticion_registro() -> Request<Body> {

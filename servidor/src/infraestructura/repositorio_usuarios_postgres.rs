@@ -228,7 +228,15 @@ mod tests {
             .expect("no se pudo buscar")
             .expect("debería existir");
 
-        assert_eq!(encontrado, usuario);
+        assert_eq!(encontrado.id(), usuario.id());
+        assert_eq!(encontrado.nombre_usuario(), usuario.nombre_usuario());
+        assert_eq!(encontrado.nombre_visible(), usuario.nombre_visible());
+        assert_eq!(encontrado.correo(), usuario.correo());
+        assert_eq!(encontrado.hash_contrasena(), usuario.hash_contrasena());
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc3339(encontrado.fecha_alta()).unwrap(),
+            chrono::DateTime::parse_from_rfc3339(usuario.fecha_alta()).unwrap()
+        );
     }
 
     #[tokio::test]
