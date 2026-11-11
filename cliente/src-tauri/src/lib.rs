@@ -1,9 +1,10 @@
+mod adaptadores;
 mod commands;
 mod composicion;
 
 use tauri::Manager;
 
-use composicion::Servicios;
+use composicion::{Servicios, ServiciosSesion};
 
 /// Punto de entrada de la aplicación Tauri: configura y abre la ventana
 /// principal definida en `tauri.conf.json`.
@@ -30,6 +31,10 @@ pub fn run() {
             commands::cambio::obtener_moneda_base,
             commands::cambio::cambiar_moneda_base,
             commands::cambio::consultar_patrimonio,
+            commands::sesion::registrar_usuario,
+            commands::sesion::iniciar_sesion,
+            commands::sesion::cerrar_sesion,
+            commands::sesion::estado_sesion,
         ])
         .setup(|app| {
             // Logs en consola solo en desarrollo (`npm run tauri dev`).
@@ -46,6 +51,7 @@ pub fn run() {
             // tauri.conf.json.
             let directorio_datos = app.path().app_data_dir()?;
             app.manage(Servicios::abrir(&directorio_datos)?);
+            app.manage(ServiciosSesion::desde_entorno());
 
             Ok(())
         })
