@@ -1,13 +1,9 @@
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::dominio::Usuario;
+use crate::dominio::{EstadoMiembroGrupo, GastoGrupo, Grupo, MiembroGrupo, Usuario};
 
 /// Error común del repositorio de usuarios.
-///
-/// Los duplicados se distinguen aquí porque RegistrarUsuario
-/// debe poder traducirlos posteriormente a un HTTP 409 indicando
-/// exactamente qué campo produjo el conflicto.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ErrorRepositorioUsuarios {
     #[error("El nombre de usuario ya está registrado.")]
@@ -21,9 +17,6 @@ pub enum ErrorRepositorioUsuarios {
 }
 
 /// Puerto de persistencia de usuarios.
-///
-/// La aplicación solamente conoce este contrato.
-/// Seijas implementará posteriormente este trait con Postgres/sqlx.
 #[async_trait]
 pub trait RepositorioUsuarios: Send + Sync {
     /// Busca un usuario por su identificador.
@@ -45,11 +38,6 @@ pub trait RepositorioUsuarios: Send + Sync {
     ) -> Result<Option<Usuario>, ErrorRepositorioUsuarios>;
 
     /// Guarda un usuario nuevo.
-    ///
-    /// Además de las comprobaciones realizadas previamente por
-    /// RegistrarUsuario, la implementación real debe traducir
-    /// las restricciones UNIQUE de Postgres a los errores
-    /// NombreUsuarioDuplicado o CorreoDuplicado.
     async fn guardar(&self, usuario: &Usuario) -> Result<(), ErrorRepositorioUsuarios>;
 }
 
@@ -63,9 +51,6 @@ pub enum ErrorHasher {
 }
 
 /// Puerto encargado de proteger y verificar contraseñas.
-///
-/// Rojas implementará este contrato utilizando Argon2.
-/// La aplicación nunca conoce Argon2 directamente.
 pub trait HasherContrasenas: Send + Sync {
     /// Produce un hash no recuperable de la contraseña.
     fn hashear(&self, contrasena: &str) -> Result<String, ErrorHasher>;
@@ -109,10 +94,6 @@ pub enum ErrorToken {
 }
 
 /// Puerto para emitir y verificar claves de acceso temporales.
-///
-/// Rojas implementará este contrato con JWT.
-/// El secreto y la vigencia pertenecen al adaptador y deberán
-/// provenir de variables de entorno.
 pub trait EmisorTokens: Send + Sync {
     /// Emite un token para un usuario.
     ///
@@ -136,4 +117,124 @@ pub trait Reloj: Send + Sync {
 /// Evita que RegistrarUsuario dependa directamente de UUID.
 pub trait GeneradorIds: Send + Sync {
     fn generar(&self) -> String;
+}
+
+/// Errores del repositorio de grupos.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorRepositorioGrupos {
+    #[error("El grupo ya existe.")]
+    GrupoDuplicado,
+
+    #[error("Ocurrió un error interno al acceder a los grupos.")]
+    Interno,
+}
+
+/// Persistencia de grupos compartidos.
+#[async_trait]
+pub trait RepositorioGrupos: Send + Sync {
+    /// Guarda un grupo nuevo.
+    async fn crear(&self, grupo: &Grupo) -> Result<(), ErrorRepositorioGrupos>;
+
+    /// Busca un grupo por su identificador.
+    async fn buscar_por_id(&self, grupo_id: &str) -> Result<Option<Grupo>, ErrorRepositorioGrupos>;
+}
+
+/// Errores del repositorio de miembros e invitaciones.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorRepositorioMiembros {
+    #[error("El usuario ya pertenece al grupo o ya tiene una invitación.")]
+    RelacionDuplicada,
+
+    #[error("No se encontró la relación del usuario con el grupo.")]
+    MiembroNoEncontrado,
+
+    #[error("La invitación al grupo ya fue respondida.")]
+    InvitacionYaRespondida,
+
+    #[error("Ocurrió un error interno al acceder a los miembros del grupo.")]
+    Interno,
+}
+
+/// Persistencia de miembros e invitaciones de grupo.
+///
+/// `es_miembro_aceptado` solo devuelve true para Aceptado.
+#[async_trait]
+pub trait RepositorioMiembros: Send + Sync {
+    /// Crea la relación inicial entre usuario y grupo.
+    ///
+    /// Puede representar:
+    /// - al creador ya Aceptado;
+    /// - una invitación Pendiente.
+    async fn crear(&self, miembro: &MiembroGrupo) -> Result<(), ErrorRepositorioMiembros>;
+
+    /// Obtiene la relación concreta de un usuario con un grupo.
+    async fn buscar(
+        &self,
+        grupo_id: &str,
+        usuario_id: &str,
+    ) -> Result<Option<MiembroGrupo>, ErrorRepositorioMiembros>;
+
+    /// Lista todas las relaciones asociadas a un grupo.
+    async fn listar_por_grupo(
+        &self,
+        grupo_id: &str,
+    ) -> Result<Vec<MiembroGrupo>, ErrorRepositorioMiembros>;
+
+    /// Lista grupos aceptados, pendientes o rechazados
+    /// relacionados con un usuario.
+    ///
+    /// El caso de uso decidirá cuáles mostrar.
+    async fn listar_por_usuario(
+        &self,
+        usuario_id: &str,
+    ) -> Result<Vec<MiembroGrupo>, ErrorRepositorioMiembros>;
+
+    /// Cambia una invitación pendiente a Aceptado o Rechazado.
+    ///
+    /// No debe permitir responder nuevamente una invitación
+    /// que ya dejó de estar Pendiente.
+    async fn actualizar_estado(
+        &self,
+        grupo_id: &str,
+        usuario_id: &str,
+        estado: EstadoMiembroGrupo,
+    ) -> Result<(), ErrorRepositorioMiembros>;
+
+    /// Comprueba autorización de miembro.
+    ///
+    /// Debe devolver false para:
+    /// - usuario ajeno;
+    /// - invitación Pendiente;
+    /// - invitación Rechazada.
+    async fn es_miembro_aceptado(
+        &self,
+        grupo_id: &str,
+        usuario_id: &str,
+    ) -> Result<bool, ErrorRepositorioMiembros>;
+}
+
+/// Errores del repositorio de gastos compartidos.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorRepositorioGastos {
+    #[error("El gasto ya existe.")]
+    GastoDuplicado,
+
+    #[error("Ocurrió un error interno al acceder a los gastos.")]
+    Interno,
+}
+
+/// Persistencia de gastos de grupo.
+///
+/// `GastoGrupo` ya contiene las partes definitivas calculadas
+/// por el servidor mediante el crate `division`.
+#[async_trait]
+pub trait RepositorioGastos: Send + Sync {
+    /// Guarda un gasto y sus partes.
+    async fn crear(&self, gasto: &GastoGrupo) -> Result<(), ErrorRepositorioGastos>;
+
+    /// Devuelve todos los gastos asociados al grupo.
+    async fn listar_por_grupo(
+        &self,
+        grupo_id: &str,
+    ) -> Result<Vec<GastoGrupo>, ErrorRepositorioGastos>;
 }

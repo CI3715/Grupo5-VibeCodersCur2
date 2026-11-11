@@ -10,6 +10,10 @@ serde = { version = "1.0.229", features = ["derive"] }
 tokio = { version = "1.53.2", features = ["full"] }
 infraestructura = { path = "../crates/infraestructura" }
 thiserror.workspace = true
+# Decimal exacto para los montos compartidos.
+rust_decimal.workspace = true
+# Algoritmo compartido de división y balances.
+division = { path = "../crates/division" }
 # Permite definir puertos asíncronos implementables por sqlx/Postgres.
 async-trait = "0.1"
 # RepositorioUsuariosPostgres (docs/adr/0002-base-de-datos-del-servidor.md).
