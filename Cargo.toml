@@ -6,12 +6,14 @@
 # red, interfaz o framework (RNF-13).
 #
 # El servidor es un miembro aparte: no depende de los crates de la app.
+# `division` lo comparten servidor y app; solo depende de rust_decimal.
 [workspace]
 resolver = "3"
 members = [
     "crates/dominio",
     "crates/aplicacion",
     "crates/infraestructura",
+    "crates/division",
     "cliente/src-tauri",
     "servidor",
 ]

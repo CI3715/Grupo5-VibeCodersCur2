@@ -1,0 +1,18 @@
+[package]
+name = "division"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Solo rust_decimal: lo usan el servidor y la app
+[dependencies]
+rust_decimal.workspace = true
+
+[dev-dependencies]
+proptest = "1.12"
+rust_decimal_macros = "1.40"
+
+# RNF-08: sin coma flotante en calculos de dinero
+[lints.clippy]
+float_arithmetic = "deny"
