@@ -16,13 +16,23 @@ async-trait = "0.1"
 # Consultas verificadas en tiempo de ejecución (sqlx::query/query_as), no las
 # macros query!/query_as!: así el workspace compila sin necesitar Postgres
 # disponible en el momento de compilar.
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "migrate"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "migrate", "rust_decimal"] }
 # HasherArgon2 ("std" da OsRng para la sal)
 argon2 = { version = "0.5", features = ["std"] }
 # EmisorTokensJwt (rust_crypto: backend en Rust puro)
 jsonwebtoken = { version = "11.1", default-features = false, features = ["rust_crypto"] }
+# Dinero en los repositorios de grupos/gastos (NUMERIC en Postgres, nunca REAL/FLOAT).
+rust_decimal.workspace = true
+# Reutiliza TipoRegla/Parte en los puertos de gastos: misma regla de reparto
+# que ya valida y calcula crates/division (Rojas).
+division = { path = "../crates/division" }
 
 [dev-dependencies]
 # Permite ejecutar el Router de Axum directamente en pruebas,
 # sin levantar un servidor TCP real.
 tower = { version = "0.5", features = ["util"] }
+# Las pruebas contra Postgres real comparten una sola base (ver
+# docker-compose.yml) y limpian las tablas al empezar: #[serial] evita que
+# dos pruebas se trunquen la tabla una a la otra al correr en paralelo.
+serial_test = "3"
+rust_decimal_macros = "1.40"

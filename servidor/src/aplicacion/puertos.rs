@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use rust_decimal::Decimal;
 use thiserror::Error;
 
 use crate::dominio::Usuario;
@@ -136,4 +137,247 @@ pub trait Reloj: Send + Sync {
 /// Evita que RegistrarUsuario dependa directamente de UUID.
 pub trait GeneradorIds: Send + Sync {
     fn generar(&self) -> String;
+}
+
+// ============================================================================
+// PROVISIONAL — Entrega 6 (amistades, grupos, miembros, gastos).
+//
+// Jose (amistades) y Daniela (grupos/miembros/gastos) todavía no habían
+// subido sus casos de uso cuando Seijas necesitó estos puertos para escribir
+// y probar los repositorios de Postgres. Estas firmas son un punto de
+// partida razonable, no un contrato cerrado: si tu caso de uso necesita otra
+// forma, ajústala aquí y en el `infraestructura/*_postgres.rs` correspondiente
+// (nada más del proyecto depende todavía de estos traits).
+// ============================================================================
+
+/// Estado de una solicitud de amistad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EstadoAmistad {
+    Pendiente,
+    Aceptada,
+    Rechazada,
+    Eliminada,
+}
+
+/// Una amistad (o solicitud) entre dos usuarios.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Amistad {
+    pub id: String,
+    pub emisor_id: String,
+    pub destinatario_id: String,
+    pub estado: EstadoAmistad,
+    pub fecha_alta: String,
+    pub fecha_actualizacion: String,
+}
+
+/// Error común del repositorio de amistades.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorRepositorioAmistades {
+    #[error("Ya existe una invitación pendiente entre estos usuarios.")]
+    InvitacionPendienteDuplicada,
+
+    #[error("Ya son amigos.")]
+    YaSonAmigos,
+
+    #[error("Ocurrió un error interno al acceder a las amistades.")]
+    Interno,
+}
+
+/// Puerto de persistencia de amistades. PROVISIONAL: ver nota arriba — es
+/// Jose quien debería confirmar o ajustar esta firma.
+#[async_trait]
+pub trait RepositorioAmistades: Send + Sync {
+    /// Guarda una invitación nueva (estado Pendiente). El id y las fechas
+    /// ya vienen generados por el caso de uso, igual que en
+    /// `RepositorioUsuarios::guardar`.
+    async fn crear(&self, amistad: &Amistad) -> Result<(), ErrorRepositorioAmistades>;
+
+    /// Cambia el estado de una amistad existente (aceptar, rechazar o
+    /// eliminar). Eliminar nunca afecta grupos ni gastos.
+    async fn actualizar_estado(
+        &self,
+        id: &str,
+        estado: EstadoAmistad,
+    ) -> Result<(), ErrorRepositorioAmistades>;
+
+    async fn buscar_por_id(&self, id: &str) -> Result<Option<Amistad>, ErrorRepositorioAmistades>;
+
+    /// Todas las amistades (en cualquier estado) donde participa `usuario_id`.
+    async fn listar_por_usuario(
+        &self,
+        usuario_id: &str,
+    ) -> Result<Vec<Amistad>, ErrorRepositorioAmistades>;
+
+    /// `true` si existe una amistad aceptada entre ambos usuarios.
+    async fn son_amigos(
+        &self,
+        usuario_a: &str,
+        usuario_b: &str,
+    ) -> Result<bool, ErrorRepositorioAmistades>;
+}
+
+/// Un grupo de gastos compartidos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grupo {
+    pub id: String,
+    pub nombre: String,
+    pub descripcion: Option<String>,
+    pub moneda: String,
+    /// Texto libre: fecha o nombre de la actividad del grupo (ej. "Viaje a
+    /// Mérida, marzo"). El enunciado dice "fecha o actividad" sin precisar
+    /// el formato — Daniela puede acotarlo si su caso de uso necesita otra
+    /// cosa (una fecha real, por ejemplo).
+    pub fecha_actividad: Option<String>,
+    pub creador_id: String,
+    pub fecha_alta: String,
+}
+
+/// Error común del repositorio de grupos.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorRepositorioGrupos {
+    #[error("Ocurrió un error interno al acceder a los grupos.")]
+    Interno,
+}
+
+/// Puerto de persistencia de grupos. PROVISIONAL: ver nota arriba — es
+/// Daniela quien debería confirmar o ajustar esta firma.
+#[async_trait]
+pub trait RepositorioGrupos: Send + Sync {
+    async fn crear(&self, grupo: &Grupo) -> Result<(), ErrorRepositorioGrupos>;
+
+    async fn buscar_por_id(&self, id: &str) -> Result<Option<Grupo>, ErrorRepositorioGrupos>;
+
+    /// Grupos donde `usuario_id` es miembro aceptado (no incluye
+    /// invitaciones pendientes).
+    async fn listar_por_miembro(
+        &self,
+        usuario_id: &str,
+    ) -> Result<Vec<Grupo>, ErrorRepositorioGrupos>;
+}
+
+/// Rol de un miembro dentro de un grupo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RolMiembro {
+    Administrador,
+    Miembro,
+}
+
+/// Estado de la invitación de un miembro a un grupo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EstadoMiembro {
+    Invitado,
+    Aceptado,
+    Rechazado,
+}
+
+/// La relación entre un usuario y un grupo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Miembro {
+    pub grupo_id: String,
+    pub usuario_id: String,
+    pub rol: RolMiembro,
+    pub estado: EstadoMiembro,
+    pub fecha_alta: String,
+    pub fecha_actualizacion: String,
+}
+
+/// Error común del repositorio de miembros.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorRepositorioMiembros {
+    #[error("El usuario ya es miembro de este grupo.")]
+    YaEsMiembro,
+
+    #[error("Ocurrió un error interno al acceder a los miembros.")]
+    Interno,
+}
+
+/// Puerto de persistencia de miembros de grupo. PROVISIONAL: ver nota
+/// arriba — es Daniela quien debería confirmar o ajustar esta firma,
+/// especialmente cómo la usa para el 404 a quien no es miembro.
+#[async_trait]
+pub trait RepositorioMiembros: Send + Sync {
+    async fn invitar(
+        &self,
+        grupo_id: &str,
+        usuario_id: &str,
+        rol: RolMiembro,
+    ) -> Result<(), ErrorRepositorioMiembros>;
+
+    async fn responder(
+        &self,
+        grupo_id: &str,
+        usuario_id: &str,
+        aceptar: bool,
+    ) -> Result<(), ErrorRepositorioMiembros>;
+
+    async fn listar_por_grupo(
+        &self,
+        grupo_id: &str,
+    ) -> Result<Vec<Miembro>, ErrorRepositorioMiembros>;
+
+    /// `true` solo si `usuario_id` está en estado Aceptado para `grupo_id`.
+    /// Un invitado pendiente o rechazado cuenta como `false` — así Daniela
+    /// puede usar esto directamente para el 404 de no-miembro.
+    async fn es_miembro_aceptado(
+        &self,
+        grupo_id: &str,
+        usuario_id: &str,
+    ) -> Result<bool, ErrorRepositorioMiembros>;
+}
+
+/// Un gasto registrado en un grupo, con la regla de reparto usada.
+///
+/// `tipo_regla` reutiliza `division::TipoRegla` (ver crates/division, de
+/// Rojas) para no duplicar ese enum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GastoGrupo {
+    pub id: String,
+    pub grupo_id: String,
+    pub autor_id: String,
+    pub concepto: String,
+    pub monto: Decimal,
+    pub fecha: String,
+    pub pagador_id: String,
+    pub tipo_regla: division::TipoRegla,
+    pub fecha_alta: String,
+}
+
+/// La parte de un gasto que le corresponde a un participante.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParteGasto {
+    pub usuario_id: String,
+    /// Porcentaje o monto indicado al crear el gasto (vacío en partes iguales).
+    pub valor_indicado: Option<Decimal>,
+    pub monto_final: Decimal,
+    pub con_residuo: bool,
+}
+
+/// Error común del repositorio de gastos.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorRepositorioGastos {
+    #[error("Ocurrió un error interno al acceder a los gastos.")]
+    Interno,
+}
+
+/// Puerto de persistencia de gastos de grupo. PROVISIONAL: ver nota
+/// arriba — es Daniela quien debería confirmar o ajustar esta firma.
+#[async_trait]
+pub trait RepositorioGastos: Send + Sync {
+    /// Guarda el gasto y todas sus partes en una sola transacción: si falla
+    /// una parte, no debe quedar el gasto guardado a medias.
+    async fn registrar(
+        &self,
+        gasto: &GastoGrupo,
+        partes: &[ParteGasto],
+    ) -> Result<(), ErrorRepositorioGastos>;
+
+    async fn buscar_por_id(
+        &self,
+        id: &str,
+    ) -> Result<Option<(GastoGrupo, Vec<ParteGasto>)>, ErrorRepositorioGastos>;
+
+    async fn listar_por_grupo(
+        &self,
+        grupo_id: &str,
+    ) -> Result<Vec<GastoGrupo>, ErrorRepositorioGastos>;
 }
