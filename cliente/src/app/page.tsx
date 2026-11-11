@@ -9,6 +9,13 @@ import {
   Cuenta, 
   Subtotal 
 } from '../services/pingService';
+
+import { 
+  estadoSesion, 
+  cerrarSesion, 
+  DatosUsuario 
+} from '../services/authService';
+
 import Link from 'next/link';
 
 import type { TipoMovimiento } from '../services/movimientosService';
@@ -25,6 +32,11 @@ export default function Home() {
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
   
   const [menuAbierto, setMenuAbierto] = useState(false);
+
+  // Estados de autenticación y sesión
+  const [sesionActiva, setSesionActiva] = useState(false);
+  const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
+  const [sesionVencida, setSesionVencida] = useState(false);
 
   // Estados de modales y vistas
   const [cuentaSeleccionada, setCuentaSeleccionada] = useState<Cuenta | null>(null);
@@ -66,9 +78,10 @@ export default function Home() {
     setCargando(true);
     setErrorGeneral(null);
     try {
-      const [listaMonedas, respuestaCuentas] = await Promise.all([
+      const [listaMonedas, respuestaCuentas, estadoSesionActual] = await Promise.all([
         obtenerMonedas(),
-        obtenerCuentas()
+        obtenerCuentas(),
+        estadoSesion()
       ]);
 
       setMonedas(listaMonedas);
@@ -77,6 +90,11 @@ export default function Home() {
       }
       setCuentas(respuestaCuentas.cuentas);
       setSubtotales(respuestaCuentas.subtotales);
+
+      // Cargar estado de sesión
+      setSesionActiva(estadoSesionActual.activa);
+      setUsuario(estadoSesionActual.usuario);
+      setSesionVencida(estadoSesionActual.vencida);
     } catch (err: any) {
       setErrorGeneral('No se pudo cargar la información de las cuentas.');
     } finally {
@@ -134,11 +152,18 @@ export default function Home() {
   };
 
   return (
-    <main className="h-screen bg-slate-100 text-slate-800 p-6 md:p-10 flex flex-col items-center overflow-hidden">
-      <div className="max-w-2xl w-full h-full flex flex-col">
+    <main className="min-h-screen bg-slate-100 text-slate-800 p-6 md:p-10 flex flex-col items-center">
+      <div className="max-w-2xl w-full flex flex-col">
         
+        {/* Banner de Sesión Vencida */}
+        {sesionVencida && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm mb-3 text-center font-medium shrink-0">
+             Tu sesión venció, inicia sesión de nuevo.
+          </div>
+        )}
+
         {/* Encabezado Principal con Menú Hamburguesa interactivo*/}
-        <div className="flex justify-between items-center mb-4 shrink-0">
+        <div className="flex flex-wrap justify-between items-center mb-6 gap-4 shrink-0">
           <div className="flex items-center gap-3 relative">
             
             {/* Menú Hamburguesa*/}
@@ -151,9 +176,9 @@ export default function Home() {
                 ☰
               </button>
 
-              {/* El menú se muestra u oculta segun el estado menuAbierto */}
+              {/* El menú se muestra u oculta según el estado menuAbierto */}
               {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                <div className="absolute left-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
                   <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
                     Mis Cuentas
                   </div>
@@ -165,12 +190,51 @@ export default function Home() {
                     Patrimonio
                   </Link>
                   <Link
-	            href="/tasas"
-	            onClick={() => setMenuAbierto(false)}
-	            className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-	          >
-	           Tasas
-	        </Link>
+                    href="/tasas"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Tasas
+                  </Link>
+
+                  <div className="border-t border-slate-100 my-1"></div>
+
+                  {/* Opciones de Autenticación Condicionales */}
+                  {!sesionActiva ? (
+                    <>
+                      <Link
+                        href="/login"
+                        onClick={() => setMenuAbierto(false)}
+                        className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
+                      >
+                        Iniciar Sesión
+                      </Link>
+                    </>
+                  ) : (
+                    <div>
+                      {/* Nombre del usuario logueado en el menu desplegable */}
+			<Link
+			  href="/perfil"
+			  onClick={() => setMenuAbierto(false)}
+			  className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-slate-50/50 border-b border-slate-100 hover:bg-slate-100 transition truncate"
+			>
+			  {usuario?.nombre_visible}
+			</Link>
+
+                      {/* Botón para cerrar sesión */}
+                      <button
+                        onClick={async () => {
+                          await cerrarSesion();
+                          setSesionActiva(false);
+                          setUsuario(null);
+                          setMenuAbierto(false);
+                        }}
+                        className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                      >
+                        Cerrar Sesión
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -215,11 +279,11 @@ export default function Home() {
 
         {/* Contenido Principal */}
         {cargando ? (
-          <div className="flex-1 flex items-center justify-center text-center text-slate-400 text-lg animate-pulse">
+          <div className="flex-1 flex items-center justify-center text-center text-slate-400 text-lg animate-pulse py-20">
             Cargando cuentas...
           </div>
         ) : cuentas.length === 0 ? (
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-12 text-center flex flex-col items-center justify-center space-y-4 shadow-sm my-auto flex-1">
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-12 text-center flex flex-col items-center justify-center space-y-4 shadow-sm my-auto">
             <div className="w-14 h-14 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 text-xl mb-1">
               📂
             </div>
@@ -231,10 +295,10 @@ export default function Home() {
             </div>
           </div>
         ) : (
-          <div className="flex flex-col h-full overflow-hidden space-y-4 pb-4">
+          <div className="flex flex-col space-y-4 pb-6">
             
-            {/* Lista de cuentas */}
-            <div className="overflow-y-auto pr-2 space-y-4 flex-1">
+            {/* Lista de cuentas con scroll vertical independiente */}
+            <div className="max-h-[45vh] overflow-y-auto pr-2 space-y-4">
               {cuentas.map((cta, index) => {
                 const monObj = monedas.find((m) => m.codigo === cta.moneda);
                 const simbolo = monObj ? monObj.simbolo : cta.moneda;
@@ -245,7 +309,7 @@ export default function Home() {
                   <div 
                     key={cta.id || index} 
                     onClick={() => setCuentaSeleccionada(cta)}
-                    className={`bg-white border border-slate-200/80 ${bordeHoverClase} rounded-2xl p-5 shadow-sm relative overflow-hidden flex flex-col justify-between shrink-0 cursor-pointer transition hover:shadow-md`}
+                    className={`bg-white border border-slate-200/80 ${bordeHoverClase} rounded-2xl p-5 shadow-sm relative overflow-hidden flex flex-col justify-between cursor-pointer transition hover:shadow-md`}
                   >
                     <div className={`absolute left-0 top-0 bottom-0 w-2 ${colorClase}`} />
 
@@ -282,7 +346,7 @@ export default function Home() {
             </div>
 
             {/* Resumen Global de Subtotales */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm shrink-0">
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm mt-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-3">
                 Resumen Global de Subtotales por Moneda
               </h3>
