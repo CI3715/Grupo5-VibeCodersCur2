@@ -166,6 +166,8 @@ impl RepositorioUsuarios for RepositorioUsuariosPostgres {
 /// Docker levantado.
 #[cfg(test)]
 mod tests {
+    use serial_test::serial;
+
     use super::*;
 
     async fn conectar_o_saltar() -> Option<RepositorioUsuariosPostgres> {
@@ -186,11 +188,13 @@ mod tests {
             .expect("no se pudo conectar ni migrar Postgres");
 
         // Cada prueba corre contra su propia tabla vacía: las filas de
-        // pruebas anteriores no deben interferir. No hay TRUNCATE porque
-        // los eventos... perdón, los usuarios de este servidor sí se
-        // pueden borrar entre corridas de prueba (no es el libro de
-        // eventos local de la app).
-        sqlx::query("TRUNCATE TABLE usuarios")
+        // pruebas anteriores no deben interferir. CASCADE porque, desde la
+        // Entrega 6, amistades/grupos/miembros_grupo/gastos_grupo/
+        // partes_gasto tienen claves foráneas hacia usuarios — sin CASCADE
+        // el TRUNCATE fallaría si otra prueba dejó filas ahí. #[serial] en
+        // cada prueba evita que dos pruebas se trunquen la tabla una a la
+        // otra mientras corren en paralelo.
+        sqlx::query("TRUNCATE TABLE usuarios CASCADE")
             .execute(&repositorio.pool)
             .await
             .expect("no se pudo limpiar la tabla usuarios antes de la prueba");
@@ -211,6 +215,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn guardar_y_buscar_por_id_devuelve_el_mismo_usuario() {
         let Some(repositorio) = conectar_o_saltar().await else {
             return;
@@ -240,6 +245,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn buscar_por_correo_ignora_mayusculas() {
         let Some(repositorio) = conectar_o_saltar().await else {
             return;
@@ -259,6 +265,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn guardar_nombre_de_usuario_repetido_devuelve_el_error_correcto() {
         let Some(repositorio) = conectar_o_saltar().await else {
             return;
@@ -277,6 +284,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn guardar_correo_repetido_en_otras_mayusculas_devuelve_el_error_correcto() {
         let Some(repositorio) = conectar_o_saltar().await else {
             return;
@@ -295,6 +303,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial]
     async fn buscar_por_id_que_no_existe_devuelve_none() {
         let Some(repositorio) = conectar_o_saltar().await else {
             return;
