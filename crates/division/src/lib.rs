@@ -1,4 +1,4 @@
-//! Division exacta de gastos de grupo (Entrega 6, seccion 2.4).
+//! Division exacta de gastos de grupo y balances.
 //! Compartido por el servidor y la app.
 //!
 //! ```
@@ -17,8 +17,10 @@
 //! assert!(partes[0].con_residuo);
 //! ```
 
+mod balance;
 mod dividir;
 mod error;
 
+pub use balance::{Balance, GastoDividido, calcular_balances};
 pub use dividir::{Parte, Participante, Regla, TipoRegla, dividir};
 pub use error::ErrorDivision;
