@@ -164,10 +164,14 @@ export default function PantallaTasas() {
                     </Link>
                   ) : (
                     <div>
-                      {/* Nombre del usuario logueado */}
-                      <div className="px-4 py-2.5 text-sm font-semibold text-blue-600 bg-slate-50/50 border-b border-slate-100">
-                        {usuario?.nombre_visible}
-                      </div>
+                      {/* Nombre del usuario logueado en el menú desplegable */}
+			<Link
+			  href="/perfil"
+			  onClick={() => setMenuAbierto(false)}
+			  className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-slate-50/50 border-b border-slate-100 hover:bg-slate-100 transition truncate"
+			>
+			  {usuario?.nombre_visible}
+			</Link>
 
                       {/* Botón para cerrar sesión */}
                       <button
