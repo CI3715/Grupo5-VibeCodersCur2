@@ -35,6 +35,18 @@ pub fn run() {
             commands::sesion::iniciar_sesion,
             commands::sesion::cerrar_sesion,
             commands::sesion::estado_sesion,
+            commands::social::buscar_usuario,
+            commands::social::invitar_amigo,
+            commands::social::responder_amistad,
+            commands::social::listar_amistades,
+            commands::social::eliminar_amistad,
+            commands::social::crear_grupo,
+            commands::social::listar_grupos,
+            commands::social::invitar_a_grupo,
+            commands::social::responder_invitacion_grupo,
+            commands::social::registrar_gasto_grupo,
+            commands::social::ver_grupo,
+            commands::social::previsualizar_division,
         ])
         .setup(|app| {
             // Logs en consola solo en desarrollo (`npm run tauri dev`).

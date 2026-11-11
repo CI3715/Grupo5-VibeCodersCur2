@@ -3,7 +3,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::puertos::{
-    ClienteSocial, ErrorClienteSocial, SesionEmitida, SolicitudRegistroUsuario, UsuarioSocial,
+    ClienteSocial, ErrorClienteSocial, PeticionSocial, SesionEmitida, SolicitudRegistroUsuario,
+    UsuarioSocial,
 };
 
 /// Servidor social en memoria para probar los casos de uso de sesión.
@@ -14,6 +15,8 @@ pub struct ClienteSocialFalso {
     vence_en: String,
     sin_conexion: AtomicBool,
     tokens_invalidos: AtomicBool,
+    respuesta_social: Mutex<Result<String, ErrorClienteSocial>>,
+    ultima_peticion: Mutex<Option<(String, PeticionSocial)>>,
 }
 
 impl ClienteSocialFalso {
@@ -24,7 +27,19 @@ impl ClienteSocialFalso {
             vence_en: vence_en.into(),
             sin_conexion: AtomicBool::new(false),
             tokens_invalidos: AtomicBool::new(false),
+            respuesta_social: Mutex::new(Ok("null".to_string())),
+            ultima_peticion: Mutex::new(None),
         }
+    }
+
+    /// Lo que responderán las rutas protegidas (`llamar_autenticado`).
+    pub fn responder_social(&self, respuesta: Result<String, ErrorClienteSocial>) {
+        *self.respuesta_social.lock().unwrap() = respuesta;
+    }
+
+    /// Token y petición de la última llamada a una ruta protegida.
+    pub fn ultima_peticion(&self) -> Option<(String, PeticionSocial)> {
+        self.ultima_peticion.lock().unwrap().clone()
     }
 
     /// Simula el servidor apagado (o sin red).
@@ -148,6 +163,24 @@ impl ClienteSocialFalso {
     }
 }
 
+impl ClienteSocialFalso {
+    fn social(&self, token: &str, peticion: &PeticionSocial) -> Result<String, ErrorClienteSocial> {
+        if self.sin_conexion.load(Ordering::SeqCst) {
+            return Err(ErrorClienteSocial::SinConexion);
+        }
+        if self.tokens_invalidos.load(Ordering::SeqCst) {
+            return Err(Self::rechazo(
+                401,
+                "token_vencido",
+                "El token de acceso está vencido.",
+                None,
+            ));
+        }
+        *self.ultima_peticion.lock().unwrap() = Some((token.to_string(), peticion.clone()));
+        self.respuesta_social.lock().unwrap().clone()
+    }
+}
+
 impl ClienteSocial for ClienteSocialFalso {
     fn registrar_usuario(
         &self,
@@ -169,5 +202,13 @@ impl ClienteSocial for ClienteSocialFalso {
         token: &str,
     ) -> impl Future<Output = Result<UsuarioSocial, ErrorClienteSocial>> + Send {
         ready(self.perfil(token))
+    }
+
+    fn llamar_autenticado(
+        &self,
+        token: &str,
+        peticion: &PeticionSocial,
+    ) -> impl Future<Output = Result<String, ErrorClienteSocial>> + Send {
+        ready(self.social(token, peticion))
     }
 }

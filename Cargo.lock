@@ -741,11 +741,13 @@ name = "cliente_cuentas_claras"
 version = "0.1.0"
 dependencies = [
  "aplicacion",
+ "division",
  "dominio",
  "infraestructura",
  "keyring",
  "log",
  "reqwest",
+ "rust_decimal",
  "serde",
  "serde_json",
  "tauri",

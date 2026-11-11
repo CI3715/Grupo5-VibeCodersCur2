@@ -3,3 +3,4 @@ pub mod cuentas;
 pub mod movimientos;
 pub mod ping;
 pub mod sesion;
+pub mod social;

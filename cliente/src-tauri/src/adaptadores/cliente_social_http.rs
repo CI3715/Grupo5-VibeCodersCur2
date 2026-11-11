@@ -1,14 +1,15 @@
 //! Implementación real de `ClienteSocial`: habla con el servidor por HTTP.
 //!
-//! Es la única parte de la app que conoce las rutas del servidor. Solo envía
-//! datos del usuario (registro, credenciales y token), nunca datos financieros
-//! (INV-16).
+//! Es la única puerta de la app hacia el servidor. Solo envía datos del
+//! usuario y de lo compartido (amistades, grupos y gastos de grupo), nunca
+//! cuentas, movimientos, saldos ni tasas personales (INV-16).
 
 use std::env;
 use std::time::Duration;
 
 use aplicacion::puertos::{
-    ClienteSocial, ErrorClienteSocial, SesionEmitida, SolicitudRegistroUsuario, UsuarioSocial,
+    ClienteSocial, ErrorClienteSocial, MetodoHttp, PeticionSocial, SesionEmitida,
+    SolicitudRegistroUsuario, UsuarioSocial,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::Deserialize;
@@ -94,14 +95,24 @@ impl ClienteSocialHttp {
         &self,
         peticion: reqwest::RequestBuilder,
     ) -> Result<T, ErrorClienteSocial> {
+        let (estado, cuerpo) = self.enviar_crudo(peticion).await?;
+        serde_json::from_slice(&cuerpo).map_err(|_| {
+            ErrorClienteSocial::Inesperada(format!("respuesta {estado} con un cuerpo inválido"))
+        })
+    }
+
+    /// Envía la petición: una respuesta 2xx devuelve su cuerpo; una 4xx con el
+    /// formato único es `Rechazada`, y lo demás es `Inesperada`.
+    async fn enviar_crudo(
+        &self,
+        peticion: reqwest::RequestBuilder,
+    ) -> Result<(reqwest::StatusCode, Vec<u8>), ErrorClienteSocial> {
         let respuesta = peticion.send().await.map_err(error_de_red)?;
         let estado = respuesta.status();
         let cuerpo = respuesta.bytes().await.map_err(error_de_red)?;
 
         if estado.is_success() {
-            return serde_json::from_slice(&cuerpo).map_err(|_| {
-                ErrorClienteSocial::Inesperada(format!("respuesta {estado} con un cuerpo inválido"))
-            });
+            return Ok((estado, cuerpo.to_vec()));
         }
 
         match serde_json::from_slice::<CuerpoError>(&cuerpo) {
@@ -166,6 +177,38 @@ impl ClienteSocial for ClienteSocialHttp {
             .await
             .map(UsuarioSocial::from)
     }
+
+    async fn llamar_autenticado(
+        &self,
+        token: &str,
+        peticion: &PeticionSocial,
+    ) -> Result<String, ErrorClienteSocial> {
+        let url = self.url(&peticion.ruta);
+        let mut solicitud = match peticion.metodo {
+            MetodoHttp::Get => self.http.get(url),
+            MetodoHttp::Post => self.http.post(url),
+            MetodoHttp::Delete => self.http.delete(url),
+        }
+        .header(AUTHORIZATION, format!("Bearer {token}"));
+        if let Some(cuerpo) = &peticion.cuerpo {
+            solicitud = solicitud
+                .header(CONTENT_TYPE, "application/json")
+                .body(cuerpo.clone());
+        }
+
+        let (estado, cuerpo) = self.enviar_crudo(solicitud).await?;
+        if cuerpo.iter().all(u8::is_ascii_whitespace) {
+            return Ok("null".to_string());
+        }
+        let texto = String::from_utf8(cuerpo).map_err(|_| {
+            ErrorClienteSocial::Inesperada(format!("respuesta {estado} que no es texto"))
+        })?;
+        // Solo se acepta JSON: así la interfaz nunca recibe HTML de error ni basura.
+        serde_json::from_str::<serde_json::Value>(&texto).map_err(|_| {
+            ErrorClienteSocial::Inesperada(format!("respuesta {estado} con un cuerpo inválido"))
+        })?;
+        Ok(texto)
+    }
 }
 
 #[cfg(test)]
@@ -189,13 +232,41 @@ mod tests {
 
         thread::spawn(move || {
             let (mut conexion, _) = listener.accept().unwrap();
-            let mut buffer = [0; 4096];
-            let leidos = conexion.read(&mut buffer).unwrap_or(0);
-            let _ = enviar.send(String::from_utf8_lossy(&buffer[..leidos]).to_string());
+            let _ = enviar.send(leer_peticion(&mut conexion));
             conexion.write_all(respuesta.as_bytes()).unwrap();
         });
 
         (format!("http://{direccion}"), recibir)
+    }
+
+    /// Lee hasta tener los encabezados y el cuerpo completos (según
+    /// Content-Length): pueden llegar en varios paquetes TCP.
+    fn leer_peticion(conexion: &mut std::net::TcpStream) -> String {
+        const FIN_ENCABEZADOS: &str = "\r\n\r\n";
+        let mut datos = Vec::new();
+        let mut buffer = [0; 4096];
+        loop {
+            let leidos = conexion.read(&mut buffer).unwrap_or(0);
+            if leidos == 0 {
+                break;
+            }
+            datos.extend_from_slice(&buffer[..leidos]);
+            let texto = String::from_utf8_lossy(&datos);
+            if let Some(fin) = texto.find(FIN_ENCABEZADOS) {
+                let largo = texto[..fin]
+                    .lines()
+                    .find_map(|l| {
+                        l.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                if datos.len() >= fin + 4 + largo {
+                    break;
+                }
+            }
+        }
+        String::from_utf8_lossy(&datos).to_string()
     }
 
     fn esperar<F: std::future::Future>(futuro: F) -> F::Output {
@@ -302,6 +373,71 @@ mod tests {
         let error = esperar(ClienteSocialHttp::nuevo(&url).obtener_perfil("t")).unwrap_err();
 
         assert!(matches!(error, ErrorClienteSocial::Inesperada(_)));
+    }
+
+    #[test]
+    fn la_llamada_autenticada_manda_metodo_ruta_token_y_cuerpo() {
+        let (url, peticion) = servidor_falso("201 Created", r#"{"id":"g-1","nombre":"Viaje"}"#);
+
+        let cuerpo = esperar(ClienteSocialHttp::nuevo(&url).llamar_autenticado(
+            "abc.def.ghi",
+            &PeticionSocial {
+                metodo: MetodoHttp::Post,
+                ruta: "/grupos".to_string(),
+                cuerpo: Some(r#"{"nombre":"Viaje"}"#.to_string()),
+            },
+        ))
+        .unwrap();
+
+        assert_eq!(cuerpo, r#"{"id":"g-1","nombre":"Viaje"}"#);
+        let peticion = peticion.recv().unwrap();
+        assert!(peticion.starts_with("POST /grupos "));
+        assert!(
+            peticion
+                .to_lowercase()
+                .contains("authorization: bearer abc.def.ghi")
+        );
+        assert!(peticion.ends_with(r#"{"nombre":"Viaje"}"#));
+    }
+
+    #[test]
+    fn una_respuesta_vacia_es_null() {
+        let (url, _) = servidor_falso("204 No Content", "");
+
+        let cuerpo = esperar(ClienteSocialHttp::nuevo(&url).llamar_autenticado(
+            "t",
+            &PeticionSocial {
+                metodo: MetodoHttp::Delete,
+                ruta: "/amistades/a-1".to_string(),
+                cuerpo: None,
+            },
+        ))
+        .unwrap();
+
+        assert_eq!(cuerpo, "null");
+    }
+
+    #[test]
+    fn el_404_de_grupo_ajeno_conserva_el_mensaje() {
+        let (url, _) = servidor_falso(
+            "404 Not Found",
+            r#"{"codigo":"grupo_no_encontrado","mensaje":"El grupo no existe."}"#,
+        );
+
+        let error = esperar(ClienteSocialHttp::nuevo(&url).llamar_autenticado(
+            "t",
+            &PeticionSocial {
+                metodo: MetodoHttp::Get,
+                ruta: "/grupos/g-9".to_string(),
+                cuerpo: None,
+            },
+        ))
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            ErrorClienteSocial::Rechazada { estado: 404, .. }
+        ));
     }
 
     #[test]

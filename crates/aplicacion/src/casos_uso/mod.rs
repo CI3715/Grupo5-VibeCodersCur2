@@ -63,5 +63,5 @@ pub use consultar_patrimonio::{
 
 pub use sesion::{
     CerrarSesion, ConsultarEstadoSesion, ErrorSesion, EstadoSesion, IniciarSesion,
-    RegistrarUsuario,
+    ObtenerTokenVigente, RegistrarUsuario,
 };

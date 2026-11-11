@@ -70,7 +70,7 @@ impl From<EstadoSesion> for EstadoSesionDto {
     }
 }
 
-/// `{ campo?, mensaje }` o `{ sin_conexion: true }`.
+/// `{ campo?, mensaje }`, `{ sin_conexion: true }` o `{ sin_sesion: true }`.
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum ErrorSesionDto {
@@ -82,10 +82,15 @@ pub enum ErrorSesionDto {
     SinConexion {
         sin_conexion: bool,
     },
+    /// Lo compartido exige sesión: no hay, venció o el servidor rechazó el
+    /// token. La interfaz invita a iniciar sesión.
+    SinSesion {
+        sin_sesion: bool,
+    },
 }
 
 impl ErrorSesionDto {
-    fn mensaje(mensaje: &str) -> Self {
+    pub(crate) fn mensaje(mensaje: &str) -> Self {
         Self::Mensaje {
             campo: None,
             mensaje: mensaje.to_string(),
@@ -93,7 +98,7 @@ impl ErrorSesionDto {
     }
 
     /// Error inesperado: el detalle va al log y la interfaz recibe un mensaje claro.
-    fn general(detalle: impl Debug, mensaje: &str) -> Self {
+    pub(crate) fn general(detalle: impl Debug, mensaje: &str) -> Self {
         log::error!("{detalle:?}");
         Self::mensaje(mensaje)
     }
