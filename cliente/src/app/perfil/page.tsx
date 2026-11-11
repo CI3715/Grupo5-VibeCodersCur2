@@ -11,6 +11,7 @@ export default function PerfilPage() {
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
   const [sesionActiva, setSesionActiva] = useState(false);
   const [menuAbierto, setMenuAbierto] = useState(false);
+  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false); // Estado para el submenú Social
 
   useEffect(() => {
     async function cargar() {
@@ -29,6 +30,7 @@ export default function PerfilPage() {
 
   const handleCerrarSesion = async () => {
     await cerrarSesion();
+    setMenuAbierto(false);
     router.push('/login');
   };
 
@@ -50,7 +52,10 @@ export default function PerfilPage() {
             {/* Menú Hamburguesa */}
             <div>
               <button
-                onClick={() => setMenuAbierto(!menuAbierto)}
+                onClick={() => {
+                  setMenuAbierto(!menuAbierto);
+                  if (menuAbierto) setSubnivelSocialAbierto(false);
+                }}
                 aria-label="Menú de navegación"
                 className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
               >
@@ -58,7 +63,7 @@ export default function PerfilPage() {
               </button>
 
               {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                <div className="absolute left-0 mt-2 w-56 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
                   <Link
                     href="/"
                     onClick={() => setMenuAbierto(false)}
@@ -81,19 +86,51 @@ export default function PerfilPage() {
                     Tasas
                   </Link>
 
-                  <div className="border-t border-slate-100 my-1"></div>
+                  {/* Sección Social */}
+                  
+                  <button
+                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
+                  >
+                    <span>Social</span>
+                    <span className={`text-xs text-slate-400 transform transition-transform ${subnivelSocialAbierto ? 'rotate-90' : ''}`}>
+                      ▶
+                    </span>
+                  </button>
 
+                  {/* Submenú desplegable de Social */}
+                  {subnivelSocialAbierto && (
+                    <div className="bg-white border-y border-slate-100 py-1">
+                      <Link
+                        href="/amigos"
+                        onClick={() => {
+                          setMenuAbierto(false);
+                          setSubnivelSocialAbierto(false);
+                        }}
+                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                      >
+                         Amigos
+                      </Link>
+                      <Link
+                        href="/grupos"
+                        onClick={() => {
+                          setMenuAbierto(false);
+                          setSubnivelSocialAbierto(false);
+                        }}
+                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                      >
+                         Grupos
+                      </Link>
+                    </div>
+                  )}
+                  
                   {sesionActiva && (
                     <div>
                       <div className="px-4 py-2.5 text-sm font-medium text-blue-600 bg-slate-50/50 border-b border-slate-100 truncate">
                         {usuario?.nombre_visible || usuario?.nombre_usuario || 'Usuario'}
                       </div>
                       <button
-                        onClick={async () => {
-                          await cerrarSesion();
-                          setMenuAbierto(false);
-                          router.push('/login');
-                        }}
+                        onClick={handleCerrarSesion}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                       >
                         Cerrar Sesión

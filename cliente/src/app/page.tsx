@@ -32,6 +32,8 @@ export default function Home() {
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
   
   const [menuAbierto, setMenuAbierto] = useState(false);
+  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false); // Estado para el submenú Social
+  const [mostrarModalSesionSocial, setMostrarModalSesionSocial] = useState(false); // Estado para el modal de aviso social
 
   // Estados de autenticación y sesión
   const [sesionActiva, setSesionActiva] = useState(false);
@@ -162,14 +164,17 @@ export default function Home() {
           </div>
         )}
 
-        {/* Encabezado Principal con Menú Hamburguesa interactivo*/}
+        {/* Encabezado Principal con Menú Hamburguesa interactivo */}
         <div className="flex flex-wrap justify-between items-center mb-6 gap-4 shrink-0">
           <div className="flex items-center gap-3 relative">
             
-            {/* Menú Hamburguesa*/}
+            {/* Menú Hamburguesa */}
             <div>
               <button
-                onClick={() => setMenuAbierto(!menuAbierto)}
+                onClick={() => {
+                  setMenuAbierto(!menuAbierto);
+                  if (menuAbierto) setSubnivelSocialAbierto(false);
+                }}
                 aria-label="Menú de navegación"
                 className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
               >
@@ -178,7 +183,7 @@ export default function Home() {
 
               {/* El menú se muestra u oculta según el estado menuAbierto */}
               {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                <div className="absolute left-0 mt-2 w-56 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
                   <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
                     Mis Cuentas
                   </div>
@@ -197,7 +202,51 @@ export default function Home() {
                     Tasas
                   </Link>
 
-                  <div className="border-t border-slate-100 my-1"></div>
+                  {/* Sección Social (Entrega 6) */}
+                  
+                  <button
+                    onClick={() => {
+                      if (!sesionActiva) {
+                        setMenuAbierto(false);
+                        setMostrarModalSesionSocial(true);
+                      } else {
+                        setSubnivelSocialAbierto(!subnivelSocialAbierto);
+                      }
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
+                  >
+                    <span>Social</span>
+                    <span className={`text-xs text-slate-400 transform transition-transform ${subnivelSocialAbierto ? 'rotate-90' : ''}`}>
+                      ▶
+                    </span>
+                  </button>
+
+                  {/* Submenú desplegable de Social */}
+                  {subnivelSocialAbierto && sesionActiva && (
+                    <div className="bg-white border-y border-slate-100 py-1">
+                      <Link
+                        href="/amigos"
+                        onClick={() => {
+                          setMenuAbierto(false);
+                          setSubnivelSocialAbierto(false);
+                        }}
+                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                      >
+                         Amigos
+                      </Link>
+                      <Link
+                        href="/grupos"
+                        onClick={() => {
+                          setMenuAbierto(false);
+                          setSubnivelSocialAbierto(false);
+                        }}
+                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                      >
+                         Grupos
+                      </Link>
+                    </div>
+                  )}
+
 
                   {/* Opciones de Autenticación Condicionales */}
                   {!sesionActiva ? (
@@ -212,22 +261,21 @@ export default function Home() {
                     </>
                   ) : (
                     <div>
-                      {/* Nombre del usuario logueado en el menu desplegable */}
-			<Link
-			  href="/perfil"
-			  onClick={() => setMenuAbierto(false)}
-			  className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-slate-50/50 border-b border-slate-100 hover:bg-slate-100 transition truncate"
-			>
-			  {usuario?.nombre_visible}
-			</Link>
+                      <Link
+                        href="/perfil"
+                        onClick={() => setMenuAbierto(false)}
+                        className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-white border-b border-slate-100 hover:bg-slate-50 transition truncate"
+                      >
+                        {usuario?.nombre_visible}
+                      </Link>
 
-                      {/* Botón para cerrar sesión */}
                       <button
                         onClick={async () => {
                           await cerrarSesion();
                           setSesionActiva(false);
                           setUsuario(null);
                           setMenuAbierto(false);
+                          setSubnivelSocialAbierto(false);
                         }}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                       >
@@ -483,6 +531,43 @@ export default function Home() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* Modal de Aviso de Sesión Requerida para la sección Social */}
+        {mostrarModalSesionSocial && (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-sm w-full shadow-xl relative text-center">
+              
+              <button
+                onClick={() => setMostrarModalSesionSocial(false)}
+                className="absolute top-3 right-3 text-rose-500 hover:text-rose-700 p-2 rounded-xl hover:bg-rose-100/60 transition cursor-pointer text-lg font-bold"
+
+                aria-label="Cerrar"
+              >
+                ✕
+              </button>
+
+              <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-3 text-xl">
+                🔒
+              </div>
+
+              <h3 className="text-lg font-bold text-slate-900 mb-1">Inicia Sesión</h3>
+              <p className="text-xs text-slate-500 mb-5">
+                Para acceder a la sección de Amigos y Grupos compartidos debes iniciar sesión en tu cuenta.
+              </p>
+
+              <div className="flex flex-col gap-2">
+                <Link
+                  href="/login"
+                  onClick={() => setMostrarModalSesionSocial(false)}
+                  className="w-full bg-blue-600 hover:bg-blue-500 text-white font-medium py-2.5 rounded-xl text-sm transition shadow-sm"
+                >
+                  Iniciar Sesión
+                </Link>
+              </div>
+
             </div>
           </div>
         )}
