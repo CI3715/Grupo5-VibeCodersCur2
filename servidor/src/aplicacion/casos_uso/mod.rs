@@ -3,9 +3,14 @@
 //! Coordinan dominio y puertos sin conocer Axum,
 //! Postgres, Argon2 ni JWT.
 
+mod autorizacion_grupo;
+mod crear_grupo;
 mod iniciar_sesion;
+mod invitar_a_grupo;
+mod listar_grupos;
 mod obtener_perfil;
 mod registrar_usuario;
+mod responder_invitacion_grupo;
 
 pub use registrar_usuario::{
     ErrorRegistrarUsuario, RegistrarUsuario, SolicitudRegistrarUsuario, UsuarioRegistrado,
@@ -16,3 +21,18 @@ pub use iniciar_sesion::{
 };
 
 pub use obtener_perfil::{ErrorObtenerPerfil, ObtenerPerfil, PerfilUsuario};
+
+pub use crear_grupo::{CrearGrupo, ErrorCrearGrupo, GrupoCreado, SolicitudCrearGrupo};
+
+pub use listar_grupos::{
+    ErrorListarGrupos, GrupoListado, InvitacionGrupoListado, ListadoGrupos, ListarGrupos,
+};
+
+pub use invitar_a_grupo::{
+    ErrorInvitarAGrupo, InvitacionGrupoCreada, InvitarAGrupo, SolicitudInvitarAGrupo,
+};
+
+pub use responder_invitacion_grupo::{
+    ErrorResponderInvitacionGrupo, InvitacionGrupoRespondida, ResponderInvitacionGrupo,
+    SolicitudResponderInvitacionGrupo,
+};
