@@ -15,6 +15,7 @@ mod monedas;
 mod obtener_moneda_base;
 mod registrar_movimiento;
 mod registrar_tasa;
+mod sesion;
 
 pub use categorias::categorias_de_fabrica;
 
@@ -58,4 +59,9 @@ pub use obtener_moneda_base::{ErrorObtenerMonedaBase, ObtenerMonedaBase};
 pub use consultar_patrimonio::{
     ConsolidadoPatrimonio, ConsultarPatrimonio, CuentaPatrimonio, ErrorConsultarPatrimonio,
     ResultadoPatrimonio, SubtotalPatrimonio, TasaFaltantePatrimonio, TasaUsadaPatrimonio,
+};
+
+pub use sesion::{
+    CerrarSesion, ConsultarEstadoSesion, ErrorSesion, EstadoSesion, IniciarSesion,
+    RegistrarUsuario,
 };

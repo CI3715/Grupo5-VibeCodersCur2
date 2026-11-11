@@ -1,8 +1,13 @@
-use serv_cuentas_claras::routes;
+use serv_cuentas_claras::infraestructura::{
+    EmisorTokensJwt, GeneradorIdsUuid, HasherArgon2, RelojSistema, RepositorioUsuariosPostgres,
+};
+use serv_cuentas_claras::routes::{self, EstadoServidor};
 
 use infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo;
 use std::env;
 use std::path::PathBuf;
+use std::process;
+use std::sync::Arc;
 
 #[tokio::main]
 async fn main() {
@@ -11,8 +16,30 @@ async fn main() {
     let _dispositivo_adapter = IdentificadorDispositivoArchivo::new(ruta_archivo)
         .expect("No se pudo inicializar el identificador de dispositivo");
 
-    // Crea el router principal con las rutas definidas en el módulo routes.
-    let app = routes::crear_router();
+    // Raíz de composición del servidor: aquí, y solo aquí, se eligen las
+    // implementaciones reales de los puertos. La configuración sale de
+    // variables de entorno (ver servidor/.env.example).
+    let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
+        fallar("Falta la variable de entorno DATABASE_URL (ver servidor/.env.example).")
+    });
+
+    // Conecta a Postgres y aplica las migraciones pendientes. No se imprime
+    // la URL: lleva la contraseña de la base de datos.
+    let repositorio = RepositorioUsuariosPostgres::conectar(&database_url)
+        .await
+        .unwrap_or_else(|error| fallar(&format!("No se pudo preparar Postgres: {error}")));
+
+    // Secreto y vigencia del token: JWT_SECRETO y JWT_VIGENCIA_MINUTOS.
+    let tokens =
+        EmisorTokensJwt::desde_entorno().unwrap_or_else(|error| fallar(&error.to_string()));
+
+    let app = routes::crear_router_con_estado(EstadoServidor {
+        repositorio: Arc::new(repositorio),
+        hasher: Arc::new(HasherArgon2::nuevo()),
+        tokens: Arc::new(tokens),
+        reloj: Arc::new(RelojSistema),
+        generador_ids: Arc::new(GeneradorIdsUuid),
+    });
 
     // Obtiene la dirección del servidor desde la variable de entorno SERVER_ADDR.
     // Si no existe, utiliza 127.0.0.1:8000 como valor por defecto.
@@ -25,4 +52,11 @@ async fn main() {
 
     // Inicia el servidor Axum utilizando el listener y el router configurado.
     axum::serve(listener, app).await.unwrap();
+}
+
+/// Error de configuración al arrancar: mensaje claro y salida con código 1,
+/// en lugar de un `panic` con traza.
+fn fallar(mensaje: &str) -> ! {
+    eprintln!("Error al iniciar el servidor: {mensaje}");
+    process::exit(1);
 }

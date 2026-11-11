@@ -1,9 +1,15 @@
 mod almacen_eventos;
+mod almacen_sesion;
+mod cliente_social;
 mod generador_ids;
 mod identificador_dispositivo;
 mod reloj;
 
 pub use almacen_eventos::{AlmacenEventos, DatosEvento, EventoLibro};
+pub use almacen_sesion::{AlmacenSesion, SesionGuardada};
+pub use cliente_social::{
+    ClienteSocial, ErrorClienteSocial, SesionEmitida, SolicitudRegistroUsuario, UsuarioSocial,
+};
 pub use generador_ids::GeneradorIds;
 pub use identificador_dispositivo::IdentificadorDispositivo;
 pub use reloj::Reloj;
