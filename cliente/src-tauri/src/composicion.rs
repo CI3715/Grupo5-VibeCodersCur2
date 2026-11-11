@@ -10,6 +10,8 @@ use infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo;
 use infraestructura::sqlite_eventos::{AlmacenEventosSqlite, ruta_base_datos};
 use infraestructura::{GeneradorIdsUuid, RelojSistema};
 
+use crate::adaptadores::{AlmacenSesionKeyring, ClienteSocialHttp};
+
 pub struct Servicios {
     /// SQLite no admite escrituras simultáneas desde varios hilos con la misma
     /// conexión; el `Mutex` hace que los comandos la usen de a uno.
@@ -26,7 +28,7 @@ impl Servicios {
     pub fn abrir(directorio_datos: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let ruta = ruta_base_datos(directorio_datos)?;
         log::info!("Base de datos: {}", ruta.display());
-        
+
         let almacen = AlmacenEventosSqlite::abrir(&ruta)?;
 
         // Creamos la ruta para el archivo del dispositivo dentro
@@ -58,6 +60,29 @@ impl Servicios {
             reloj: RelojSistema,
             generador_ids: GeneradorIdsUuid,
             dispositivo,
+        }
+    }
+}
+
+/// Piezas de la sesión con el servidor (Entrega 5). Van aparte de `Servicios`
+/// porque los comandos de sesión son asíncronos y no usan el libro local:
+/// nada personal depende de la sesión.
+pub struct ServiciosSesion {
+    /// La única puerta hacia el servidor.
+    pub cliente: ClienteSocialHttp,
+    /// El token vive en el almacén de secretos del sistema, no en un archivo.
+    pub almacen: AlmacenSesionKeyring,
+    pub reloj: RelojSistema,
+}
+
+impl ServiciosSesion {
+    /// La dirección del servidor sale de `SERVER_URL` (por defecto
+    /// `http://127.0.0.1:8000`).
+    pub fn desde_entorno() -> Self {
+        Self {
+            cliente: ClienteSocialHttp::desde_entorno(),
+            almacen: AlmacenSesionKeyring::nuevo(),
+            reloj: RelojSistema,
         }
     }
 }

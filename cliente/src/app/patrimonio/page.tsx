@@ -12,8 +12,14 @@ import {
   listarMonedas,
   MonedaCatalogo 
 } from '../../services/cambioService';
-import { fechaDeHoy } from '../../utils/montos';
 
+import { 
+  estadoSesion, 
+  cerrarSesion, 
+  DatosUsuario 
+} from '../../services/authService';
+
+import { fechaDeHoy } from '../../utils/montos';
 import Link from 'next/link';
 
 export default function PantallaPatrimonio() {
@@ -26,18 +32,26 @@ export default function PantallaPatrimonio() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Estados de autenticación y sesión
+  const [sesionActiva, setSesionActiva] = useState(false);
+  const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
+
   // Estado para controlar el despliegue del menú hamburguesa por clic
   const [menuAbierto, setMenuAbierto] = useState(false);
 
   useEffect(() => {
     async function init() {
       try {
-        const [listaMonedas, baseActual] = await Promise.all([
+        const [listaMonedas, baseActual, estadoSesionActual] = await Promise.all([
           listarMonedas(),
-          obtenerMonedaBase()
+          obtenerMonedaBase(),
+          estadoSesion()
         ]);
+
         setMonedas(listaMonedas);
         setMonedaBase(baseActual);
+        setSesionActiva(estadoSesionActual.activa);
+        setUsuario(estadoSesionActual.usuario);
       } catch (e) {
         console.error(e);
       }
@@ -106,7 +120,7 @@ export default function PantallaPatrimonio() {
 
               {/* Menú desplegable */}
               {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-48 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                <div className="absolute left-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
                   <Link 
                     href="/"
                     onClick={() => setMenuAbierto(false)}
@@ -124,6 +138,43 @@ export default function PantallaPatrimonio() {
                   >
                     Tasas
                   </Link>
+
+                  <div className="border-t border-slate-100 my-1"></div>
+
+                  {/* Opciones de Autenticación Condicionales */}
+                  {!sesionActiva ? (
+                    <Link
+                      href="/login"
+                      onClick={() => setMenuAbierto(false)}
+                      className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
+                    >
+                      Iniciar Sesión
+                    </Link>
+                  ) : (
+                    <div>
+                      {/* Nombre del usuario logueado en el menú desplegable */}
+		      <Link
+			href="/perfil"
+			onClick={() => setMenuAbierto(false)}
+			className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-slate-50/50 border-b border-slate-100 hover:bg-slate-100 transition truncate"
+			>
+			  {usuario?.nombre_visible}
+			</Link>
+
+                      {/* Botón para cerrar sesión */}
+                      <button
+                        onClick={async () => {
+                          await cerrarSesion();
+                          setSesionActiva(false);
+                          setUsuario(null);
+                          setMenuAbierto(false);
+                        }}
+                        className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                      >
+                        Cerrar Sesión
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -133,7 +184,7 @@ export default function PantallaPatrimonio() {
             </div>
           </div>
 
-          {/* Botón de registrar tasa*/}
+          {/* Botón de registrar tasa */}
           <Link
             href="/tasas" 
             className="bg-white hover:bg-slate-50 text-slate-800 font-medium text-sm px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm transition flex items-center gap-2 cursor-pointer"
@@ -226,22 +277,12 @@ export default function PantallaPatrimonio() {
 
             </div>
 
-            {/* Columna Derecha Consolidado o Faltantes */}
-            <div className="md:col-span-6 flex flex-col">
-              {datosPatrimonio.faltantes && datosPatrimonio.faltantes.length > 0 ? (
-                <div className="bg-blue-900 text-white border border-blue-800 p-6 rounded-2xl shadow-md flex-1 flex flex-col items-center justify-center text-center">
-                  <span className="text-4xl mb-3">⚠️</span>
-                  <h4 className="font-bold text-blue-200 mb-2">Atención: Falta información de tasas</h4>
-                  <div className="space-y-1.5 text-sm text-blue-100">
-                    {datosPatrimonio.faltantes.map((f, i) => (
-                      <p key={i}>
-                        Falta una tasa de <b>{f.origen}</b> a <b>{f.destino}</b> con fecha igual o anterior al {f.hasta_fecha.split('-').reverse().join('/')}.
-                      </p>
-                    ))}
-                  </div>
-                </div>
-              ) : datosPatrimonio.consolidado ? (
-                <div className="bg-blue-900 text-white rounded-2xl p-6 shadow-md flex-1 flex flex-col">
+            {/* Columna Derecha Consolidado y/o Faltantes */}
+            <div className="md:col-span-6 flex flex-col space-y-4">
+              
+              {/* Tarjeta de Total Consolidado (Muestra el parcial/total de lo que sí se pudo convertir) */}
+              {datosPatrimonio.consolidado && (
+                <div className="bg-blue-900 text-white rounded-2xl p-6 shadow-md flex flex-col">
                   <div>
                     <span className="text-xs font-bold uppercase tracking-wider text-blue-300 block mb-1">
                       Total Consolidado en {monedaBase}
@@ -251,21 +292,41 @@ export default function PantallaPatrimonio() {
                     </div>
                   </div>
 
-                  {/* Sección de Tasas Utilizadas */}
-                  <div className="border-t border-blue-800/80 pt-3 mt-1">
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-blue-300 mb-2">
-                      Tasas utilizadas:
-                    </h4>
-                    <div className="max-h-36 overflow-y-auto pr-1 space-y-1.5 text-xs text-blue-100">
-                      {datosPatrimonio.consolidado.tasas_usadas.map((t, idx) => (
-                        <div key={idx} className="bg-blue-950/50 p-2.5 rounded-lg border border-blue-800/40 w-full">
-                          1 {t.origen} = {t.valor} {t.destino} ({t.fecha ? t.fecha.split('-').reverse().join('/') : ''} - {t.fuente}) {t.inversa ? '[Inversa]' : ''}
-                        </div>
-                      ))}
+                  {/* Sección de Tasas Utilizadas para las monedas que sí se pudieron convertir */}
+                  {datosPatrimonio.consolidado.tasas_usadas.length > 0 && (
+                    <div className="border-t border-blue-800/80 pt-3 mt-1">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-blue-300 mb-2">
+                        Tasas utilizadas:
+                      </h4>
+                      <div className="max-h-36 overflow-y-auto pr-1 space-y-1.5 text-xs text-blue-100">
+                        {datosPatrimonio.consolidado.tasas_usadas.map((t, idx) => (
+                          <div key={idx} className="bg-blue-950/50 p-2.5 rounded-lg border border-blue-800/40 w-full">
+                            1 {t.origen} = {t.valor} {t.destino} ({t.fecha ? t.fecha.split('-').reverse().join('/') : ''} - {t.fuente}) {t.inversa ? '[Inversa]' : ''}
+                          </div>
+                        ))}
+                      </div>
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tarjeta de Advertencia de Tasas Faltantes (Se muestra de forma independiente si hay faltantes) */}
+              {datosPatrimonio.faltantes && datosPatrimonio.faltantes.length > 0 && (
+                <div className="bg-blue-900 text-white border border-blue-800 p-6 rounded-2xl shadow-md flex flex-col">
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className="text-2xl">⚠️</span>
+                    <h4 className="font-bold text-blue-200">Atención: Falta información de tasas</h4>
+                  </div>
+                  <div className="space-y-1.5 text-sm text-blue-100">
+                    {datosPatrimonio.faltantes.map((f, i) => (
+                      <p key={i}>
+                        Falta una tasa de <b>{f.origen}</b> a <b>{f.destino}</b> con fecha igual o anterior al {f.hasta_fecha.split('-').reverse().join('/')}.
+                      </p>
+                    ))}
                   </div>
                 </div>
-              ) : null}
+              )}
+
             </div>
 
           </div>

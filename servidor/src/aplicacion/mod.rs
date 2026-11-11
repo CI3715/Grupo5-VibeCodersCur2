@@ -9,8 +9,3 @@ pub mod puertos;
 // Los fakes solo existen para las pruebas automatizadas.
 #[cfg(test)]
 pub(crate) mod fakes;
-
-// Repositorios sociales en memoria para probar Entrega 6
-// sin depender de Postgres.
-#[cfg(test)]
-pub(crate) mod fakes_sociales;
