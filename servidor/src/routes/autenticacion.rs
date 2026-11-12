@@ -125,8 +125,8 @@ mod tests {
     use crate::aplicacion::{
         fakes::{
             EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
-            RepositorioAmistadesFalso, RepositorioGruposFalso, RepositorioMiembrosFalso,
-            RepositorioUsuariosMemoria,
+            RepositorioAmistadesFalso, RepositorioGastosFalso, RepositorioGruposFalso,
+            RepositorioMiembrosFalso, RepositorioUsuariosMemoria,
         },
         puertos::EmisorTokens,
     };
@@ -144,6 +144,8 @@ mod tests {
             grupos: Arc::new(RepositorioGruposFalso::nuevo()),
 
             miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
+
+            gastos: Arc::new(RepositorioGastosFalso::nuevo()),
 
             hasher: Arc::new(HasherContrasenasFalso::nuevo()),
 

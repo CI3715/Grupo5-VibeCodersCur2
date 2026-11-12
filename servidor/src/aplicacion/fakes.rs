@@ -11,10 +11,11 @@ use chrono::{DateTime, Duration, Utc};
 use crate::dominio::Usuario;
 
 use super::puertos::{
-    Amistad, EmisorTokens, ErrorHasher, ErrorRepositorioAmistades, ErrorRepositorioGrupos,
-    ErrorRepositorioMiembros, ErrorRepositorioUsuarios, ErrorToken, GeneradorIds, Grupo,
-    HasherContrasenas, IdentidadToken, Miembro, Reloj, RepositorioAmistades, RepositorioGrupos,
-    RepositorioMiembros, RepositorioUsuarios, RolMiembro, TokenEmitido,
+    Amistad, EmisorTokens, ErrorHasher, ErrorRepositorioAmistades, ErrorRepositorioGastos,
+    ErrorRepositorioGrupos, ErrorRepositorioMiembros, ErrorRepositorioUsuarios, ErrorToken,
+    GastoGrupo, GeneradorIds, Grupo, HasherContrasenas, IdentidadToken, Miembro, ParteGasto, Reloj,
+    RepositorioAmistades, RepositorioGastos, RepositorioGrupos, RepositorioMiembros,
+    RepositorioUsuarios, RolMiembro, TokenEmitido,
 };
 
 /// Repositorio de usuarios completamente en memoria.
@@ -271,12 +272,7 @@ impl EmisorTokens for EmisorTokensFalso {
     }
 }
 
-// ============================================================
 // Fakes sociales mínimos para pruebas HTTP/autenticación.
-//
-// Estos repositorios no almacenan información porque los tests
-// antiguos solamente necesitan construir EstadoServidor.
-// ============================================================
 
 #[derive(Debug, Default)]
 pub struct RepositorioAmistadesFalso;
@@ -390,6 +386,40 @@ impl RepositorioMiembros for RepositorioMiembrosFalso {
         _usuario_id: &str,
     ) -> Result<bool, ErrorRepositorioMiembros> {
         Ok(false)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct RepositorioGastosFalso;
+
+impl RepositorioGastosFalso {
+    pub fn nuevo() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl RepositorioGastos for RepositorioGastosFalso {
+    async fn registrar(
+        &self,
+        _gasto: &GastoGrupo,
+        _partes: &[ParteGasto],
+    ) -> Result<(), ErrorRepositorioGastos> {
+        Ok(())
+    }
+
+    async fn buscar_por_id(
+        &self,
+        _id: &str,
+    ) -> Result<Option<(GastoGrupo, Vec<ParteGasto>)>, ErrorRepositorioGastos> {
+        Ok(None)
+    }
+
+    async fn listar_por_grupo(
+        &self,
+        _grupo_id: &str,
+    ) -> Result<Vec<GastoGrupo>, ErrorRepositorioGastos> {
+        Ok(vec![])
     }
 }
 

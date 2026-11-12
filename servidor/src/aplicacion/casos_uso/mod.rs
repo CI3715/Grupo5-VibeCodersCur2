@@ -9,8 +9,10 @@ mod iniciar_sesion;
 mod invitar_a_grupo;
 mod listar_grupos;
 mod obtener_perfil;
+mod registrar_gasto_grupo;
 mod registrar_usuario;
 mod responder_invitacion_grupo;
+mod ver_grupo;
 
 pub use registrar_usuario::{
     ErrorRegistrarUsuario, RegistrarUsuario, SolicitudRegistrarUsuario, UsuarioRegistrado,
@@ -35,4 +37,14 @@ pub use invitar_a_grupo::{
 pub use responder_invitacion_grupo::{
     ErrorResponderInvitacionGrupo, InvitacionGrupoRespondida, ResponderInvitacionGrupo,
     SolicitudResponderInvitacionGrupo,
+};
+
+pub use registrar_gasto_grupo::{
+    ErrorRegistrarGastoGrupo, GastoGrupoRegistrado, ParteGastoRegistrada, RegistrarGastoGrupo,
+    SolicitudParticipanteGasto, SolicitudRegistrarGastoGrupo, SolicitudReglaGasto,
+};
+
+pub use ver_grupo::{
+    BalanceGrupoVisto, ErrorVerGrupo, GastoGrupoVisto, GrupoVisto, MiembroGrupoVisto,
+    ParteGastoVista, VerGrupo,
 };

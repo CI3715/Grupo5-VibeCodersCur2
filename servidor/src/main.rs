@@ -1,6 +1,7 @@
 use serv_cuentas_claras::infraestructura::{
     EmisorTokensJwt, GeneradorIdsUuid, HasherArgon2, RelojSistema, RepositorioAmistadesPostgres,
-    RepositorioGruposPostgres, RepositorioMiembrosPostgres, RepositorioUsuariosPostgres,
+    RepositorioGastosPostgres, RepositorioGruposPostgres, RepositorioMiembrosPostgres,
+    RepositorioUsuariosPostgres,
 };
 
 use infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo;
@@ -41,7 +42,9 @@ async fn main() {
 
     let repositorio_grupos = RepositorioGruposPostgres::nuevo(pool_social.clone());
 
-    let repositorio_miembros = RepositorioMiembrosPostgres::nuevo(pool_social);
+    let repositorio_miembros = RepositorioMiembrosPostgres::nuevo(pool_social.clone());
+
+    let repositorio_gastos = RepositorioGastosPostgres::nuevo(pool_social);
 
     // Secreto y vigencia del token: JWT_SECRETO y JWT_VIGENCIA_MINUTOS.
     let tokens =
@@ -63,6 +66,8 @@ async fn main() {
         reloj: Arc::new(RelojSistema),
 
         generador_ids: Arc::new(GeneradorIdsUuid),
+
+        gastos: Arc::new(repositorio_gastos),
     });
 
     // Obtiene la dirección del servidor desde la variable de entorno SERVER_ADDR.

@@ -8,11 +8,15 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::aplicacion::casos_uso::{
-    CrearGrupo, ErrorCrearGrupo, ErrorInvitarAGrupo, ErrorListarGrupos,
-    ErrorResponderInvitacionGrupo, GrupoCreado, GrupoListado, InvitacionGrupoListado,
-    InvitarAGrupo, ListarGrupos, ResponderInvitacionGrupo, SolicitudCrearGrupo,
-    SolicitudInvitarAGrupo, SolicitudResponderInvitacionGrupo,
+    CrearGrupo, ErrorCrearGrupo, ErrorInvitarAGrupo, ErrorListarGrupos, ErrorRegistrarGastoGrupo,
+    ErrorResponderInvitacionGrupo, ErrorVerGrupo, GrupoCreado, GrupoListado,
+    InvitacionGrupoListado, InvitarAGrupo, ListarGrupos, RegistrarGastoGrupo,
+    ResponderInvitacionGrupo, SolicitudCrearGrupo, SolicitudInvitarAGrupo,
+    SolicitudParticipanteGasto, SolicitudRegistrarGastoGrupo, SolicitudReglaGasto,
+    SolicitudResponderInvitacionGrupo, VerGrupo,
 };
+
+use division::TipoRegla;
 
 use super::{EstadoServidor, autenticacion::UsuarioAutenticado, error::ErrorHttp};
 
@@ -90,6 +94,188 @@ pub struct RespuestaInvitacionRespondida {
     pub grupo_id: String,
     pub usuario_id: String,
     pub aceptada: bool,
+}
+
+/// Participante recibido en POST /grupos/{id}/gastos.
+#[derive(Debug, Deserialize)]
+pub struct PeticionParticipanteGasto {
+    pub usuario: String,
+    pub valor: Option<String>,
+}
+
+/// Regla de división recibida desde HTTP.
+///
+/// `tipo` se recibe como texto para mantener exactamente
+/// el contrato: iguales | porcentajes | montos.
+#[derive(Debug, Deserialize)]
+pub struct PeticionReglaGasto {
+    pub tipo: String,
+    pub participantes: Vec<PeticionParticipanteGasto>,
+}
+
+/// Body de POST /grupos/{id}/gastos.
+#[derive(Debug, Deserialize)]
+pub struct PeticionRegistrarGasto {
+    pub concepto: String,
+    pub monto: String,
+    pub fecha: String,
+    pub pagador: String,
+    pub regla: PeticionReglaGasto,
+}
+
+/// Parte definitiva calculada por el servidor.
+#[derive(Debug, Serialize)]
+pub struct RespuestaParteGasto {
+    pub usuario: String,
+    pub monto: String,
+    pub con_residuo: bool,
+}
+
+/// Gasto devuelto después de registrarlo.
+#[derive(Debug, Serialize)]
+pub struct RespuestaGastoRegistrado {
+    pub id: String,
+    pub grupo_id: String,
+    pub concepto: String,
+    pub monto: String,
+    pub fecha: String,
+    pub pagador: String,
+    pub tipo_regla: String,
+    pub partes: Vec<RespuestaParteGasto>,
+}
+
+/// Datos básicos del grupo en GET /grupos/{id}.
+#[derive(Debug, Serialize)]
+pub struct RespuestaDetalleGrupo {
+    pub id: String,
+    pub nombre: String,
+    pub descripcion: Option<String>,
+    pub moneda: String,
+    pub fecha_actividad: Option<String>,
+}
+
+/// Miembro aceptado visible en el grupo.
+#[derive(Debug, Serialize)]
+pub struct RespuestaMiembroGrupo {
+    pub usuario: String,
+    pub rol: String,
+}
+
+/// Gasto ya existente mostrado dentro del grupo.
+#[derive(Debug, Serialize)]
+pub struct RespuestaGastoGrupo {
+    pub id: String,
+    pub concepto: String,
+    pub monto: String,
+    pub fecha: String,
+    pub pagador: String,
+    pub tipo_regla: String,
+    pub partes: Vec<RespuestaParteGasto>,
+}
+
+/// Balance individual.
+#[derive(Debug, Serialize)]
+pub struct RespuestaBalanceGrupo {
+    pub usuario: String,
+    pub balance: String,
+}
+
+/// Respuesta completa de GET /grupos/{id}.
+#[derive(Debug, Serialize)]
+pub struct RespuestaVerGrupo {
+    pub grupo: RespuestaDetalleGrupo,
+    pub miembros: Vec<RespuestaMiembroGrupo>,
+    pub gastos: Vec<RespuestaGastoGrupo>,
+    pub balances: Vec<RespuestaBalanceGrupo>,
+}
+
+/// GET /grupos/{id}
+///
+/// Solo un miembro aceptado puede obtener esta información.
+/// Un usuario ajeno recibe exactamente el mismo 404 que
+/// recibiría ante un grupo inexistente.
+pub async fn ver_grupo(
+    State(estado): State<Arc<EstadoServidor>>,
+    autenticado: UsuarioAutenticado,
+    Path(grupo_id): Path<String>,
+) -> Result<Json<RespuestaVerGrupo>, ErrorHttp> {
+    let caso = VerGrupo::nuevo(
+        estado.grupos.as_ref(),
+        estado.miembros.as_ref(),
+        estado.gastos.as_ref(),
+        estado.repositorio.as_ref(),
+    );
+
+    let resultado = caso
+        .ejecutar(&autenticado.usuario_id, &grupo_id)
+        .await
+        .map_err(mapear_error_ver_grupo)?;
+
+    let grupo = RespuestaDetalleGrupo {
+        id: resultado.id,
+        nombre: resultado.nombre,
+        descripcion: resultado.descripcion,
+        moneda: resultado.moneda,
+        fecha_actividad: resultado.fecha_actividad,
+    };
+
+    let miembros = resultado
+        .miembros
+        .into_iter()
+        .map(|miembro| RespuestaMiembroGrupo {
+            usuario: miembro.usuario,
+
+            rol: match miembro.rol {
+                crate::aplicacion::puertos::RolMiembro::Administrador => {
+                    "administrador".to_string()
+                }
+
+                crate::aplicacion::puertos::RolMiembro::Miembro => "miembro".to_string(),
+            },
+        })
+        .collect();
+
+    let gastos = resultado
+        .gastos
+        .into_iter()
+        .map(|gasto| RespuestaGastoGrupo {
+            id: gasto.id,
+            concepto: gasto.concepto,
+            monto: gasto.monto.to_string(),
+            fecha: gasto.fecha,
+            pagador: gasto.pagador,
+
+            tipo_regla: tipo_regla_a_texto(gasto.tipo_regla).to_string(),
+
+            partes: gasto
+                .partes
+                .into_iter()
+                .map(|parte| RespuestaParteGasto {
+                    usuario: parte.usuario,
+
+                    monto: parte.monto.to_string(),
+
+                    con_residuo: parte.con_residuo,
+                })
+                .collect(),
+        })
+        .collect();
+
+    let balances = resultado
+        .balances
+        .into_iter()
+        .map(|balance| RespuestaBalanceGrupo {
+            usuario: balance.usuario,
+            balance: balance.balance.to_string(),
+        })
+        .collect();
+
+    Ok(Json(RespuestaVerGrupo {
+        grupo,
+        miembros,
+        gastos,
+        balances,
+    }))
 }
 
 /// POST /grupos
@@ -221,6 +407,81 @@ pub async fn responder_invitacion_grupo(
         usuario_id: resultado.usuario_id,
         aceptada: resultado.aceptada,
     }))
+}
+
+/// POST /grupos/{id}/gastos
+///
+/// El servidor vuelve a calcular la división.
+/// Nunca confía en una división calculada por el cliente.
+pub async fn registrar_gasto_grupo(
+    State(estado): State<Arc<EstadoServidor>>,
+    autenticado: UsuarioAutenticado,
+    Path(grupo_id): Path<String>,
+    Json(peticion): Json<PeticionRegistrarGasto>,
+) -> Result<(StatusCode, Json<RespuestaGastoRegistrado>), ErrorHttp> {
+    let tipo_regla = parsear_tipo_regla(&peticion.regla.tipo)?;
+
+    let participantes = peticion
+        .regla
+        .participantes
+        .into_iter()
+        .map(|participante| SolicitudParticipanteGasto {
+            usuario: participante.usuario,
+            valor: participante.valor,
+        })
+        .collect();
+
+    let caso = RegistrarGastoGrupo::nuevo(
+        estado.grupos.as_ref(),
+        estado.miembros.as_ref(),
+        estado.repositorio.as_ref(),
+        estado.gastos.as_ref(),
+        estado.reloj.as_ref(),
+        estado.generador_ids.as_ref(),
+    );
+
+    let resultado = caso
+        .ejecutar(
+            &autenticado.usuario_id,
+            &grupo_id,
+            SolicitudRegistrarGastoGrupo {
+                concepto: peticion.concepto,
+                monto: peticion.monto,
+                fecha: peticion.fecha,
+                pagador: peticion.pagador,
+
+                regla: SolicitudReglaGasto {
+                    tipo: tipo_regla,
+                    participantes,
+                },
+            },
+        )
+        .await
+        .map_err(mapear_error_registrar_gasto)?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(RespuestaGastoRegistrado {
+            id: resultado.id,
+            grupo_id: resultado.grupo_id,
+            concepto: resultado.concepto,
+            monto: resultado.monto.to_string(),
+            fecha: resultado.fecha,
+            pagador: resultado.pagador,
+
+            tipo_regla: tipo_regla_a_texto(resultado.tipo_regla).to_string(),
+
+            partes: resultado
+                .partes
+                .into_iter()
+                .map(|parte| RespuestaParteGasto {
+                    usuario: parte.usuario,
+                    monto: parte.monto.to_string(),
+                    con_residuo: parte.con_residuo,
+                })
+                .collect(),
+        }),
+    ))
 }
 
 // ============================================================
@@ -355,5 +616,88 @@ fn mapear_error_responder_invitacion(error: ErrorResponderInvitacionGrupo) -> Er
         ),
 
         ErrorResponderInvitacionGrupo::Repositorio(_) => ErrorHttp::interno(),
+    }
+}
+
+/// Convierte el texto del contrato HTTP al enum
+/// compartido del crate `division`.
+fn parsear_tipo_regla(tipo: &str) -> Result<TipoRegla, ErrorHttp> {
+    match tipo {
+        "iguales" => Ok(TipoRegla::Iguales),
+
+        "porcentajes" => Ok(TipoRegla::Porcentajes),
+
+        "montos" => Ok(TipoRegla::Montos),
+
+        _ => Err(ErrorHttp::nuevo(
+            StatusCode::BAD_REQUEST,
+            "datos_invalidos",
+            "El tipo de regla no es válido.",
+            Some("regla"),
+        )),
+    }
+}
+
+/// Convierte nuevamente el enum interno al contrato HTTP.
+fn tipo_regla_a_texto(tipo: TipoRegla) -> &'static str {
+    match tipo {
+        TipoRegla::Iguales => "iguales",
+        TipoRegla::Porcentajes => "porcentajes",
+        TipoRegla::Montos => "montos",
+    }
+}
+
+fn mapear_error_registrar_gasto(error: ErrorRegistrarGastoGrupo) -> ErrorHttp {
+    match error {
+        ErrorRegistrarGastoGrupo::GrupoNoEncontrado => ErrorHttp::nuevo(
+            StatusCode::NOT_FOUND,
+            "grupo_no_encontrado",
+            "Grupo no encontrado.",
+            None,
+        ),
+
+        ErrorRegistrarGastoGrupo::ConceptoVacio
+        | ErrorRegistrarGastoGrupo::FechaVacia
+        | ErrorRegistrarGastoGrupo::MontoInvalido
+        | ErrorRegistrarGastoGrupo::PagadorInvalido
+        | ErrorRegistrarGastoGrupo::ParticipanteInvalido => {
+            let campo = error.campo();
+
+            ErrorHttp::nuevo(
+                StatusCode::BAD_REQUEST,
+                "datos_invalidos",
+                error.to_string(),
+                campo,
+            )
+        }
+
+        ErrorRegistrarGastoGrupo::Division(error_division) => ErrorHttp::nuevo(
+            StatusCode::BAD_REQUEST,
+            "division_invalida",
+            error_division.to_string(),
+            Some("regla"),
+        ),
+
+        ErrorRegistrarGastoGrupo::RepositorioUsuarios(_)
+        | ErrorRegistrarGastoGrupo::RepositorioGrupos(_)
+        | ErrorRegistrarGastoGrupo::RepositorioMiembros(_)
+        | ErrorRegistrarGastoGrupo::RepositorioGastos(_) => ErrorHttp::interno(),
+    }
+}
+
+fn mapear_error_ver_grupo(error: ErrorVerGrupo) -> ErrorHttp {
+    match error {
+        ErrorVerGrupo::GrupoNoEncontrado => ErrorHttp::nuevo(
+            StatusCode::NOT_FOUND,
+            "grupo_no_encontrado",
+            "Grupo no encontrado.",
+            None,
+        ),
+
+        ErrorVerGrupo::DatosInconsistentes
+        | ErrorVerGrupo::RepositorioUsuarios(_)
+        | ErrorVerGrupo::RepositorioGrupos(_)
+        | ErrorVerGrupo::RepositorioMiembros(_)
+        | ErrorVerGrupo::RepositorioGastos(_) => ErrorHttp::interno(),
     }
 }

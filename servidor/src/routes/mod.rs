@@ -6,8 +6,8 @@ use axum::{
 };
 
 use crate::aplicacion::puertos::{
-    EmisorTokens, GeneradorIds, HasherContrasenas, Reloj, RepositorioAmistades, RepositorioGrupos,
-    RepositorioMiembros, RepositorioUsuarios,
+    EmisorTokens, GeneradorIds, HasherContrasenas, Reloj, RepositorioAmistades, RepositorioGastos,
+    RepositorioGrupos, RepositorioMiembros, RepositorioUsuarios,
 };
 
 mod autenticacion;
@@ -22,7 +22,10 @@ use sesiones::iniciar_sesion;
 
 use usuarios::{obtener_perfil, registrar_usuario};
 
-use grupos::{crear_grupo, invitar_a_grupo, listar_grupos, responder_invitacion_grupo};
+use grupos::{
+    crear_grupo, invitar_a_grupo, listar_grupos, registrar_gasto_grupo, responder_invitacion_grupo,
+    ver_grupo,
+};
 
 /// Dependencias compartidas por los handlers HTTP.
 ///
@@ -48,6 +51,9 @@ pub struct EstadoServidor {
     pub reloj: Arc<dyn Reloj>,
 
     pub generador_ids: Arc<dyn GeneradorIds>,
+
+    /// Repositorio de gastos compartidos y sus partes.
+    pub gastos: Arc<dyn RepositorioGastos>,
 }
 
 // Handler para la ruta raíz del servidor.
@@ -88,6 +94,10 @@ pub fn crear_router_con_estado(estado: EstadoServidor) -> Router {
             "/grupos/{id}/miembros/yo/respuesta",
             post(responder_invitacion_grupo),
         )
+        // Vista completa del grupo.
+        .route("/grupos/{id}", get(ver_grupo))
+        // Registro de gastos compartidos.
+        .route("/grupos/{id}/gastos", post(registrar_gasto_grupo))
         .with_state(Arc::new(estado))
 }
 
@@ -104,8 +114,8 @@ mod tests {
 
     use crate::aplicacion::fakes::{
         EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
-        RepositorioAmistadesFalso, RepositorioGruposFalso, RepositorioMiembrosFalso,
-        RepositorioUsuariosMemoria,
+        RepositorioAmistadesFalso, RepositorioGastosFalso, RepositorioGruposFalso,
+        RepositorioMiembrosFalso, RepositorioUsuariosMemoria,
     };
 
     use super::{EstadoServidor, crear_router_con_estado};
@@ -122,6 +132,8 @@ mod tests {
             grupos: Arc::new(RepositorioGruposFalso::nuevo()),
 
             miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
+
+            gastos: Arc::new(RepositorioGastosFalso::nuevo()),
 
             hasher: Arc::new(HasherContrasenasFalso::nuevo()),
 
@@ -153,8 +165,8 @@ mod tests {
         use crate::aplicacion::{
             fakes::{
                 EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
-                RepositorioAmistadesFalso, RepositorioGruposFalso, RepositorioMiembrosFalso,
-                RepositorioUsuariosMemoria,
+                RepositorioAmistadesFalso, RepositorioGastosFalso, RepositorioGruposFalso,
+                RepositorioMiembrosFalso, RepositorioUsuariosMemoria,
             },
             puertos::EmisorTokens,
         };
@@ -179,6 +191,8 @@ mod tests {
                 grupos: Arc::new(RepositorioGruposFalso::nuevo()),
 
                 miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
+
+                gastos: Arc::new(RepositorioGastosFalso::nuevo()),
 
                 hasher: Arc::new(HasherContrasenasFalso::nuevo()),
 
