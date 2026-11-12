@@ -11,8 +11,10 @@ use chrono::{DateTime, Duration, Utc};
 use crate::dominio::Usuario;
 
 use super::puertos::{
-    EmisorTokens, ErrorHasher, ErrorRepositorioUsuarios, ErrorToken, GeneradorIds,
-    HasherContrasenas, IdentidadToken, Reloj, RepositorioUsuarios, TokenEmitido,
+    Amistad, EmisorTokens, ErrorHasher, ErrorRepositorioAmistades, ErrorRepositorioGrupos,
+    ErrorRepositorioMiembros, ErrorRepositorioUsuarios, ErrorToken, GeneradorIds, Grupo,
+    HasherContrasenas, IdentidadToken, Miembro, Reloj, RepositorioAmistades, RepositorioGrupos,
+    RepositorioMiembros, RepositorioUsuarios, RolMiembro, TokenEmitido,
 };
 
 /// Repositorio de usuarios completamente en memoria.
@@ -266,6 +268,128 @@ impl EmisorTokens for EmisorTokensFalso {
         Ok(IdentidadToken {
             usuario_id: guardado.usuario_id.clone(),
         })
+    }
+}
+
+// ============================================================
+// Fakes sociales mínimos para pruebas HTTP/autenticación.
+//
+// Estos repositorios no almacenan información porque los tests
+// antiguos solamente necesitan construir EstadoServidor.
+// ============================================================
+
+#[derive(Debug, Default)]
+pub struct RepositorioAmistadesFalso;
+
+impl RepositorioAmistadesFalso {
+    pub fn nuevo() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl RepositorioAmistades for RepositorioAmistadesFalso {
+    async fn crear(&self, _amistad: &Amistad) -> Result<(), ErrorRepositorioAmistades> {
+        Ok(())
+    }
+
+    async fn actualizar_estado(
+        &self,
+        _id: &str,
+        _estado: super::puertos::EstadoAmistad,
+    ) -> Result<(), ErrorRepositorioAmistades> {
+        Ok(())
+    }
+
+    async fn buscar_por_id(&self, _id: &str) -> Result<Option<Amistad>, ErrorRepositorioAmistades> {
+        Ok(None)
+    }
+
+    async fn listar_por_usuario(
+        &self,
+        _usuario_id: &str,
+    ) -> Result<Vec<Amistad>, ErrorRepositorioAmistades> {
+        Ok(vec![])
+    }
+
+    async fn son_amigos(
+        &self,
+        _usuario_a: &str,
+        _usuario_b: &str,
+    ) -> Result<bool, ErrorRepositorioAmistades> {
+        Ok(false)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct RepositorioGruposFalso;
+
+impl RepositorioGruposFalso {
+    pub fn nuevo() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl RepositorioGrupos for RepositorioGruposFalso {
+    async fn crear(&self, _grupo: &Grupo) -> Result<(), ErrorRepositorioGrupos> {
+        Ok(())
+    }
+
+    async fn buscar_por_id(&self, _id: &str) -> Result<Option<Grupo>, ErrorRepositorioGrupos> {
+        Ok(None)
+    }
+
+    async fn listar_por_miembro(
+        &self,
+        _usuario_id: &str,
+    ) -> Result<Vec<Grupo>, ErrorRepositorioGrupos> {
+        Ok(vec![])
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct RepositorioMiembrosFalso;
+
+impl RepositorioMiembrosFalso {
+    pub fn nuevo() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl RepositorioMiembros for RepositorioMiembrosFalso {
+    async fn invitar(
+        &self,
+        _grupo_id: &str,
+        _usuario_id: &str,
+        _rol: RolMiembro,
+    ) -> Result<(), ErrorRepositorioMiembros> {
+        Ok(())
+    }
+
+    async fn responder(
+        &self,
+        _grupo_id: &str,
+        _usuario_id: &str,
+        _aceptar: bool,
+    ) -> Result<(), ErrorRepositorioMiembros> {
+        Ok(())
+    }
+
+    async fn listar_por_grupo(
+        &self,
+        _grupo_id: &str,
+    ) -> Result<Vec<Miembro>, ErrorRepositorioMiembros> {
+        Ok(vec![])
+    }
+
+    async fn es_miembro_aceptado(
+        &self,
+        _grupo_id: &str,
+        _usuario_id: &str,
+    ) -> Result<bool, ErrorRepositorioMiembros> {
+        Ok(false)
     }
 }
 

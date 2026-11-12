@@ -6,18 +6,23 @@ use axum::{
 };
 
 use crate::aplicacion::puertos::{
-    EmisorTokens, GeneradorIds, HasherContrasenas, Reloj, RepositorioUsuarios,
+    EmisorTokens, GeneradorIds, HasherContrasenas, Reloj, RepositorioAmistades, RepositorioGrupos,
+    RepositorioMiembros, RepositorioUsuarios,
 };
 
 mod autenticacion;
 mod error;
+mod grupos;
 mod ping;
 mod sesiones;
 mod usuarios;
 
 use ping::ping;
 use sesiones::iniciar_sesion;
+
 use usuarios::{obtener_perfil, registrar_usuario};
+
+use grupos::{crear_grupo, invitar_a_grupo, listar_grupos, responder_invitacion_grupo};
 
 /// Dependencias compartidas por los handlers HTTP.
 ///
@@ -26,6 +31,15 @@ use usuarios::{obtener_perfil, registrar_usuario};
 /// Argon2 y JWT se conectarán en `main.rs`.
 pub struct EstadoServidor {
     pub repositorio: Arc<dyn RepositorioUsuarios>,
+
+    /// Repositorio de amistades compartidas.
+    pub amistades: Arc<dyn RepositorioAmistades>,
+
+    /// Repositorio de grupos compartidos.
+    pub grupos: Arc<dyn RepositorioGrupos>,
+
+    /// Repositorio de miembros e invitaciones.
+    pub miembros: Arc<dyn RepositorioMiembros>,
 
     pub hasher: Arc<dyn HasherContrasenas>,
 
@@ -65,6 +79,15 @@ pub fn crear_router_con_estado(estado: EstadoServidor) -> Router {
         .route("/usuarios/yo", get(obtener_perfil))
         // Inicio de sesión y emisión del token temporal.
         .route("/sesiones", post(iniciar_sesion))
+        // Grupos del usuario e invitaciones pendientes.
+        .route("/grupos", post(crear_grupo).get(listar_grupos))
+        // El administrador invita a un amigo.
+        .route("/grupos/{id}/miembros", post(invitar_a_grupo))
+        // El invitado acepta o rechaza su invitación.
+        .route(
+            "/grupos/{id}/miembros/yo/respuesta",
+            post(responder_invitacion_grupo),
+        )
         .with_state(Arc::new(estado))
 }
 
@@ -81,6 +104,7 @@ mod tests {
 
     use crate::aplicacion::fakes::{
         EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
+        RepositorioAmistadesFalso, RepositorioGruposFalso, RepositorioMiembrosFalso,
         RepositorioUsuariosMemoria,
     };
 
@@ -92,6 +116,12 @@ mod tests {
     fn router_prueba() -> axum::Router {
         let estado = EstadoServidor {
             repositorio: Arc::new(RepositorioUsuariosMemoria::nuevo()),
+
+            amistades: Arc::new(RepositorioAmistadesFalso::nuevo()),
+
+            grupos: Arc::new(RepositorioGruposFalso::nuevo()),
+
+            miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
 
             hasher: Arc::new(HasherContrasenasFalso::nuevo()),
 
@@ -123,6 +153,7 @@ mod tests {
         use crate::aplicacion::{
             fakes::{
                 EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
+                RepositorioAmistadesFalso, RepositorioGruposFalso, RepositorioMiembrosFalso,
                 RepositorioUsuariosMemoria,
             },
             puertos::EmisorTokens,
@@ -142,9 +173,19 @@ mod tests {
             let tokens = Arc::new(EmisorTokensFalso::nuevo(60));
             let estado = EstadoServidor {
                 repositorio: Arc::new(RepositorioUsuariosMemoria::nuevo()),
+
+                amistades: Arc::new(RepositorioAmistadesFalso::nuevo()),
+
+                grupos: Arc::new(RepositorioGruposFalso::nuevo()),
+
+                miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
+
                 hasher: Arc::new(HasherContrasenasFalso::nuevo()),
+
                 tokens: tokens.clone(),
+
                 reloj: Arc::new(RelojFalso::nuevo(AHORA)),
+
                 generador_ids: Arc::new(GeneradorIdsFalso::nuevo(
                     (1..=10).map(|id| format!("usuario-{id}")).collect(),
                 )),
