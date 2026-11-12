@@ -33,14 +33,14 @@ export default function PantallaTasas() {
   const [cargando, setCargando] = useState(true);
   const [errorCarga, setErrorCarga] = useState<string>();
 
-  // Estados de autenticación y sesión
+  // Estados de autenticación y sesión (independientes de los datos locales)
   const [sesionActiva, setSesionActiva] = useState(false);
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
+  const [avisoSesionVencida, setAvisoSesionVencida] = useState<string | null>(null);
   
-  // Estado para el menú hamburguesa
+  // Menú hamburguesa
   const [menuAbierto, setMenuAbierto] = useState(false);
-  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false); // Estado para el submenú Social
-  const [mostrarModalSesionSocial, setMostrarModalSesionSocial] = useState(false); // Estado para el modal de aviso social
+  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
   
   // Formulario de tasa
   const [origen, setOrigen] = useState('USD');
@@ -60,21 +60,45 @@ export default function PantallaTasas() {
   const [creandoMoneda, setCreandoMoneda] = useState(false);
   const [eliminando, setEliminando] = useState<{ par: string; tasa: TasaHistorial } | null>(null);
 
-  // Carga inicial sin bloqueos ni redirecciones forzosas
+  // Carga inicial: datos locales autónomos + verificación de sesión separada
   useEffect(() => {
-    Promise.all([listarMonedas(), listarTasas(), obtenerMonedaBase(), estadoSesion()])
-      .then(([listaMonedas, listaPares, monedaBase, estadoSesionActual]) => {
+    Promise.all([listarMonedas(), listarTasas(), obtenerMonedaBase()])
+      .then(([listaMonedas, listaPares, monedaBase]) => {
         setMonedas(listaMonedas);
         setPares(listaPares);
         setBase(monedaBase);
-
-        // Guardamos el estado de la sesión de manera informativa para el menú
-        setSesionActiva(estadoSesionActual.activa);
-        setUsuario(estadoSesionActual.usuario);
       })
       .catch((err) => setErrorCarga(aErrorCampo(err).mensaje))
       .finally(() => setCargando(false));
+
+    estadoSesion()
+      .then((estadoSesionActual) => {
+        if (estadoSesionActual.vencida) {
+          setSesionActiva(false);
+          setUsuario(null);
+          setAvisoSesionVencida('Tu sesión venció, inicia sesión de nuevo');
+        } else {
+          setSesionActiva(estadoSesionActual.activa);
+          setUsuario(estadoSesionActual.usuario);
+        }
+      })
+      .catch(() => {
+        setSesionActiva(false);
+        setUsuario(null);
+      });
   }, []);
+
+  const handleCerrarSesionManual = async () => {
+    try {
+      await cerrarSesion();
+    } catch {
+      // Ignorar si el servidor no responde; limpiamos sesión local
+    }
+    setSesionActiva(false);
+    setUsuario(null);
+    setMenuAbierto(false);
+    setSubnivelSocialAbierto(false);
+  };
 
   const handleRegistrarTasa = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,7 +150,10 @@ export default function PantallaTasas() {
           <div className="flex items-center gap-3 relative">
             <div>
               <button
-                onClick={() => setMenuAbierto(!menuAbierto)}
+                onClick={() => {
+                  setMenuAbierto(!menuAbierto);
+                  if (menuAbierto) setSubnivelSocialAbierto(false);
+                }}
                 aria-label="Menú de navegación"
                 className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
               >
@@ -154,16 +181,8 @@ export default function PantallaTasas() {
                   </div>
 
                   {/* Sección Social (Entrega 6) */}
-                  
                   <button
-                    onClick={() => {
-                      if (!sesionActiva) {
-                        setMenuAbierto(false);
-                        setMostrarModalSesionSocial(true);
-                      } else {
-                        setSubnivelSocialAbierto(!subnivelSocialAbierto);
-                      }
-                    }}
+                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
                     className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
                   >
                     <span>Social</span>
@@ -172,8 +191,7 @@ export default function PantallaTasas() {
                     </span>
                   </button>
 
-                  {/* Submenú desplegable de Social */}
-                  {subnivelSocialAbierto && sesionActiva && (
+                  {subnivelSocialAbierto && (
                     <div className="bg-white border-y border-slate-100 py-1">
                       <Link
                         href="/amigos"
@@ -183,7 +201,7 @@ export default function PantallaTasas() {
                         }}
                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
                       >
-                         Amigos
+                        Amigos
                       </Link>
                       <Link
                         href="/grupos"
@@ -193,7 +211,7 @@ export default function PantallaTasas() {
                         }}
                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
                       >
-                         Grupos
+                        Grupos
                       </Link>
                     </div>
                   )}
@@ -205,30 +223,23 @@ export default function PantallaTasas() {
                       onClick={() => setMenuAbierto(false)}
                       className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
                     >
-                      Iniciar Sesión
+                      Iniciar sesión
                     </Link>
                   ) : (
                     <div>
-                      {/* Nombre del usuario logueado en el menú desplegable */}
-			<Link
-			  href="/perfil"
-			  onClick={() => setMenuAbierto(false)}
-			  className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-white border-b border-slate-100 hover:bg-slate-50 transition truncate"
-			>
-			  {usuario?.nombre_visible}
-			</Link>
+                      <Link
+                        href="/perfil"
+                        onClick={() => setMenuAbierto(false)}
+                        className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-white border-b border-slate-100 hover:bg-slate-50 transition truncate"
+                      >
+                        {usuario?.nombre_visible}
+                      </Link>
 
-                      {/* Botón para cerrar sesión */}
                       <button
-                        onClick={async () => {
-                          await cerrarSesion();
-                          setSesionActiva(false);
-                          setUsuario(null);
-                          setMenuAbierto(false);
-                        }}
+                        onClick={handleCerrarSesionManual}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                       >
-                        Cerrar Sesión
+                        Cerrar sesión
                       </button>
                     </div>
                   )}
@@ -239,6 +250,19 @@ export default function PantallaTasas() {
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Tasas y monedas</h1>
           </div>
         </div>
+
+        {/* Banner discreto si la sesión expiró (Entrega 5) sin bloquear Tasas */}
+        {avisoSesionVencida && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm flex justify-between items-center">
+            <span>
+              {avisoSesionVencida}.{' '}
+              <Link href="/login" className="font-semibold underline hover:text-amber-950">
+                Ir a iniciar sesión
+              </Link>
+            </span>
+            <button onClick={() => setAvisoSesionVencida(null)} className="font-bold cursor-pointer">✕</button>
+          </div>
+        )}
 
         <ErrorGeneral mensaje={errorCarga} />
 
@@ -430,43 +454,6 @@ export default function PantallaTasas() {
           </>
         )}
       </div>
-      
-      {/* Modal de Aviso de Sesión Requerida para la sección Social */}
-        {mostrarModalSesionSocial && (
-          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-sm w-full shadow-xl relative text-center">
-              
-              <button
-                onClick={() => setMostrarModalSesionSocial(false)}
-                className="absolute top-3 right-3 text-rose-500 hover:text-rose-700 p-2 rounded-xl hover:bg-rose-100/60 transition cursor-pointer text-lg font-bold"
-
-                aria-label="Cerrar"
-              >
-                ✕
-              </button>
-
-              <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-3 text-xl">
-                🔒
-              </div>
-
-              <h3 className="text-lg font-bold text-slate-900 mb-1">Inicia Sesión</h3>
-              <p className="text-xs text-slate-500 mb-5">
-                Para acceder a la sección de Amigos y Grupos compartidos debes iniciar sesión en tu cuenta.
-              </p>
-
-              <div className="flex flex-col gap-2">
-                <Link
-                  href="/login"
-                  onClick={() => setMostrarModalSesionSocial(false)}
-                  className="w-full bg-blue-600 hover:bg-blue-500 text-white font-medium py-2.5 rounded-xl text-sm transition shadow-sm"
-                >
-                  Iniciar Sesión
-                </Link>
-              </div>
-
-            </div>
-          </div>
-        )}
 
       {creandoMoneda && (
         <FormularioMoneda

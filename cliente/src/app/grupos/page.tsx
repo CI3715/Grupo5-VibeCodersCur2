@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { estadoSesion, cerrarSesion, DatosUsuario } from '../../services/authService';
 import {
   GrupoResumen,
@@ -12,18 +13,20 @@ import {
   listarAmistades,
   UsuarioSocial
 } from '../../services/socialService';
+import { listarMonedas, MonedaCatalogo } from '../../services/cambioService';
 import Link from 'next/link';
 import FormularioGrupo from '../../components/FormularioGrupo';
 //import FormularioGastoGrupo from '../../components/FormularioGastoGrupo';
 
 export default function GruposPage() {
+  const router = useRouter();
   const [cargando, setCargando] = useState(true);
+  const [sinConexion, setSinConexion] = useState(false);
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
 
-  // Navegación
+  // Navegación y sesión
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
-  const [mostrarModalSesionSocial, setMostrarModalSesionSocial] = useState(false);
   const [sesionActiva, setSesionActiva] = useState(false);
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
 
@@ -33,15 +36,92 @@ export default function GruposPage() {
   const [grupoActivoId, setGrupoActivoId] = useState<string | null>(null);
   const [detalleGrupo, setDetalleGrupo] = useState<DetalleGrupo | null>(null);
 
+  // Catálogo de monedas
+  const [monedasCatalogo, setMonedasCatalogo] = useState<MonedaCatalogo[]>([]);
+
   // Invitar a Grupo
   const [misAmigos, setMisAmigos] = useState<UsuarioSocial[]>([]);
   const [amigoAInvitar, setAmigoAInvitar] = useState('');
   const [invitando, setInvitando] = useState(false);
 
-  // Modales
+  // Modales y avisos
   const [mostrarModalCrearGrupo, setMostrarModalCrearGrupo] = useState(false);
   const [mostrarModalGasto, setMostrarModalGasto] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
+
+  const obtenerSimboloMoneda = (codigoMoneda?: string) => {
+    if (!codigoMoneda) return '$';
+    const monedaEncontrada = monedasCatalogo.find(
+      (m) => m.codigo.toUpperCase() === codigoMoneda.toUpperCase()
+    );
+    if (monedaEncontrada) return monedaEncontrada.simbolo;
+
+    switch (codigoMoneda.toUpperCase()) {
+      case 'USD': return '$';
+      case 'EUR': return '€';
+      case 'VES': return 'Bs.';
+      default: return codigoMoneda;
+    }
+  };
+
+  const limpiarEstadoLocal = () => {
+    setSesionActiva(false);
+    setUsuario(null);
+    setMenuAbierto(false);
+    setSubnivelSocialAbierto(false);
+    setGrupos([]);
+    setInvitacionesPendientes([]);
+    setGrupoActivoId(null);
+    setDetalleGrupo(null);
+  };
+
+  // Entrega 5: vencida: true llega una sola vez -> redirige con el aviso exacto
+  const redirigirPorSesionVencida = () => {
+    limpiarEstadoLocal();
+    localStorage.setItem('aviso_sesion', 'Tu sesión venció, inicia sesión de nuevo');
+    router.push('/login');
+  };
+
+  // Cierre de sesión manual
+  const handleCerrarSesionManual = async () => {
+    try {
+      await cerrarSesion();
+    } catch {
+      // Ignorar si ya estaba cerrada
+    }
+    limpiarEstadoLocal();
+    router.push('/login');
+  };
+
+  // Maneja errores del contrato Tauri: { sin_conexion: true } o { campo?, mensaje }
+  const manejarErrorContrato = async (err: any, setterMensaje?: (msg: string) => void) => {
+    if (err?.sin_conexion) {
+      setSinConexion(true);
+      return;
+    }
+
+    try {
+      const sesionActual = await estadoSesion();
+      if (sesionActual.vencida) {
+        redirigirPorSesionVencida();
+        return;
+      }
+      if (!sesionActual.activa) {
+        limpiarEstadoLocal();
+        return;
+      }
+    } catch {
+      // Continuar con el mensaje de error recibido
+    }
+
+    if (err?.mensaje) {
+      if (setterMensaje) {
+        setterMensaje(err.mensaje);
+      } else {
+        setErrorGeneral(err.mensaje);
+      }
+    }
+  };
 
   const cargarDatos = async () => {
     try {
@@ -52,11 +132,29 @@ export default function GruposPage() {
       const resAmigos = await listarAmistades();
       setMisAmigos(resAmigos.amigos);
 
-      if (!grupoActivoId && resGrupos.grupos.length > 0) {
-        setGrupoActivoId(resGrupos.grupos[0].id);
+      try {
+        const catalogo = await listarMonedas();
+        setMonedasCatalogo(catalogo);
+      } catch {
+        setMonedasCatalogo([
+          { codigo: 'USD', nombre: 'Dólar estadounidense', simbolo: '$', decimales: 2, de_fabrica: true },
+          { codigo: 'VES', nombre: 'Bolívar', simbolo: 'Bs.', decimales: 2, de_fabrica: true }
+        ]);
+      }
+
+      if (resGrupos.grupos.length > 0) {
+        const existeActual = resGrupos.grupos.some((g) => g.id === grupoActivoId);
+        if (!grupoActivoId || !existeActual) {
+          setGrupoActivoId(resGrupos.grupos[0].id);
+        } else {
+          await cargarDetalle(grupoActivoId);
+        }
+      } else {
+        setGrupoActivoId(null);
+        setDetalleGrupo(null);
       }
     } catch (err: any) {
-      setErrorGeneral(err?.mensaje || 'Error al cargar los grupos.');
+      await manejarErrorContrato(err);
     }
   };
 
@@ -65,55 +163,78 @@ export default function GruposPage() {
       const detalle = await verGrupo(id);
       setDetalleGrupo(detalle);
     } catch (err: any) {
-      setErrorGeneral(err?.mensaje || 'No se pudo cargar el detalle del grupo.');
+      await manejarErrorContrato(err);
     }
   };
 
   useEffect(() => {
     const init = async () => {
       setCargando(true);
+      setSinConexion(false);
+      setErrorGeneral(null);
+
       try {
         const sesion = await estadoSesion();
-        setSesionActiva(sesion.activa);
+
+        // Entrega 5: Si el token expiró, avisar y mandar a /login
+        if (sesion.vencida) {
+          redirigirPorSesionVencida();
+          return;
+        }
+
+        // Entrega 6: Sin sesión -> no redirige; muestra invitación a iniciar sesión
+        if (!sesion.activa) {
+          setSesionActiva(false);
+          setUsuario(null);
+          return;
+        }
+
+        setSesionActiva(true);
         setUsuario(sesion.usuario);
-        if (sesion.activa) {
-          await cargarDatos();
+        await cargarDatos();
+      } catch (err: any) {
+        if (err?.sin_conexion) {
+          setSinConexion(true);
+        } else if (err?.mensaje) {
+          setErrorGeneral(err.mensaje);
         }
       } finally {
         setCargando(false);
       }
     };
     init();
-  }, []);
+  }, [router]);
 
   useEffect(() => {
-    if (grupoActivoId) {
+    if (sesionActiva && grupoActivoId) {
       cargarDetalle(grupoActivoId);
     }
-  }, [grupoActivoId]);
+  }, [grupoActivoId, sesionActiva]);
 
   const handleInvitarAmigo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!grupoActivoId || !amigoAInvitar) return;
+    setSinConexion(false);
     setInvitando(true);
     try {
       await invitarAGrupo(grupoActivoId, amigoAInvitar);
       setAviso(`Invitación enviada a @${amigoAInvitar}.`);
       setAmigoAInvitar('');
     } catch (err: any) {
-      setAviso(err?.mensaje || 'No se pudo invitar (solo el creador puede invitar a sus amigos).');
+      await manejarErrorContrato(err, setAviso);
     } finally {
       setInvitando(false);
     }
   };
 
   const handleResponderInvitacion = async (idGrupo: string, aceptar: boolean) => {
+    setSinConexion(false);
     try {
       await responderInvitacionGrupo(idGrupo, aceptar);
       setAviso(aceptar ? 'Invitación aceptada.' : 'Invitación rechazada.');
       await cargarDatos();
     } catch (err: any) {
-      setAviso(err?.mensaje || 'Error al procesar la invitación.');
+      await manejarErrorContrato(err, setAviso);
     }
   };
 
@@ -149,14 +270,7 @@ export default function GruposPage() {
                   </Link>
 
                   <button
-                    onClick={() => {
-                      if (!sesionActiva) {
-                        setMenuAbierto(false);
-                        setMostrarModalSesionSocial(true);
-                      } else {
-                        setSubnivelSocialAbierto(!subnivelSocialAbierto);
-                      }
-                    }}
+                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
                     className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
                   >
                     <span>Social</span>
@@ -165,7 +279,7 @@ export default function GruposPage() {
                     </span>
                   </button>
 
-                  {subnivelSocialAbierto && sesionActiva && (
+                  {subnivelSocialAbierto && (
                     <div className="bg-white border-y border-slate-100 py-1">
                       <Link
                         href="/amigos"
@@ -189,7 +303,7 @@ export default function GruposPage() {
                       onClick={() => setMenuAbierto(false)}
                       className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
                     >
-                      Iniciar Sesión
+                      Iniciar sesión
                     </Link>
                   ) : (
                     <div>
@@ -201,16 +315,10 @@ export default function GruposPage() {
                         {usuario?.nombre_visible}
                       </Link>
                       <button
-                        onClick={async () => {
-                          await cerrarSesion();
-                          setSesionActiva(false);
-                          setUsuario(null);
-                          setMenuAbierto(false);
-                          setSubnivelSocialAbierto(false);
-                        }}
+                        onClick={handleCerrarSesionManual}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                       >
-                        Cerrar Sesión
+                        Cerrar sesión
                       </button>
                     </div>
                   )}
@@ -221,13 +329,22 @@ export default function GruposPage() {
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Grupos</h1>
           </div>
 
-          <button
-            onClick={() => setMostrarModalCrearGrupo(true)}
-            className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer text-sm"
-          >
-            <span className="text-lg leading-none">+</span> Nuevo grupo
-          </button>
+          {sesionActiva && !sinConexion && (
+            <button
+              onClick={() => setMostrarModalCrearGrupo(true)}
+              className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer text-sm"
+            >
+              <span className="text-lg leading-none">+</span> Nuevo grupo
+            </button>
+          )}
         </div>
+
+        {/* Aviso si llega sin_conexion: true */}
+        {sinConexion && (
+          <div className="bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-xl text-sm mb-4 text-center">
+            No hay conexión con el servidor.
+          </div>
+        )}
 
         {aviso && (
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-sm mb-4 shadow-sm flex justify-between items-center">
@@ -244,6 +361,28 @@ export default function GruposPage() {
 
         {cargando ? (
           <div className="text-center py-12 text-slate-400 animate-pulse text-lg">Cargando sección de grupos...</div>
+        ) : sinConexion ? null : !sesionActiva ? (
+          /* Entrega 6: Sin sesión, invitar a iniciar sesión */
+          <div className="bg-white border border-slate-200 rounded-2xl p-8 shadow-sm text-center max-w-md mx-auto w-full my-6">
+            <h2 className="text-xl font-bold text-slate-900 mb-2">Inicia sesión para ver tus grupos</h2>
+            <p className="text-sm text-slate-500 mb-6">
+              Para crear grupos, aceptar invitaciones y compartir gastos necesitas tener una sesión activa.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <Link
+                href="/login"
+                className="bg-blue-600 hover:bg-blue-500 text-white font-medium px-5 py-2.5 rounded-xl text-sm transition shadow-sm"
+              >
+                Iniciar sesión
+              </Link>
+              <Link
+                href="/registro"
+                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium px-5 py-2.5 rounded-xl text-sm transition"
+              >
+                Crear cuenta
+              </Link>
+            </div>
+          </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
             
@@ -327,7 +466,7 @@ export default function GruposPage() {
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        {detalleGrupo.grupo.actividad_fecha} • Creado por <span className="font-semibold text-slate-700">@{detalleGrupo.grupo.creador}</span>
+                        {detalleGrupo.grupo.actividad_fecha} 
                       </p>
                       {detalleGrupo.grupo.descripcion && (
                         <p className="text-xs text-slate-400 italic mt-1">{detalleGrupo.grupo.descripcion}</p>
@@ -354,29 +493,36 @@ export default function GruposPage() {
                       ))}
                     </div>
 
-                    <form onSubmit={handleInvitarAmigo} className="flex gap-2 pt-2 border-t border-slate-200/60">
-                      <select
-                        value={amigoAInvitar}
-                        onChange={(e) => setAmigoAInvitar(e.target.value)}
-                        className="flex-1 bg-white border border-slate-300 rounded-xl px-2.5 py-1 text-xs text-slate-900 focus:outline-none"
-                      >
-                        <option value="">Seleccionar amigo a invitar...</option>
-                        {misAmigos
-                          .filter((a) => !detalleGrupo.miembros.includes(a.nombre_usuario))
-                          .map((a) => (
-                            <option key={a.id} value={a.nombre_usuario}>
-                              {a.nombre_visible} (@{a.nombre_usuario})
-                            </option>
-                          ))}
-                      </select>
-                      <button
-                        type="submit"
-                        disabled={invitando || !amigoAInvitar}
-                        className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50"
-                      >
-                        Invitar
-                      </button>
-                    </form>
+                    {/* Validación de Administrador / Creador */}
+                    {usuario?.nombre_usuario === detalleGrupo.grupo.creador ? (
+                      <form onSubmit={handleInvitarAmigo} className="flex gap-2 pt-2 border-t border-slate-200/60">
+                        <select
+                          value={amigoAInvitar}
+                          onChange={(e) => setAmigoAInvitar(e.target.value)}
+                          className="flex-1 bg-white border border-slate-300 rounded-xl px-2.5 py-1 text-xs text-slate-900 focus:outline-none"
+                        >
+                          <option value="">Seleccionar amigo a invitar...</option>
+                          {misAmigos
+                            .filter((a) => !detalleGrupo.miembros.includes(a.nombre_usuario))
+                            .map((a) => (
+                              <option key={a.id} value={a.nombre_usuario}>
+                                {a.nombre_visible} (@{a.nombre_usuario})
+                              </option>
+                            ))}
+                        </select>
+                        <button
+                          type="submit"
+                          disabled={invitando || !amigoAInvitar}
+                          className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          Invitar
+                        </button>
+                      </form>
+                    ) : (
+                      <p className="text-xs text-slate-400">
+                        No puedes invitar a otros al grupo por no ser administrador.
+                      </p>
+                    )}
                   </div>
 
                   {/* Balances */}
@@ -387,6 +533,7 @@ export default function GruposPage() {
                         const num = parseFloat(b.balance);
                         const esPositivo = num > 0;
                         const esCero = num === 0;
+                        const simboloMoneda = obtenerSimboloMoneda(detalleGrupo.grupo.moneda);
                         return (
                           <div
                             key={b.usuario}
@@ -400,7 +547,7 @@ export default function GruposPage() {
                           >
                             <span className="text-xs font-medium truncate">@{b.usuario}</span>
                             <span className="text-base font-bold mt-1">
-                              {esPositivo ? `+$${b.balance}` : esCero ? '$0.00' : `-$${Math.abs(num).toFixed(2)}`}
+                              {esPositivo ? `+${simboloMoneda}${b.balance}` : esCero ? `${simboloMoneda}0.00` : `-${simboloMoneda}${Math.abs(num).toFixed(2)}`}
                             </span>
                           </div>
                         );
@@ -415,31 +562,42 @@ export default function GruposPage() {
                       <p className="text-xs text-slate-400 py-4 text-center">No hay gastos registrados en este grupo aún.</p>
                     ) : (
                       <div className="space-y-2.5">
-                        {detalleGrupo.gastos.map((gst) => (
-                          <div key={gst.id} className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-                            <div className="flex justify-between items-start mb-1.5">
-                              <div>
-                                <h4 className="font-bold text-slate-900 text-sm">{gst.concepto}</h4>
-                                <p className="text-xs text-slate-400">
-                                  Pagado por <span className="font-semibold text-slate-700">@{gst.pagador}</span> el {gst.fecha}
-                                </p>
-                              </div>
-                              <span className="font-extrabold text-sm text-slate-900">${gst.monto}</span>
-                            </div>
-
-                            <div className="mt-2 pt-2 border-t border-slate-200/60 space-y-1">
-                              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">División:</p>
-                              {gst.partes?.map((p) => (
-                                <div key={p.usuario} className="flex justify-between items-center text-xs text-slate-700">
-                                  <span>@{p.usuario}</span>
-                                  <span className="font-medium">
-                                    ${p.monto} {p.con_residuo && <span className="text-[10px] bg-amber-200 text-amber-900 px-1.5 py-0.5 rounded font-normal ml-1">incluye 0,01 de redondeo</span>}
-                                  </span>
+                        {detalleGrupo.gastos.map((gst) => {
+                          const simboloMoneda = obtenerSimboloMoneda(detalleGrupo.grupo.moneda);
+                          return (
+                            <div key={gst.id} className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                              <div className="flex justify-between items-start mb-1.5">
+                                <div>
+                                  <h4 className="font-bold text-slate-900 text-sm">{gst.concepto}</h4>
+                                  <p className="text-xs text-slate-400">
+                                    Pagado por <span className="font-semibold text-slate-700">@{gst.pagador}</span> el {gst.fecha}
+                                  </p>
                                 </div>
-                              ))}
+                                <span className="font-extrabold text-sm text-slate-900">{simboloMoneda}{gst.monto}</span>
+                              </div>
+
+                              <div className="mt-2 pt-2 border-t border-slate-200/60 space-y-1">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">División:</p>
+                                {gst.partes?.map((p) => (
+                                  <div key={p.usuario} className="flex justify-between items-center text-xs text-slate-700">
+                                    <span>@{p.usuario}</span>
+                                    <span className="font-medium flex items-center gap-1.5">
+                                      {simboloMoneda}{p.monto} 
+                                      {p.con_residuo && (
+                                        <span 
+                                          title="incluye 0,01 de redondeo" 
+                                          className="inline-flex items-center justify-center w-4 h-4 bg-amber-200 hover:bg-amber-100 text-amber-900 hover:text-amber-950 rounded-full text-[10px] font-bold cursor-default select-none transition-colors"
+                                        >
+                                          !
+                                        </span>
+                                      )}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -457,7 +615,7 @@ export default function GruposPage() {
 
       </div>
 
-      {/* Modal para Crear Grupo */}
+      {/* Modal para Crear Grupo 
       {mostrarModalCrearGrupo && (
         <FormularioGrupo
           onCerrar={() => setMostrarModalCrearGrupo(false)}
@@ -466,21 +624,6 @@ export default function GruposPage() {
             setAviso(`Grupo "${nuevo.nombre}" creado exitosamente.`);
             cargarDatos();
             setGrupoActivoId(nuevo.id);
-          }}
-        />
-      )}
-
-      {/* Modal para Registrar Gasto 
-      {mostrarModalGasto && grupoActivoId && detalleGrupo && (
-        <FormularioGastoGrupo
-          grupoId={grupoActivoId}
-          miembros={detalleGrupo.miembros}
-          usuarioActual={usuario?.nombre_usuario || ''}
-          onCerrar={() => setMostrarModalGasto(false)}
-          onRegistrado={() => {
-            setMostrarModalGasto(false);
-            setAviso('Gasto registrado exitosamente.');
-            cargarDetalle(grupoActivoId);
           }}
         />
       )}*/}

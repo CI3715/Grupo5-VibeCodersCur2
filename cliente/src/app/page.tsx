@@ -32,8 +32,7 @@ export default function Home() {
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
   
   const [menuAbierto, setMenuAbierto] = useState(false);
-  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false); // Estado para el submenú Social
-  const [mostrarModalSesionSocial, setMostrarModalSesionSocial] = useState(false); // Estado para el modal de aviso social
+  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
 
   // Estados de autenticación y sesión
   const [sesionActiva, setSesionActiva] = useState(false);
@@ -80,10 +79,9 @@ export default function Home() {
     setCargando(true);
     setErrorGeneral(null);
     try {
-      const [listaMonedas, respuestaCuentas, estadoSesionActual] = await Promise.all([
+      const [listaMonedas, respuestaCuentas] = await Promise.all([
         obtenerMonedas(),
         obtenerCuentas(),
-        estadoSesion()
       ]);
 
       setMonedas(listaMonedas);
@@ -92,15 +90,22 @@ export default function Home() {
       }
       setCuentas(respuestaCuentas.cuentas);
       setSubtotales(respuestaCuentas.subtotales);
-
-      // Cargar estado de sesión
-      setSesionActiva(estadoSesionActual.activa);
-      setUsuario(estadoSesionActual.usuario);
-      setSesionVencida(estadoSesionActual.vencida);
-    } catch (err: any) {
+    } catch {
       setErrorGeneral('No se pudo cargar la información de las cuentas.');
     } finally {
       setCargando(false);
+    }
+
+    // Verificar sesión de forma independiente a las cuentas locales
+    try {
+      const estadoSesionActual = await estadoSesion();
+      setSesionActiva(estadoSesionActual.activa);
+      setUsuario(estadoSesionActual.usuario);
+      setSesionVencida(estadoSesionActual.vencida);
+    } catch {
+      setSesionActiva(false);
+      setUsuario(null);
+      setSesionVencida(false);
     }
   };
 
@@ -133,6 +138,18 @@ export default function Home() {
     }
   };
 
+  const handleCerrarSesionManual = async () => {
+    try {
+      await cerrarSesion();
+    } catch {
+      // Ignorar si el servidor no responde; limpiamos sesión local
+    }
+    setSesionActiva(false);
+    setUsuario(null);
+    setMenuAbierto(false);
+    setSubnivelSocialAbierto(false);
+  };
+
   const obtenerColorPorTipo = (tipo: string) => {
     switch (tipo) {
       case 'efectivo': return 'bg-emerald-500';
@@ -159,8 +176,14 @@ export default function Home() {
         
         {/* Banner de Sesión Vencida */}
         {sesionVencida && (
-          <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm mb-3 text-center font-medium shrink-0">
-             Tu sesión venció, inicia sesión de nuevo.
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm mb-3 flex justify-between items-center font-medium shrink-0">
+            <span>
+              Tu sesión venció, inicia sesión de nuevo.{' '}
+              <Link href="/login" className="font-semibold underline hover:text-amber-950">
+                Ir a iniciar sesión
+              </Link>
+            </span>
+            <button onClick={() => setSesionVencida(false)} className="font-bold cursor-pointer">✕</button>
           </div>
         )}
 
@@ -181,7 +204,6 @@ export default function Home() {
                 ☰
               </button>
 
-              {/* El menú se muestra u oculta según el estado menuAbierto */}
               {menuAbierto && (
                 <div className="absolute left-0 mt-2 w-56 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
                   <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
@@ -203,16 +225,8 @@ export default function Home() {
                   </Link>
 
                   {/* Sección Social (Entrega 6) */}
-                  
                   <button
-                    onClick={() => {
-                      if (!sesionActiva) {
-                        setMenuAbierto(false);
-                        setMostrarModalSesionSocial(true);
-                      } else {
-                        setSubnivelSocialAbierto(!subnivelSocialAbierto);
-                      }
-                    }}
+                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
                     className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
                   >
                     <span>Social</span>
@@ -221,8 +235,7 @@ export default function Home() {
                     </span>
                   </button>
 
-                  {/* Submenú desplegable de Social */}
-                  {subnivelSocialAbierto && sesionActiva && (
+                  {subnivelSocialAbierto && (
                     <div className="bg-white border-y border-slate-100 py-1">
                       <Link
                         href="/amigos"
@@ -232,7 +245,7 @@ export default function Home() {
                         }}
                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
                       >
-                         Amigos
+                        Amigos
                       </Link>
                       <Link
                         href="/grupos"
@@ -242,23 +255,20 @@ export default function Home() {
                         }}
                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
                       >
-                         Grupos
+                        Grupos
                       </Link>
                     </div>
                   )}
 
-
                   {/* Opciones de Autenticación Condicionales */}
                   {!sesionActiva ? (
-                    <>
-                      <Link
-                        href="/login"
-                        onClick={() => setMenuAbierto(false)}
-                        className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
-                      >
-                        Iniciar Sesión
-                      </Link>
-                    </>
+                    <Link
+                      href="/login"
+                      onClick={() => setMenuAbierto(false)}
+                      className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
+                    >
+                      Iniciar sesión
+                    </Link>
                   ) : (
                     <div>
                       <Link
@@ -270,16 +280,10 @@ export default function Home() {
                       </Link>
 
                       <button
-                        onClick={async () => {
-                          await cerrarSesion();
-                          setSesionActiva(false);
-                          setUsuario(null);
-                          setMenuAbierto(false);
-                          setSubnivelSocialAbierto(false);
-                        }}
+                        onClick={handleCerrarSesionManual}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                       >
-                        Cerrar Sesión
+                        Cerrar sesión
                       </button>
                     </div>
                   )}
@@ -531,43 +535,6 @@ export default function Home() {
                   </button>
                 </div>
               </form>
-            </div>
-          </div>
-        )}
-
-        {/* Modal de Aviso de Sesión Requerida para la sección Social */}
-        {mostrarModalSesionSocial && (
-          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-sm w-full shadow-xl relative text-center">
-              
-              <button
-                onClick={() => setMostrarModalSesionSocial(false)}
-                className="absolute top-3 right-3 text-rose-500 hover:text-rose-700 p-2 rounded-xl hover:bg-rose-100/60 transition cursor-pointer text-lg font-bold"
-
-                aria-label="Cerrar"
-              >
-                ✕
-              </button>
-
-              <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-3 text-xl">
-                🔒
-              </div>
-
-              <h3 className="text-lg font-bold text-slate-900 mb-1">Inicia Sesión</h3>
-              <p className="text-xs text-slate-500 mb-5">
-                Para acceder a la sección de Amigos y Grupos compartidos debes iniciar sesión en tu cuenta.
-              </p>
-
-              <div className="flex flex-col gap-2">
-                <Link
-                  href="/login"
-                  onClick={() => setMostrarModalSesionSocial(false)}
-                  className="w-full bg-blue-600 hover:bg-blue-500 text-white font-medium py-2.5 rounded-xl text-sm transition shadow-sm"
-                >
-                  Iniciar Sesión
-                </Link>
-              </div>
-
             </div>
           </div>
         )}

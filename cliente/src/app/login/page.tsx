@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { iniciarSesion } from '../../services/authService';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -15,6 +15,16 @@ export default function LoginPage() {
   const [errorCorreo, setErrorCorreo] = useState<string | null>(null);
   const [errorContrasena, setErrorContrasena] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
+  const [avisoSesionExpirada, setAvisoSesionExpirada] = useState<string | null>(null);
+
+  // Leer si el usuario fue redirigido por sesión expirada
+  useEffect(() => {
+    const aviso = localStorage.getItem('aviso_sesion');
+    if (aviso) {
+      setAvisoSesionExpirada(aviso);
+      localStorage.removeItem('aviso_sesion');
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -25,14 +35,17 @@ export default function LoginPage() {
 
     try {
       await iniciarSesion({ correo, contrasena });
-      // Redirigir a patrimonio o cuentas al iniciar sesión con éxito
+      // Redirigir a cuentas al iniciar sesión con éxito
       router.push('/');
     } catch (err: any) {
-      if (err.campo === 'correo') setErrorCorreo(err.mensaje);
-      else if (err.campo === 'contrasena') setErrorContrasena(err.mensaje);
-      else {
-        // Mensaje genérico de seguridad exigido por la especificación
-        setErrorGeneral(err.mensaje || 'Correo o contraseña incorrectos.');
+      if (err?.sin_conexion) {
+        setErrorGeneral('No hay conexión con el servidor.');
+      } else if (err?.campo === 'correo') {
+        setErrorCorreo(err.mensaje);
+      } else if (err?.campo === 'contrasena') {
+        setErrorContrasena(err.mensaje);
+      } else {
+        setErrorGeneral(err?.mensaje || 'Correo o contraseña incorrectos.');
       }
     } finally {
       setCargando(false);
@@ -52,6 +65,13 @@ export default function LoginPage() {
         </Link>
 
         <h1 className="text-3xl font-bold text-slate-900 mb-6">Iniciar Sesión</h1>
+
+        {/* Banner de sesión expirada */}
+        {avisoSesionExpirada && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm mb-4 text-center">
+            {avisoSesionExpirada}
+          </div>
+        )}
 
         {errorGeneral && (
           <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-xl text-sm mb-4 text-center">

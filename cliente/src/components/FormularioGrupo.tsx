@@ -68,12 +68,6 @@ export default function FormularioGrupo({ onCerrar, onCreado }: FormularioGrupoP
   return (
     <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
       <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-md w-full shadow-xl relative">
-        <button 
-          onClick={onCerrar} 
-          className="absolute top-4 right-4 text-slate-400 hover:text-slate-700 text-xl font-bold cursor-pointer"
-        >
-          ✕
-        </button>
         
         <h2 className="text-xl font-bold mb-4 text-slate-900">Crear Nuevo Grupo</h2>
 

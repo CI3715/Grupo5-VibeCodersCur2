@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { 
   estadoSesion, 
   cerrarSesion, 
@@ -18,19 +19,20 @@ import {
 import Link from 'next/link';
 
 export default function AmigosPage() {
+  const router = useRouter();
   const [cargando, setCargando] = useState(true);
+  const [sinConexion, setSinConexion] = useState(false);
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
 
   // Estados de navegación y menú hamburguesa
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
-  const [mostrarModalSesionSocial, setMostrarModalSesionSocial] = useState(false);
 
   // Estados de sesión
   const [sesionActiva, setSesionActiva] = useState(false);
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
 
-  // Estados de datos de Amigos (conectados con backend)
+  // Estados de datos de Amigos
   const [terminoBusqueda, setTerminoBusqueda] = useState('');
   const [resultadoBusqueda, setResultadoBusqueda] = useState<UsuarioSocial | null>(null);
   const [buscando, setBuscando] = useState(false);
@@ -41,7 +43,65 @@ export default function AmigosPage() {
   const [solicitudesEnviadas, setSolicitudesEnviadas] = useState<UsuarioSocial[]>([]);
   const [aviso, setAviso] = useState<string | null>(null);
 
-  // Carga las listas de amigos y solicitudes desde el servicio
+  const limpiarEstadoLocal = () => {
+    setSesionActiva(false);
+    setUsuario(null);
+    setMenuAbierto(false);
+    setSubnivelSocialAbierto(false);
+    setAmigos([]);
+    setSolicitudesRecibidas([]);
+    setSolicitudesEnviadas([]);
+  };
+
+  // Entrega 5: vencida: true llega una sola vez -> redirige con el aviso exacto
+  const redirigirPorSesionVencida = () => {
+    limpiarEstadoLocal();
+    localStorage.setItem('aviso_sesion', 'Tu sesión venció, inicia sesión de nuevo');
+    router.push('/login');
+  };
+
+  // Cierre de sesión manual
+  const handleCerrarSesionManual = async () => {
+    try {
+      await cerrarSesion();
+    } catch {
+      // Ignorar si ya estaba cerrada
+    }
+    limpiarEstadoLocal();
+    router.push('/login');
+  };
+
+  // Maneja errores del contrato Tauri: { sin_conexion: true } o { campo?, mensaje }
+  // Si la sesión venció durante una acción, consulta estadoSesion() para disparar el aviso exacto
+  const manejarErrorContrato = async (err: any, setterMensaje?: (msg: string) => void) => {
+    if (err?.sin_conexion) {
+      setSinConexion(true);
+      return;
+    }
+
+    try {
+      const sesionActual = await estadoSesion();
+      if (sesionActual.vencida) {
+        redirigirPorSesionVencida();
+        return;
+      }
+      if (!sesionActual.activa) {
+        limpiarEstadoLocal();
+        return;
+      }
+    } catch {
+      // Si estadoSesion también falla por red, lo manejamos abajo
+    }
+
+    if (err?.mensaje) {
+      if (setterMensaje) {
+        setterMensaje(err.mensaje);
+      } else {
+        setErrorGeneral(err.mensaje);
+      }
+    }
+  };
+
   const cargarDatosSociales = async () => {
     try {
       const res = await listarAmistades();
@@ -49,38 +109,54 @@ export default function AmigosPage() {
       setSolicitudesRecibidas(res.solicitudes_recibidas);
       setSolicitudesEnviadas(res.solicitudes_enviadas);
     } catch (err: any) {
-      setErrorGeneral(err?.mensaje || 'Error al obtener la lista de amistades.');
-    }
-  };
-
-  // Carga inicial de sesión y datos
-  const cargarDatosSesion = async () => {
-    setCargando(true);
-    setErrorGeneral(null);
-    try {
-      const estadoSesionActual = await estadoSesion();
-      setSesionActiva(estadoSesionActual.activa);
-      setUsuario(estadoSesionActual.usuario);
-
-      if (estadoSesionActual.activa) {
-        await cargarDatosSociales();
-      }
-    } catch (err: any) {
-      setErrorGeneral('No se pudo conectar con el servidor o verificar la sesión.');
-    } finally {
-      setCargando(false);
+      await manejarErrorContrato(err);
     }
   };
 
   useEffect(() => {
-    cargarDatosSesion();
-  }, []);
+    const inicializar = async () => {
+      setCargando(true);
+      setSinConexion(false);
+      setErrorGeneral(null);
 
-  // Buscador exacto por nombre_usuario conectando con Tauri / API
+      try {
+        const estadoSesionActual = await estadoSesion();
+
+        // Entrega 5: Si el token expiró, avisar y mandar a /login
+        if (estadoSesionActual.vencida) {
+          redirigirPorSesionVencida();
+          return;
+        }
+
+        // Entrega 6: Sin sesión -> no redirige a la fuerza; muestra invitación a iniciar sesión
+        if (!estadoSesionActual.activa) {
+          setSesionActiva(false);
+          setUsuario(null);
+          return;
+        }
+
+        setSesionActiva(true);
+        setUsuario(estadoSesionActual.usuario);
+        await cargarDatosSociales();
+      } catch (err: any) {
+        if (err?.sin_conexion) {
+          setSinConexion(true);
+        } else if (err?.mensaje) {
+          setErrorGeneral(err.mensaje);
+        }
+      } finally {
+        setCargando(false);
+      }
+    };
+    inicializar();
+  }, [router]);
+
+  // Buscador exacto por nombre_usuario
   const handleBuscarAmigo = async (e: React.FormEvent) => {
     e.preventDefault();
     setAvisoBusqueda(null);
     setResultadoBusqueda(null);
+    setSinConexion(false);
 
     const termino = terminoBusqueda.trim();
     if (!termino) return;
@@ -90,13 +166,14 @@ export default function AmigosPage() {
       const usuarioEncontrado = await buscarUsuario(termino);
       setResultadoBusqueda(usuarioEncontrado);
     } catch (err: any) {
-      setAvisoBusqueda(err?.mensaje || 'No se encontró ningún usuario con ese nombre de usuario exacto.');
+      await manejarErrorContrato(err, setAvisoBusqueda);
     } finally {
       setBuscando(false);
     }
   };
 
   const handleEnviarSolicitud = async (amigo: UsuarioSocial) => {
+    setSinConexion(false);
     try {
       await invitarAmigo(amigo.nombre_usuario);
       setResultadoBusqueda(null);
@@ -104,37 +181,40 @@ export default function AmigosPage() {
       setAviso(`Solicitud de amistad enviada a ${amigo.nombre_visible}.`);
       await cargarDatosSociales();
     } catch (err: any) {
-      setAviso(err?.mensaje || 'No se pudo enviar la solicitud de amistad.');
+      await manejarErrorContrato(err, setAviso);
     }
   };
 
   const handleAceptarSolicitud = async (sol: SolicitudAmistadRecibida) => {
+    setSinConexion(false);
     try {
       await responderAmistad(sol.id, true);
       setAviso(`Ahora eres amigo de ${sol.usuario.nombre_visible}.`);
       await cargarDatosSociales();
     } catch (err: any) {
-      setAviso(err?.mensaje || 'Error al aceptar la solicitud.');
+      await manejarErrorContrato(err, setAviso);
     }
   };
 
   const handleRechazarSolicitud = async (idSolicitud: string) => {
+    setSinConexion(false);
     try {
       await responderAmistad(idSolicitud, false);
       setAviso('Solicitud rechazada.');
       await cargarDatosSociales();
     } catch (err: any) {
-      setAviso(err?.mensaje || 'Error al rechazar la solicitud.');
+      await manejarErrorContrato(err, setAviso);
     }
   };
 
   const handleEliminarAmigo = async (idAmigo: string) => {
+    setSinConexion(false);
     try {
       await eliminarAmistad(idAmigo);
       setAviso('Amigo eliminado de tu lista.');
       await cargarDatosSociales();
     } catch (err: any) {
-      setAviso(err?.mensaje || 'Error al eliminar el amigo.');
+      await manejarErrorContrato(err, setAviso);
     }
   };
 
@@ -185,14 +265,7 @@ export default function AmigosPage() {
 
                   {/* Sección Social */}
                   <button
-                    onClick={() => {
-                      if (!sesionActiva) {
-                        setMenuAbierto(false);
-                        setMostrarModalSesionSocial(true);
-                      } else {
-                        setSubnivelSocialAbierto(!subnivelSocialAbierto);
-                      }
-                    }}
+                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
                     className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
                   >
                     <span>Social</span>
@@ -201,7 +274,7 @@ export default function AmigosPage() {
                     </span>
                   </button>
 
-                  {subnivelSocialAbierto && sesionActiva && (
+                  {subnivelSocialAbierto && (
                     <div className="bg-white border-y border-slate-100 py-1">
                       <div className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-400 bg-slate-50 select-none">
                         Amigos
@@ -214,7 +287,7 @@ export default function AmigosPage() {
                         }}
                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
                       >
-                         Grupos
+                        Grupos
                       </Link>
                     </div>
                   )}
@@ -225,7 +298,7 @@ export default function AmigosPage() {
                       onClick={() => setMenuAbierto(false)}
                       className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
                     >
-                      Iniciar Sesión
+                      Iniciar sesión
                     </Link>
                   ) : (
                     <div>
@@ -237,16 +310,10 @@ export default function AmigosPage() {
                         {usuario?.nombre_visible}
                       </Link>
                       <button
-                        onClick={async () => {
-                          await cerrarSesion();
-                          setSesionActiva(false);
-                          setUsuario(null);
-                          setMenuAbierto(false);
-                          setSubnivelSocialAbierto(false);
-                        }}
+                        onClick={handleCerrarSesionManual}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                       >
-                        Cerrar Sesión
+                        Cerrar sesión
                       </button>
                     </div>
                   )}
@@ -257,6 +324,13 @@ export default function AmigosPage() {
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Amigos</h1>
           </div>
         </div>
+
+        {/* Aviso si llega sin_conexion: true */}
+        {sinConexion && (
+          <div className="bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-xl text-sm mb-4 text-center">
+            No hay conexión con el servidor.
+          </div>
+        )}
 
         {aviso && (
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-sm mb-4 shadow-sm flex justify-between items-center">
@@ -273,13 +347,35 @@ export default function AmigosPage() {
 
         {cargando ? (
           <div className="text-center py-12 text-slate-400 animate-pulse text-lg">Cargando sección de amigos...</div>
+        ) : !sesionActiva ? (
+          /* Entrega 6: Sin sesión, invitar a iniciar sesión */
+          <div className="bg-white border border-slate-200 rounded-2xl p-8 shadow-sm text-center max-w-md mx-auto w-full my-6">
+            <h2 className="text-xl font-bold text-slate-900 mb-2">Inicia sesión para ver tus amigos</h2>
+            <p className="text-sm text-slate-500 mb-6">
+              Para buscar usuarios, enviar solicitudes y gestionar tus amistades necesitas tener una sesión activa.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <Link
+                href="/login"
+                className="bg-blue-600 hover:bg-blue-500 text-white font-medium px-5 py-2.5 rounded-xl text-sm transition shadow-sm"
+              >
+                Iniciar sesión
+              </Link>
+              <Link
+                href="/registro"
+                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium px-5 py-2.5 rounded-xl text-sm transition"
+              >
+                Crear cuenta
+              </Link>
+            </div>
+          </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
             
             {/* Columna Izquierda: Buscador + Solicitudes Recibidas + Solicitudes Enviadas */}
             <div className="md:col-span-6 flex flex-col space-y-4">
               
-              {/* Buscador exacto de Amigos */}
+              {/* Buscador exacto de Amigos (sin correo) */}
               <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-3">
                   Buscar Amigo
@@ -417,42 +513,6 @@ export default function AmigosPage() {
               </div>
             </div>
 
-          </div>
-        )}
-
-        {/* Modal de Aviso de Sesión Requerida para la sección Social */}
-        {mostrarModalSesionSocial && (
-          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 max-w-sm w-full shadow-xl relative text-center">
-              
-              <button
-                onClick={() => setMostrarModalSesionSocial(false)}
-                className="absolute top-3 right-3 text-rose-500 hover:text-rose-700 p-2 rounded-xl hover:bg-rose-100/60 transition cursor-pointer text-lg font-bold"
-                aria-label="Cerrar"
-              >
-                ✕
-              </button>
-
-              <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-3 text-xl">
-                🔒
-              </div>
-
-              <h3 className="text-lg font-bold text-slate-900 mb-1">Inicia Sesión</h3>
-              <p className="text-xs text-slate-500 mb-5">
-                Para acceder a la sección de Amigos y Grupos compartidos debes iniciar sesión en tu cuenta.
-              </p>
-
-              <div className="flex flex-col gap-2">
-                <Link
-                  href="/login"
-                  onClick={() => setMostrarModalSesionSocial(false)}
-                  className="w-full bg-blue-600 hover:bg-blue-500 text-white font-medium py-2.5 rounded-xl text-sm transition shadow-sm"
-                >
-                  Iniciar Sesión
-                </Link>
-              </div>
-
-            </div>
           </div>
         )}
 
