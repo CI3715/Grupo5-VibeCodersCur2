@@ -671,12 +671,21 @@ fn mapear_error_registrar_gasto(error: ErrorRegistrarGastoGrupo) -> ErrorHttp {
             )
         }
 
-        ErrorRegistrarGastoGrupo::Division(error_division) => ErrorHttp::nuevo(
-            StatusCode::BAD_REQUEST,
-            "division_invalida",
-            error_division.to_string(),
-            Some("regla"),
-        ),
+        ErrorRegistrarGastoGrupo::Division(error_division) => {
+            // Conservamos exactamente el contrato producido
+            // por el crate compartido de división.
+            //
+            // Ejemplos:
+            // monto_invalido -> campo "monto"
+            // porcentajes_no_suman -> campo "regla"
+            // montos_no_suman -> campo "regla"
+            ErrorHttp::nuevo(
+                StatusCode::BAD_REQUEST,
+                error_division.codigo(),
+                error_division.mensaje(),
+                Some(error_division.campo()),
+            )
+        }
 
         ErrorRegistrarGastoGrupo::RepositorioUsuarios(_)
         | ErrorRegistrarGastoGrupo::RepositorioGrupos(_)
@@ -699,5 +708,98 @@ fn mapear_error_ver_grupo(error: ErrorVerGrupo) -> ErrorHttp {
         | ErrorVerGrupo::RepositorioGrupos(_)
         | ErrorVerGrupo::RepositorioMiembros(_)
         | ErrorVerGrupo::RepositorioGastos(_) => ErrorHttp::interno(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{body::to_bytes, response::IntoResponse};
+    use division::{Participante, Regla, TipoRegla, dividir};
+    use rust_decimal::Decimal;
+    use serde_json::Value;
+
+    use super::*;
+
+    /// Verifica el ejemplo obligatorio:
+    ///
+    /// 50 + 25 + 20 = 95
+    ///
+    /// Debe conservar exactamente el error producido
+    /// por el crate `division`.
+    #[tokio::test]
+    async fn porcentajes_que_suman_95_devuelven_error_exacto() {
+        let regla = Regla {
+            tipo: TipoRegla::Porcentajes,
+
+            participantes: vec![
+                Participante {
+                    usuario: "ana".to_string(),
+                    valor: Some(Decimal::new(5000, 2)),
+                },
+                Participante {
+                    usuario: "beto".to_string(),
+                    valor: Some(Decimal::new(2500, 2)),
+                },
+                Participante {
+                    usuario: "carla".to_string(),
+                    valor: Some(Decimal::new(2000, 2)),
+                },
+            ],
+        };
+
+        let error_division = dividir(Decimal::new(10_000, 2), &regla).unwrap_err();
+
+        let respuesta =
+            mapear_error_registrar_gasto(ErrorRegistrarGastoGrupo::Division(error_division))
+                .into_response();
+
+        assert_eq!(respuesta.status(), StatusCode::BAD_REQUEST);
+
+        let cuerpo = to_bytes(respuesta.into_body(), usize::MAX).await.unwrap();
+
+        let json: Value = serde_json::from_slice(&cuerpo).unwrap();
+
+        assert_eq!(json["codigo"], "porcentajes_no_suman");
+
+        assert_eq!(json["mensaje"], "Los porcentajes suman 95; faltan 5");
+
+        assert_eq!(json["campo"], "regla");
+    }
+
+    /// Tanto GET /grupos/{id} como
+    /// POST /grupos/{id}/gastos deben ocultar
+    /// la existencia del grupo con el mismo 404.
+    #[tokio::test]
+    async fn rutas_de_grupo_usan_el_mismo_404() {
+        let respuesta_ver =
+            mapear_error_ver_grupo(ErrorVerGrupo::GrupoNoEncontrado).into_response();
+
+        let respuesta_gasto =
+            mapear_error_registrar_gasto(ErrorRegistrarGastoGrupo::GrupoNoEncontrado)
+                .into_response();
+
+        assert_eq!(respuesta_ver.status(), StatusCode::NOT_FOUND);
+
+        assert_eq!(respuesta_gasto.status(), StatusCode::NOT_FOUND);
+
+        let cuerpo_ver = to_bytes(respuesta_ver.into_body(), usize::MAX)
+            .await
+            .unwrap();
+
+        let cuerpo_gasto = to_bytes(respuesta_gasto.into_body(), usize::MAX)
+            .await
+            .unwrap();
+
+        // No solamente coincide el status:
+        // el cuerpo tampoco revela diferencias.
+        assert_eq!(cuerpo_ver, cuerpo_gasto);
+
+        let json: Value = serde_json::from_slice(&cuerpo_ver).unwrap();
+
+        assert_eq!(json["codigo"], "grupo_no_encontrado");
+
+        assert_eq!(json["mensaje"], "Grupo no encontrado.");
+
+        assert!(json.get("campo").is_none());
     }
 }
