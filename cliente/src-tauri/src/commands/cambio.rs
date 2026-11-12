@@ -374,9 +374,10 @@ fn consultar_patrimonio_en(
                 total: s.total,
             })
             .collect(),
-        consolidado: resultado.consolidado.map(|c| ConsolidadoDto {
-            total: c.total,
-            tasas_usadas: c
+        consolidado: Some(ConsolidadoDto {
+            total: resultado.consolidado.total,
+            tasas_usadas: resultado
+                .consolidado
                 .tasas_usadas
                 .into_iter()
                 .map(|t| TasaUsadaDto {

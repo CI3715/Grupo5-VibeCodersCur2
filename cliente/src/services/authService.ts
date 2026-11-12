@@ -60,7 +60,7 @@ export async function registrarUsuario(params: RegistrarUsuarioRequest): Promise
     return nuevo;
   }
 
-  return await invoke<DatosUsuario>('registrar_usuario', params);
+  return await invoke<DatosUsuario>('registrar_usuario', {...params});
 }
 
 export async function iniciarSesion(params: IniciarSesionRequest): Promise<RespuestaInicioSesion> {
@@ -83,7 +83,7 @@ export async function iniciarSesion(params: IniciarSesionRequest): Promise<Respu
     return { nombre_visible: sesionMock.nombre_visible };
   }
 
-  return await invoke<RespuestaInicioSesion>('iniciar_sesion', params);
+  return await invoke<RespuestaInicioSesion>('iniciar_sesion', {...params});
 }
 
 export async function cerrarSesion(): Promise<void> {

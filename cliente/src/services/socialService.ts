@@ -174,7 +174,7 @@ export async function crearGrupo(datosGrupo: CrearGrupoRequest): Promise<GrupoRe
       creador: 'ana' 
     };
   }
-  return await invoke<GrupoResumen>('crear_grupo', datosGrupo);
+  return await invoke<GrupoResumen>('crear_grupo', {...datosGrupo});
 }
 
 export async function listarGrupos(): Promise<ListarGruposResponse> {

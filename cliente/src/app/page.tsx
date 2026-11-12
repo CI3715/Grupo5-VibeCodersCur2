@@ -1,14 +1,15 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+
 import { 
   obtenerMonedas, 
   obtenerCuentas, 
   crearCuenta, 
-  Moneda, 
   Cuenta, 
   Subtotal 
 } from '../services/pingService';
+import { MonedaCatalogo } from '../services/cambioService';
 
 import { 
   estadoSesion, 
@@ -27,7 +28,7 @@ import DialogoCorregir from '../components/DialogoCorregir';
 export default function Home() {
   const [cuentas, setCuentas] = useState<Cuenta[]>([]);
   const [subtotales, setSubtotales] = useState<Subtotal[]>([]);
-  const [monedas, setMonedas] = useState<Moneda[]>([]);
+  const [monedas, setMonedas] = useState<MonedaCatalogo[]>([]);
   const [cargando, setCargando] = useState(true);
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
   
