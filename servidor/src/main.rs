@@ -1,9 +1,12 @@
 use serv_cuentas_claras::infraestructura::{
-    EmisorTokensJwt, GeneradorIdsUuid, HasherArgon2, RelojSistema, RepositorioUsuariosPostgres,
+    EmisorTokensJwt, GeneradorIdsUuid, HasherArgon2, RelojSistema, RepositorioAmistadesPostgres,
+    RepositorioGastosPostgres, RepositorioGruposPostgres, RepositorioMiembrosPostgres,
+    RepositorioUsuariosPostgres,
 };
-use serv_cuentas_claras::routes::{self, EstadoServidor};
 
 use infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo;
+use serv_cuentas_claras::routes::{self, EstadoServidor};
+use sqlx::PgPool;
 use std::env;
 use std::path::PathBuf;
 use std::process;
@@ -29,16 +32,42 @@ async fn main() {
         .await
         .unwrap_or_else(|error| fallar(&format!("No se pudo preparar Postgres: {error}")));
 
+    // Los repositorios sociales utilizan la misma base de datos
+    // compartida del servidor.
+    let pool_social = PgPool::connect(&database_url)
+        .await
+        .expect("No se pudo conectar a Postgres para los repositorios sociales");
+
+    let repositorio_amistades = RepositorioAmistadesPostgres::nuevo(pool_social.clone());
+
+    let repositorio_grupos = RepositorioGruposPostgres::nuevo(pool_social.clone());
+
+    let repositorio_miembros = RepositorioMiembrosPostgres::nuevo(pool_social.clone());
+
+    let repositorio_gastos = RepositorioGastosPostgres::nuevo(pool_social);
+
     // Secreto y vigencia del token: JWT_SECRETO y JWT_VIGENCIA_MINUTOS.
     let tokens =
         EmisorTokensJwt::desde_entorno().unwrap_or_else(|error| fallar(&error.to_string()));
 
     let app = routes::crear_router_con_estado(EstadoServidor {
         repositorio: Arc::new(repositorio),
+
+        amistades: Arc::new(repositorio_amistades),
+
+        grupos: Arc::new(repositorio_grupos),
+
+        miembros: Arc::new(repositorio_miembros),
+
         hasher: Arc::new(HasherArgon2::nuevo()),
+
         tokens: Arc::new(tokens),
+
         reloj: Arc::new(RelojSistema),
+
         generador_ids: Arc::new(GeneradorIdsUuid),
+
+        gastos: Arc::new(repositorio_gastos),
     });
 
     // Obtiene la dirección del servidor desde la variable de entorno SERVER_ADDR.

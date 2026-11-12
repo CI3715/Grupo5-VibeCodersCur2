@@ -38,3 +38,4 @@ tower = { version = "0.5", features = ["util"] }
 # dos pruebas se trunquen la tabla una a la otra al correr en paralelo.
 serial_test = "3"
 rust_decimal_macros = "1.40"
+serde_json.workspace = true
