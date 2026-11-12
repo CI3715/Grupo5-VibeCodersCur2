@@ -125,7 +125,8 @@ mod tests {
     use crate::aplicacion::{
         fakes::{
             EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
-            RepositorioUsuariosMemoria,
+            RepositorioAmistadesFalso, RepositorioGastosFalso, RepositorioGruposFalso,
+            RepositorioMiembrosFalso, RepositorioUsuariosMemoria,
         },
         puertos::EmisorTokens,
     };
@@ -137,6 +138,14 @@ mod tests {
     fn estado_con(tokens: Arc<EmisorTokensFalso>, ahora: &str) -> Arc<EstadoServidor> {
         Arc::new(EstadoServidor {
             repositorio: Arc::new(RepositorioUsuariosMemoria::nuevo()),
+
+            amistades: Arc::new(RepositorioAmistadesFalso::nuevo()),
+
+            grupos: Arc::new(RepositorioGruposFalso::nuevo()),
+
+            miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
+
+            gastos: Arc::new(RepositorioGastosFalso::nuevo()),
 
             hasher: Arc::new(HasherContrasenasFalso::nuevo()),
 

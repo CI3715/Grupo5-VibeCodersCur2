@@ -153,6 +153,23 @@ impl RepositorioMiembros for RepositorioMiembrosPostgres {
         filas.into_iter().map(Miembro::try_from).collect()
     }
 
+    async fn listar_por_usuario(
+        &self,
+        usuario_id: &str,
+    ) -> Result<Vec<Miembro>, ErrorRepositorioMiembros> {
+        let filas: Vec<FilaMiembro> = sqlx::query_as(
+            "SELECT grupo_id, usuario_id, rol, estado_invitacion, fecha_alta, fecha_actualizacion
+             FROM miembros_grupo
+             WHERE usuario_id = $1",
+        )
+        .bind(usuario_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| ErrorRepositorioMiembros::Interno)?;
+
+        filas.into_iter().map(Miembro::try_from).collect()
+    }
+
     async fn es_miembro_aceptado(
         &self,
         grupo_id: &str,

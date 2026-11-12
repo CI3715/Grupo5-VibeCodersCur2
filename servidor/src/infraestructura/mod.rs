@@ -5,11 +5,11 @@
 mod emisor_tokens_jwt;
 mod generador_ids_uuid;
 mod hasher_argon2;
+mod reloj_sistema;
 mod repositorio_amistades_postgres;
 mod repositorio_gastos_postgres;
 mod repositorio_grupos_postgres;
 mod repositorio_miembros_postgres;
-mod reloj_sistema;
 mod repositorio_usuarios_postgres;
 
 pub use emisor_tokens_jwt::{EmisorTokensJwt, ErrorConfiguracionJwt};

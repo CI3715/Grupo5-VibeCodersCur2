@@ -315,6 +315,21 @@ pub trait RepositorioMiembros: Send + Sync {
         grupo_id: &str,
     ) -> Result<Vec<Miembro>, ErrorRepositorioMiembros>;
 
+    /// Lista todas las relaciones de grupo asociadas a un usuario.
+    ///
+    /// Se utilizará principalmente para obtener invitaciones
+    /// pendientes en GET /grupos.
+    ///
+    /// Tiene una implementación por defecto temporal para no romper
+    /// el repositorio Postgres existente mientras Seijas adapta
+    /// su implementación.
+    async fn listar_por_usuario(
+        &self,
+        _usuario_id: &str,
+    ) -> Result<Vec<Miembro>, ErrorRepositorioMiembros> {
+        Err(ErrorRepositorioMiembros::Interno)
+    }
+
     /// `true` solo si `usuario_id` está en estado Aceptado para `grupo_id`.
     /// Un invitado pendiente o rechazado cuenta como `false` — así Daniela
     /// puede usar esto directamente para el 404 de no-miembro.
