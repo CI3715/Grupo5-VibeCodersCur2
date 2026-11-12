@@ -129,6 +129,276 @@ paths:
         "500":
           $ref: "#/components/responses/ErrorInterno"
 
+  /grupos:
+    post:
+      operationId: crearGrupo
+      summary: Crear un grupo
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SolicitudCrearGrupo"
+            example:
+              nombre: Viaje a la playa
+              descripcion: Gastos del fin de semana
+              moneda: USD
+              fecha_actividad: "2026-11-15"
+      responses:
+        "201":
+          description: Grupo creado. El creador queda como administrador y miembro aceptado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrupoCreado"
+        "400":
+          description: Nombre, moneda u otros datos inválidos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+    get:
+      operationId: listarGrupos
+      summary: Listar grupos e invitaciones pendientes del usuario
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Grupos aceptados e invitaciones pendientes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListadoGrupos"
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /grupos/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Identificador del grupo.
+        schema:
+          type: string
+
+    get:
+      operationId: verGrupo
+      summary: Obtener grupo, miembros, gastos y balances
+      description: |
+        Solo un miembro aceptado puede consultar el grupo.
+        Un usuario que no pertenece al grupo recibe el mismo 404
+        que recibiría si el grupo no existiera.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Vista completa del grupo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DetalleGrupo"
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "404":
+          description: Grupo inexistente o no accesible para el usuario autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              example:
+                codigo: grupo_no_encontrado
+                mensaje: Grupo no encontrado.
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /grupos/{id}/miembros:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Identificador del grupo.
+        schema:
+          type: string
+
+    post:
+      operationId: invitarMiembroGrupo
+      summary: Invitar un amigo al grupo
+      description: |
+        Solo el administrador puede invitar usuarios y el usuario
+        invitado debe ser amigo del administrador.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SolicitudInvitarMiembro"
+            example:
+              nombre_usuario: usuario_demo
+      responses:
+        "201":
+          description: Invitación creada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitacionGrupoCreada"
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "403":
+          description: El usuario no puede realizar la invitación o el destinatario no es amigo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "404":
+          description: Grupo o usuario no encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "409":
+          description: El usuario ya pertenece al grupo o ya existe una invitación.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /grupos/{id}/miembros/yo/respuesta:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Identificador del grupo.
+        schema:
+          type: string
+
+    post:
+      operationId: responderInvitacionGrupo
+      summary: Aceptar o rechazar una invitación a un grupo
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SolicitudResponderInvitacion"
+            examples:
+              aceptar:
+                value:
+                  aceptar: true
+              rechazar:
+                value:
+                  aceptar: false
+      responses:
+        "200":
+          description: Invitación respondida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitacionGrupoRespondida"
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "404":
+          description: No existe una invitación pendiente para este usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "409":
+          description: La invitación ya había sido respondida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /grupos/{id}/gastos:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Identificador del grupo.
+        schema:
+          type: string
+
+    post:
+      operationId: registrarGastoGrupo
+      summary: Registrar y dividir un gasto del grupo
+      description: |
+        El servidor recalcula siempre la división usando aritmética decimal
+        exacta. El pagador y todos los participantes deben ser miembros
+        aceptados del grupo.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SolicitudRegistrarGasto"
+            example:
+              concepto: Cena
+              monto: "100.00"
+              fecha: "2026-11-15"
+              pagador: ana
+              regla:
+                tipo: iguales
+                participantes:
+                  - usuario: ana
+                  - usuario: beto
+                  - usuario: carla
+      responses:
+        "201":
+          description: Gasto registrado con las partes definitivas calculadas por el servidor.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GastoRegistrado"
+        "400":
+          description: Datos o regla de división inválidos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              examples:
+                porcentajesNoSuman:
+                  value:
+                    codigo: porcentajes_no_suman
+                    mensaje: Los porcentajes suman 95; faltan 5
+                    campo: regla
+                montoInvalido:
+                  value:
+                    codigo: monto_invalido
+                    mensaje: El monto debe ser mayor que 0 y tener como máximo dos decimales.
+                    campo: monto
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "404":
+          description: Grupo inexistente o no accesible para el usuario autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              example:
+                codigo: grupo_no_encontrado
+                mensaje: Grupo no encontrado.
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
 components:
   securitySchemes:
     BearerAuth:
@@ -205,6 +475,371 @@ components:
         vence_en:
           type: string
           format: date-time
+    SolicitudCrearGrupo:
+      type: object
+      required:
+        - nombre
+        - moneda
+      properties:
+        nombre:
+          type: string
+          minLength: 1
+        descripcion:
+          type:
+            - string
+            - "null"
+        moneda:
+          type: string
+          minLength: 3
+          maxLength: 3
+          description: Código ISO de tres letras.
+          example: USD
+        fecha_actividad:
+          type:
+            - string
+            - "null"
+
+    GrupoCreado:
+      type: object
+      required:
+        - id
+        - nombre
+        - moneda
+        - administrador_id
+        - fecha_alta
+      properties:
+        id:
+          type: string
+        nombre:
+          type: string
+        descripcion:
+          type:
+            - string
+            - "null"
+        moneda:
+          type: string
+        fecha_actividad:
+          type:
+            - string
+            - "null"
+        administrador_id:
+          type: string
+        fecha_alta:
+          type: string
+
+    GrupoListado:
+      type: object
+      required:
+        - id
+        - nombre
+        - moneda
+      properties:
+        id:
+          type: string
+        nombre:
+          type: string
+        descripcion:
+          type:
+            - string
+            - "null"
+        moneda:
+          type: string
+        fecha_actividad:
+          type:
+            - string
+            - "null"
+
+    InvitacionGrupo:
+      type: object
+      required:
+        - id
+        - nombre
+        - moneda
+      properties:
+        id:
+          type: string
+        nombre:
+          type: string
+        descripcion:
+          type:
+            - string
+            - "null"
+        moneda:
+          type: string
+        fecha_actividad:
+          type:
+            - string
+            - "null"
+
+    ListadoGrupos:
+      type: object
+      required:
+        - grupos
+        - invitaciones
+      properties:
+        grupos:
+          type: array
+          items:
+            $ref: "#/components/schemas/GrupoListado"
+        invitaciones:
+          type: array
+          items:
+            $ref: "#/components/schemas/InvitacionGrupo"
+
+    SolicitudInvitarMiembro:
+      type: object
+      required:
+        - nombre_usuario
+      properties:
+        nombre_usuario:
+          type: string
+
+    InvitacionGrupoCreada:
+      type: object
+      required:
+        - grupo_id
+        - usuario_id
+        - nombre_usuario
+      properties:
+        grupo_id:
+          type: string
+        usuario_id:
+          type: string
+        nombre_usuario:
+          type: string
+
+    SolicitudResponderInvitacion:
+      type: object
+      required:
+        - aceptar
+      properties:
+        aceptar:
+          type: boolean
+
+    InvitacionGrupoRespondida:
+      type: object
+      required:
+        - grupo_id
+        - usuario_id
+        - aceptada
+      properties:
+        grupo_id:
+          type: string
+        usuario_id:
+          type: string
+        aceptada:
+          type: boolean
+
+    SolicitudParticipanteGasto:
+      type: object
+      required:
+        - usuario
+      properties:
+        usuario:
+          type: string
+        valor:
+          type:
+            - string
+            - "null"
+          description: |
+            Ausente para partes iguales. En porcentajes representa el
+            porcentaje y en montos representa la cantidad fija.
+
+    SolicitudReglaGasto:
+      type: object
+      required:
+        - tipo
+        - participantes
+      properties:
+        tipo:
+          type: string
+          enum:
+            - iguales
+            - porcentajes
+            - montos
+        participantes:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/SolicitudParticipanteGasto"
+
+    SolicitudRegistrarGasto:
+      type: object
+      required:
+        - concepto
+        - monto
+        - fecha
+        - pagador
+        - regla
+      properties:
+        concepto:
+          type: string
+          minLength: 1
+        monto:
+          type: string
+          description: Monto decimal positivo con máximo dos decimales.
+          example: "100.00"
+        fecha:
+          type: string
+        pagador:
+          type: string
+          description: Nombre de usuario exacto del miembro que pagó.
+        regla:
+          $ref: "#/components/schemas/SolicitudReglaGasto"
+
+    ParteGasto:
+      type: object
+      required:
+        - usuario
+        - monto
+        - con_residuo
+      properties:
+        usuario:
+          type: string
+        monto:
+          type: string
+          example: "33.34"
+        con_residuo:
+          type: boolean
+
+    GastoRegistrado:
+      type: object
+      required:
+        - id
+        - grupo_id
+        - concepto
+        - monto
+        - fecha
+        - pagador
+        - tipo_regla
+        - partes
+      properties:
+        id:
+          type: string
+        grupo_id:
+          type: string
+        concepto:
+          type: string
+        monto:
+          type: string
+        fecha:
+          type: string
+        pagador:
+          type: string
+        tipo_regla:
+          type: string
+          enum:
+            - iguales
+            - porcentajes
+            - montos
+        partes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParteGasto"
+
+    MiembroGrupo:
+      type: object
+      required:
+        - usuario
+        - rol
+      properties:
+        usuario:
+          type: string
+        rol:
+          type: string
+          enum:
+            - administrador
+            - miembro
+
+    GastoGrupo:
+      type: object
+      required:
+        - id
+        - concepto
+        - monto
+        - fecha
+        - pagador
+        - tipo_regla
+        - partes
+      properties:
+        id:
+          type: string
+        concepto:
+          type: string
+        monto:
+          type: string
+        fecha:
+          type: string
+        pagador:
+          type: string
+        tipo_regla:
+          type: string
+          enum:
+            - iguales
+            - porcentajes
+            - montos
+        partes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParteGasto"
+
+    BalanceGrupo:
+      type: object
+      required:
+        - usuario
+        - balance
+      properties:
+        usuario:
+          type: string
+        balance:
+          type: string
+          description: Pagado menos parte correspondiente.
+          example: "66.66"
+
+    DatosGrupo:
+      type: object
+      required:
+        - id
+        - nombre
+        - moneda
+      properties:
+        id:
+          type: string
+        nombre:
+          type: string
+        descripcion:
+          type:
+            - string
+            - "null"
+        moneda:
+          type: string
+        fecha_actividad:
+          type:
+            - string
+            - "null"
+
+    DetalleGrupo:
+      type: object
+      required:
+        - grupo
+        - miembros
+        - gastos
+        - balances
+      properties:
+        grupo:
+          $ref: "#/components/schemas/DatosGrupo"
+        miembros:
+          type: array
+          items:
+            $ref: "#/components/schemas/MiembroGrupo"
+        gastos:
+          type: array
+          items:
+            $ref: "#/components/schemas/GastoGrupo"
+        balances:
+          type: array
+          items:
+            $ref: "#/components/schemas/BalanceGrupo"
     ErrorApi:
       type: object
       additionalProperties: false
@@ -218,12 +853,27 @@ components:
           type: string
         campo:
           type: string
-          enum:
-            - nombre_usuario
-            - nombre_visible
-            - correo
-            - contrasena
+          description: Campo relacionado con el error, cuando aplica.
   responses:
+    NoAutenticado:
+      description: Falta el token, no es válido o está vencido.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorApi"
+          examples:
+            tokenAusente:
+              value:
+                codigo: token_ausente
+                mensaje: Se requiere un token de acceso.
+            tokenInvalido:
+              value:
+                codigo: token_invalido
+                mensaje: El token de acceso no es válido.
+            tokenVencido:
+              value:
+                codigo: token_vencido
+                mensaje: El token de acceso está vencido.
     ErrorInterno:
       description: Error interno sin detalles técnicos.
       content:
