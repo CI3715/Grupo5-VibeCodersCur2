@@ -135,10 +135,11 @@ fn reproduce_el_ejemplo_23_de_patrimonio_consolidado() {
             .collect::<Vec<_>>(),
         vec![("VES", "88700.00"), ("USD", "200.00"), ("USDT", "50.00"),]
     );
-    let consolidado_ves = patrimonio_ves
-        .consolidado
-        .as_ref()
-        .expect("todas las monedas tienen tasa hacia VES");
+    let consolidado_ves = &patrimonio_ves.consolidado;
+    assert!(
+        patrimonio_ves.faltantes.is_empty(),
+        "todas las monedas tienen tasa hacia VES"
+    );
     assert_eq!(consolidado_ves.total, "316100.00");
     assert_eq!(consolidado_ves.tasas_usadas.len(), 2);
     assert_eq!(consolidado_ves.tasas_usadas[0].valor, "887.00");
@@ -162,11 +163,15 @@ fn reproduce_el_ejemplo_23_de_patrimonio_consolidado() {
         patrimonio_usd_sin_tasa.subtotales,
         patrimonio_ves.subtotales
     );
-    assert!(patrimonio_usd_sin_tasa.consolidado.is_none());
+    // Total parcial (pedido por el profesor): 88.700 / 887 = 100 USD más los
+    // 200 USD; los 50 USDT quedan fuera hasta que haya tasa, y se avisa.
+    assert_eq!(patrimonio_usd_sin_tasa.consolidado.total, "300.00");
+    assert_eq!(patrimonio_usd_sin_tasa.consolidado.tasas_usadas.len(), 1);
+    assert!(patrimonio_usd_sin_tasa.consolidado.tasas_usadas[0].inversa);
     assert_eq!(
         patrimonio_usd_sin_tasa.faltantes.len(),
         1,
-        "no se debe presentar un total parcial cuando falta USDT -> USD"
+        "debe avisar que falta la tasa USDT -> USD"
     );
     assert_eq!(patrimonio_usd_sin_tasa.faltantes[0].origen, "USDT");
     assert_eq!(patrimonio_usd_sin_tasa.faltantes[0].destino, "USD");
@@ -191,10 +196,7 @@ fn reproduce_el_ejemplo_23_de_patrimonio_consolidado() {
         .ejecutar("2026-10-23")
         .expect("se debe poder consultar el patrimonio con todas las tasas");
 
-    let consolidado_usd = patrimonio_usd_completo
-        .consolidado
-        .as_ref()
-        .expect("ahora todas las monedas se pueden convertir a USD");
+    let consolidado_usd = &patrimonio_usd_completo.consolidado;
     assert_eq!(consolidado_usd.total, "350.00");
     assert!(patrimonio_usd_completo.faltantes.is_empty());
     assert_eq!(consolidado_usd.tasas_usadas.len(), 2);

@@ -562,7 +562,7 @@ mod tests {
             .ejecutar("2026-10-23")
             .unwrap();
 
-        let consolidado = resultado.consolidado.unwrap();
+        let consolidado = resultado.consolidado;
 
         // 88.700 / 887 = 100 USD
         // 100 + 200 = 300 USD
@@ -576,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn si_falta_una_tasa_no_muestra_total() {
+    fn si_falta_una_tasa_el_total_solo_incluye_lo_convertible() {
         let mut almacen = AlmacenEventosMemoria::nuevo();
 
         almacen
@@ -589,9 +589,10 @@ mod tests {
             .ejecutar("2026-10-23")
             .unwrap();
 
-        // INV-02:
-        // jamás mostramos un total incompleto.
-        //assert!(resultado.consolidado.is_none());
+        // Total parcial (pedido por el profesor): sin tasa de USDT a USD no
+        // hay nada que sumar en USD, y el faltante se declara aparte.
+        assert_eq!(resultado.consolidado.total, "0.00");
+        assert!(resultado.consolidado.tasas_usadas.is_empty());
 
         assert_eq!(
             resultado.faltantes,

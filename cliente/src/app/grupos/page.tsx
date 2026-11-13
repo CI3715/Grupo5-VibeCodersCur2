@@ -16,7 +16,7 @@ import {
 import { listarMonedas, MonedaCatalogo } from '../../services/cambioService';
 import Link from 'next/link';
 import FormularioGrupo from '../../components/FormularioGrupo';
-//import FormularioGastoGrupo from '../../components/FormularioGastoGrupo';
+import FormularioGastoGrupo from '../../components/FormularioGastoGrupo';
 
 export default function GruposPage() {
   const router = useRouter();
@@ -407,9 +407,11 @@ export default function GruposPage() {
                         }`}
                       >
                         <span className="text-sm truncate">{grp.nombre}</span>
-                        <span className="text-[10px] bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-normal shrink-0">
-                          Admin: @{grp.creador}
-                        </span>
+                        {grp.creador && (
+                          <span className="text-[10px] bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-normal shrink-0">
+                            Admin: @{grp.creador}
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>
@@ -427,7 +429,9 @@ export default function GruposPage() {
                       <div key={inv.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-xl border border-slate-100">
                         <div>
                           <p className="font-semibold text-sm text-slate-900">{inv.nombre}</p>
-                          <p className="text-xs text-slate-400">Invita: <span className="text-slate-600 font-medium">@{inv.creador}</span></p>
+                          {inv.creador && (
+                            <p className="text-xs text-slate-400">Invita: <span className="text-slate-600 font-medium">@{inv.creador}</span></p>
+                          )}
                         </div>
                         <div className="flex gap-1.5">
                           <button
@@ -615,7 +619,7 @@ export default function GruposPage() {
 
       </div>
 
-      {/* Modal para Crear Grupo 
+      {/* Modal para Crear Grupo */}
       {mostrarModalCrearGrupo && (
         <FormularioGrupo
           onCerrar={() => setMostrarModalCrearGrupo(false)}
@@ -626,7 +630,22 @@ export default function GruposPage() {
             setGrupoActivoId(nuevo.id);
           }}
         />
-      )}*/}
+      )}
+
+      {/* Modal Nuevo gasto: vista previa local con el mismo crate de división que el servidor */}
+      {mostrarModalGasto && detalleGrupo && (
+        <FormularioGastoGrupo
+          grupoId={detalleGrupo.grupo.id}
+          miembros={detalleGrupo.miembros}
+          usuarioActual={usuario?.nombre_usuario}
+          onCerrar={() => setMostrarModalGasto(false)}
+          onRegistrado={() => {
+            setMostrarModalGasto(false);
+            setAviso('Gasto registrado.');
+            cargarDetalle(detalleGrupo.grupo.id);
+          }}
+        />
+      )}
     </main>
   );
 }
