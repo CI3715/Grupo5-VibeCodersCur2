@@ -10,6 +10,7 @@ interface Props {
   error?: string;
   placeholder?: string;
   className?: string;
+  required?: boolean;
 }
 
 export default function CaracterContraseñaConRetraso({
@@ -20,63 +21,18 @@ export default function CaracterContraseñaConRetraso({
   error,
   placeholder = '••••••••••',
   className = '',
+  required = true,
 }: Props) {
-  // Estado para lo que el usuario ve realmente en pantalla
-  const [textoVisible, setTextoVisible] = useState(valor);
-  const ultimoIndiceRef = useRef<number>(-1);
+  const [textoVisible, setTextoVisible] = useState(valor ? '•'.repeat(valor.length) : '');
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Sincronizar si el valor cambia externamente
   useEffect(() => {
     if (valor === '') {
       setTextoVisible('');
-      ultimoIndiceRef.current = -1;
     }
   }, [valor]);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const nuevoValorReal = e.target.value;
-    const longitudAnterior = valor.length;
-    const longitudNueva = nuevoValorReal.length;
-
-    // Detectar si están borrando (backspace)
-    if (longitudNueva < longitudAnterior) {
-      setTextoVisible(nuevoValorReal);
-      // Notificar al componente padre el cambio real
-      dispararOnChange(nuevoValorReal);
-      return;
-    }
-
-    // Detectar si están escribiendo un nuevo carácter
-    if (longitudNueva > longitudAnterior) {
-      const caracterNuevo = nuevoValorReal[longitudNueva - 1];
-      
-      // Armar la cadena visual: mostrar todo en puntos excepto el último carácter recién escrito
-      let visualTemporal = '';
-      for (let i = 0; i < longitudNueva - 1; i++) {
-        // Si ya era un punto, mantenerlo; si había texto, convertirlo en punto
-        visualTemporal += textoVisible[i] && textoVisible[i] !== '•' ? '•' : (textoVisible[i] || '•');
-      }
-      visualTemporal += caracterNuevo; // Agregamos el nuevo carácter visible al final
-
-      setTextoVisible(visualTemporal);
-      dispararOnChange(nuevoValorReal);
-
-      // Limpiar temporizador anterior si existía
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
-
-      // Programar para que después de 400ms el último carácter también se vuelva un punto
-      timeoutRef.current = setTimeout(() => {
-        setTextoVisible((prev) => {
-          if (!prev) return '';
-          return prev.replace(/.$/, '•');
-        });
-      }, 400); // 400 milisegundos de visibilidad
-    }
-  };
-
   const dispararOnChange = (valorReal: string) => {
-    // Simulamos el evento que espera React para actualizar el estado del formulario principal
     const event = {
       target: {
         name: id,
@@ -84,6 +40,40 @@ export default function CaracterContraseñaConRetraso({
       },
     } as unknown as React.ChangeEvent<HTMLInputElement>;
     onChange(event);
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const entrada = e.target.value;
+    const longitudAnterior = valor.length;
+    const longitudNueva = entrada.length;
+
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+
+    // 1. Si borró caracteres (al final o selección)
+    if (longitudNueva < longitudAnterior) {
+      const nuevoValorReal = valor.slice(0, longitudNueva);
+      setTextoVisible('•'.repeat(nuevoValorReal.length));
+      dispararOnChange(nuevoValorReal);
+      return;
+    }
+
+    // 2. Si escribió o pegó uno o más caracteres nuevos
+    if (longitudNueva > longitudAnterior) {
+      const cantidadAgregada = longitudNueva - longitudAnterior;
+      const textoAgregado = entrada.slice(-cantidadAgregada);
+      const nuevoValorReal = valor + textoAgregado;
+
+      // Todo en puntos excepto el último carácter recién escrito
+      const puntosPrevios = '•'.repeat(Math.max(0, nuevoValorReal.length - 1));
+      const ultimoCaracter = nuevoValorReal.slice(-1);
+      setTextoVisible(puntosPrevios + ultimoCaracter);
+      dispararOnChange(nuevoValorReal);
+
+      // Ocultar el último carácter tras 400ms
+      timeoutRef.current = setTimeout(() => {
+        setTextoVisible('•'.repeat(nuevoValorReal.length));
+      }, 400);
+    }
   };
 
   return (
@@ -95,7 +85,8 @@ export default function CaracterContraseñaConRetraso({
       )}
       <input
         id={id}
-        type="text" // Usamos text para permitir mostrar temporalmente el caracter
+        type="text"
+        required={required}
         autoComplete="off"
         spellCheck="false"
         value={textoVisible}

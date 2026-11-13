@@ -83,8 +83,9 @@ pub struct FaltanteDto {
     pub hasta_fecha: String,
 }
 
-/// `consolidado` es `null` cuando falta alguna tasa; en ese caso `faltantes`
-/// dice cuáles.
+/// `consolidado` siempre viene: si falta alguna tasa, su total solo suma lo
+/// que se pudo convertir (total parcial, pedido por el profesor) y
+/// `faltantes` dice qué pares faltan.
 #[derive(Debug, Serialize)]
 pub struct PatrimonioDto {
     pub moneda_base: String,
@@ -374,9 +375,10 @@ fn consultar_patrimonio_en(
                 total: s.total,
             })
             .collect(),
-        consolidado: resultado.consolidado.map(|c| ConsolidadoDto {
-            total: c.total,
-            tasas_usadas: c
+        consolidado: Some(ConsolidadoDto {
+            total: resultado.consolidado.total,
+            tasas_usadas: resultado
+                .consolidado
                 .tasas_usadas
                 .into_iter()
                 .map(|t| TasaUsadaDto {
@@ -544,13 +546,14 @@ mod tests {
     }
 
     #[test]
-    fn el_patrimonio_consolida_con_tasas_o_dice_cual_falta() {
+    fn el_patrimonio_da_un_total_parcial_y_dice_que_tasa_falta() {
         let servicios = Servicios::en_memoria();
         cuenta(&servicios, "Dólares", "USD", "100");
         cuenta(&servicios, "Bolívares", "VES", "887");
 
         let sin_tasa = consultar_patrimonio_en(&servicios, &hoy()).unwrap();
-        assert!(sin_tasa.consolidado.is_none());
+        // Sin tasa VES -> USD solo cuentan los 100 USD.
+        assert_eq!(sin_tasa.consolidado.as_ref().unwrap().total, "100.00");
         assert_eq!(sin_tasa.faltantes.len(), 1);
         assert_eq!(sin_tasa.faltantes[0].origen, "VES");
         assert_eq!(sin_tasa.faltantes[0].destino, "USD");

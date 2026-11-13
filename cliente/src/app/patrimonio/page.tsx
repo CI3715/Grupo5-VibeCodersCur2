@@ -32,28 +32,44 @@ export default function PantallaPatrimonio() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Estados de autenticación y sesión
+  // Estados de autenticación y sesión (autónomos respecto al patrimonio local)
   const [sesionActiva, setSesionActiva] = useState(false);
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
+  const [avisoSesionVencida, setAvisoSesionVencida] = useState<string | null>(null);
 
-  // Estado para controlar el despliegue del menú hamburguesa por clic
+  // Menú hamburguesa
   const [menuAbierto, setMenuAbierto] = useState(false);
+  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
 
   useEffect(() => {
     async function init() {
+      // Cargar catálogo y moneda base local (siempre funciona sin servidor)
       try {
-        const [listaMonedas, baseActual, estadoSesionActual] = await Promise.all([
+        const [listaMonedas, baseActual] = await Promise.all([
           listarMonedas(),
           obtenerMonedaBase(),
-          estadoSesion()
         ]);
-
         setMonedas(listaMonedas);
         setMonedaBase(baseActual);
-        setSesionActiva(estadoSesionActual.activa);
-        setUsuario(estadoSesionActual.usuario);
       } catch (e) {
         console.error(e);
+      }
+
+      // Verificar sesión de forma independiente: si el servidor está caído,
+      // Patrimonio sigue funcionando sin mostrar errores de red.
+      try {
+        const estadoSesionActual = await estadoSesion();
+        if (estadoSesionActual.vencida) {
+          setSesionActiva(false);
+          setUsuario(null);
+          setAvisoSesionVencida('Tu sesión venció, inicia sesión de nuevo');
+        } else {
+          setSesionActiva(estadoSesionActual.activa);
+          setUsuario(estadoSesionActual.usuario);
+        }
+      } catch {
+        setSesionActiva(false);
+        setUsuario(null);
       }
     }
     init();
@@ -81,9 +97,21 @@ export default function PantallaPatrimonio() {
       await cambiarMonedaBase(nuevaBase);
       setMonedaBase(nuevaBase);
       await cargarPatrimonio(fechaConsulta);
-    } catch (err: any) {
+    } catch {
       setError('No se pudo cambiar la moneda base.');
     }
+  };
+
+  const handleCerrarSesionManual = async () => {
+    try {
+      await cerrarSesion();
+    } catch {
+      // Ignorar si el servidor no responde; limpiamos sesión local
+    }
+    setSesionActiva(false);
+    setUsuario(null);
+    setMenuAbierto(false);
+    setSubnivelSocialAbierto(false);
   };
 
   const formatearConDecimalesMoneda = (valor: string | number, codigoMoneda: string) => {
@@ -111,14 +139,16 @@ export default function PantallaPatrimonio() {
             {/* Menú Hamburguesa */}
             <div>
               <button
-                onClick={() => setMenuAbierto(!menuAbierto)}
+                onClick={() => {
+                  setMenuAbierto(!menuAbierto);
+                  if (menuAbierto) setSubnivelSocialAbierto(false);
+                }}
                 aria-label="Menú de navegación"
                 className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
               >
                 ☰
               </button>
 
-              {/* Menú desplegable */}
               {menuAbierto && (
                 <div className="absolute left-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
                   <Link 
@@ -139,7 +169,41 @@ export default function PantallaPatrimonio() {
                     Tasas
                   </Link>
 
-                  <div className="border-t border-slate-100 my-1"></div>
+                  {/* Sección Social (Entrega 6) */}
+                  <button
+                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
+                  >
+                    <span>Social</span>
+                    <span className={`text-xs text-slate-400 transform transition-transform ${subnivelSocialAbierto ? 'rotate-90' : ''}`}>
+                      ▶
+                    </span>
+                  </button>
+
+                  {subnivelSocialAbierto && (
+                    <div className="bg-white border-y border-slate-100 py-1">
+                      <Link
+                        href="/amigos"
+                        onClick={() => {
+                          setMenuAbierto(false);
+                          setSubnivelSocialAbierto(false);
+                        }}
+                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                      >
+                        Amigos
+                      </Link>
+                      <Link
+                        href="/grupos"
+                        onClick={() => {
+                          setMenuAbierto(false);
+                          setSubnivelSocialAbierto(false);
+                        }}
+                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                      >
+                        Grupos
+                      </Link>
+                    </div>
+                  )}
 
                   {/* Opciones de Autenticación Condicionales */}
                   {!sesionActiva ? (
@@ -148,30 +212,23 @@ export default function PantallaPatrimonio() {
                       onClick={() => setMenuAbierto(false)}
                       className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
                     >
-                      Iniciar Sesión
+                      Iniciar sesión
                     </Link>
                   ) : (
                     <div>
-                      {/* Nombre del usuario logueado en el menú desplegable */}
-		      <Link
-			href="/perfil"
-			onClick={() => setMenuAbierto(false)}
-			className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-slate-50/50 border-b border-slate-100 hover:bg-slate-100 transition truncate"
-			>
-			  {usuario?.nombre_visible}
-			</Link>
+                      <Link
+                        href="/perfil"
+                        onClick={() => setMenuAbierto(false)}
+                        className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-white border-b border-slate-100 hover:bg-slate-50 transition truncate"
+                      >
+                        {usuario?.nombre_visible}
+                      </Link>
 
-                      {/* Botón para cerrar sesión */}
                       <button
-                        onClick={async () => {
-                          await cerrarSesion();
-                          setSesionActiva(false);
-                          setUsuario(null);
-                          setMenuAbierto(false);
-                        }}
+                        onClick={handleCerrarSesionManual}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                       >
-                        Cerrar Sesión
+                        Cerrar sesión
                       </button>
                     </div>
                   )}
@@ -184,7 +241,6 @@ export default function PantallaPatrimonio() {
             </div>
           </div>
 
-          {/* Botón de registrar tasa */}
           <Link
             href="/tasas" 
             className="bg-white hover:bg-slate-50 text-slate-800 font-medium text-sm px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm transition flex items-center gap-2 cursor-pointer"
@@ -193,10 +249,21 @@ export default function PantallaPatrimonio() {
           </Link>
         </div>
 
+        {/* Banner discreto si la sesión expiró (Entrega 5) sin bloquear Patrimonio */}
+        {avisoSesionVencida && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm flex justify-between items-center">
+            <span>
+              {avisoSesionVencida}.{' '}
+              <Link href="/login" className="font-semibold underline hover:text-amber-950">
+                Ir a iniciar sesión
+              </Link>
+            </span>
+            <button onClick={() => setAvisoSesionVencida(null)} className="font-bold cursor-pointer">✕</button>
+          </div>
+        )}
+
         {/* Controles de Moneda Base y Fecha de Consulta */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          
-          {/* Selector de Moneda Base */}
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
             <label className="text-xs font-medium text-slate-500 mb-1">Moneda Base</label>
             <select 
@@ -210,7 +277,6 @@ export default function PantallaPatrimonio() {
             </select>
           </div>
 
-          {/* Selector de Fecha de Consulta */}
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
             <label className="text-xs font-medium text-slate-500 mb-1">Fecha de consulta</label>
             <input 
@@ -221,7 +287,6 @@ export default function PantallaPatrimonio() {
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
             />
           </div>
-
         </div>
 
         {error && (
@@ -235,12 +300,10 @@ export default function PantallaPatrimonio() {
         ) : datosPatrimonio ? (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
             
-            {/* Columna Izquierda Cuentas + Subtotales */}
+            {/* Columna Izquierda: Cuentas + Subtotales */}
             <div className="md:col-span-6 flex flex-col space-y-4">
-              
-              {/* Lista de Cuentas */}
               <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-3">
                   Cuentas registradas a la fecha
                 </h3>
                 <div className="max-h-36 overflow-y-auto pr-2 divide-y divide-slate-100">
@@ -258,9 +321,8 @@ export default function PantallaPatrimonio() {
                 </div>
               </div>
 
-              {/* Subtotales por Moneda */}
               <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-3">
                   Subtotales por Moneda
                 </h3>
                 <div className="max-h-36 overflow-y-auto pr-2 space-y-2">
@@ -274,13 +336,10 @@ export default function PantallaPatrimonio() {
                   ))}
                 </div>
               </div>
-
             </div>
 
-            {/* Columna Derecha Consolidado y/o Faltantes */}
+            {/* Columna Derecha: Consolidado y/o Faltantes */}
             <div className="md:col-span-6 flex flex-col space-y-4">
-              
-              {/* Tarjeta de Total Consolidado (Muestra el parcial/total de lo que sí se pudo convertir) */}
               {datosPatrimonio.consolidado && (
                 <div className="bg-blue-900 text-white rounded-2xl p-6 shadow-md flex flex-col">
                   <div>
@@ -292,7 +351,6 @@ export default function PantallaPatrimonio() {
                     </div>
                   </div>
 
-                  {/* Sección de Tasas Utilizadas para las monedas que sí se pudieron convertir */}
                   {datosPatrimonio.consolidado.tasas_usadas.length > 0 && (
                     <div className="border-t border-blue-800/80 pt-3 mt-1">
                       <h4 className="text-xs font-semibold uppercase tracking-wider text-blue-300 mb-2">
@@ -310,7 +368,6 @@ export default function PantallaPatrimonio() {
                 </div>
               )}
 
-              {/* Tarjeta de Advertencia de Tasas Faltantes (Se muestra de forma independiente si hay faltantes) */}
               {datosPatrimonio.faltantes && datosPatrimonio.faltantes.length > 0 && (
                 <div className="bg-blue-900 text-white border border-blue-800 p-6 rounded-2xl shadow-md flex flex-col">
                   <div className="flex items-center gap-2 mb-2">
@@ -326,7 +383,6 @@ export default function PantallaPatrimonio() {
                   </div>
                 </div>
               )}
-
             </div>
 
           </div>

@@ -33,13 +33,15 @@ export default function PantallaTasas() {
   const [cargando, setCargando] = useState(true);
   const [errorCarga, setErrorCarga] = useState<string>();
 
-  // Estados de autenticación y sesión
+  // Estados de autenticación y sesión (independientes de los datos locales)
   const [sesionActiva, setSesionActiva] = useState(false);
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
-
-  // Estado para el menú hamburguesa
+  const [avisoSesionVencida, setAvisoSesionVencida] = useState<string | null>(null);
+  
+  // Menú hamburguesa
   const [menuAbierto, setMenuAbierto] = useState(false);
-
+  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
+  
   // Formulario de tasa
   const [origen, setOrigen] = useState('USD');
   const [destino, setDestino] = useState('VES');
@@ -58,21 +60,45 @@ export default function PantallaTasas() {
   const [creandoMoneda, setCreandoMoneda] = useState(false);
   const [eliminando, setEliminando] = useState<{ par: string; tasa: TasaHistorial } | null>(null);
 
-  // Carga inicial sin bloqueos ni redirecciones forzosas
+  // Carga inicial: datos locales autónomos + verificación de sesión separada
   useEffect(() => {
-    Promise.all([listarMonedas(), listarTasas(), obtenerMonedaBase(), estadoSesion()])
-      .then(([listaMonedas, listaPares, monedaBase, estadoSesionActual]) => {
+    Promise.all([listarMonedas(), listarTasas(), obtenerMonedaBase()])
+      .then(([listaMonedas, listaPares, monedaBase]) => {
         setMonedas(listaMonedas);
         setPares(listaPares);
         setBase(monedaBase);
-
-        // Guardamos el estado de la sesión de manera informativa para el menú
-        setSesionActiva(estadoSesionActual.activa);
-        setUsuario(estadoSesionActual.usuario);
       })
       .catch((err) => setErrorCarga(aErrorCampo(err).mensaje))
       .finally(() => setCargando(false));
+
+    estadoSesion()
+      .then((estadoSesionActual) => {
+        if (estadoSesionActual.vencida) {
+          setSesionActiva(false);
+          setUsuario(null);
+          setAvisoSesionVencida('Tu sesión venció, inicia sesión de nuevo');
+        } else {
+          setSesionActiva(estadoSesionActual.activa);
+          setUsuario(estadoSesionActual.usuario);
+        }
+      })
+      .catch(() => {
+        setSesionActiva(false);
+        setUsuario(null);
+      });
   }, []);
+
+  const handleCerrarSesionManual = async () => {
+    try {
+      await cerrarSesion();
+    } catch {
+      // Ignorar si el servidor no responde; limpiamos sesión local
+    }
+    setSesionActiva(false);
+    setUsuario(null);
+    setMenuAbierto(false);
+    setSubnivelSocialAbierto(false);
+  };
 
   const handleRegistrarTasa = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,7 +150,10 @@ export default function PantallaTasas() {
           <div className="flex items-center gap-3 relative">
             <div>
               <button
-                onClick={() => setMenuAbierto(!menuAbierto)}
+                onClick={() => {
+                  setMenuAbierto(!menuAbierto);
+                  if (menuAbierto) setSubnivelSocialAbierto(false);
+                }}
                 aria-label="Menú de navegación"
                 className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
               >
@@ -151,7 +180,41 @@ export default function PantallaTasas() {
                     Tasas
                   </div>
 
-                  <div className="border-t border-slate-100 my-1"></div>
+                  {/* Sección Social (Entrega 6) */}
+                  <button
+                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
+                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
+                  >
+                    <span>Social</span>
+                    <span className={`text-xs text-slate-400 transform transition-transform ${subnivelSocialAbierto ? 'rotate-90' : ''}`}>
+                      ▶
+                    </span>
+                  </button>
+
+                  {subnivelSocialAbierto && (
+                    <div className="bg-white border-y border-slate-100 py-1">
+                      <Link
+                        href="/amigos"
+                        onClick={() => {
+                          setMenuAbierto(false);
+                          setSubnivelSocialAbierto(false);
+                        }}
+                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                      >
+                        Amigos
+                      </Link>
+                      <Link
+                        href="/grupos"
+                        onClick={() => {
+                          setMenuAbierto(false);
+                          setSubnivelSocialAbierto(false);
+                        }}
+                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                      >
+                        Grupos
+                      </Link>
+                    </div>
+                  )}
 
                   {/* Opciones de Autenticación Condicionales */}
                   {!sesionActiva ? (
@@ -160,30 +223,23 @@ export default function PantallaTasas() {
                       onClick={() => setMenuAbierto(false)}
                       className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
                     >
-                      Iniciar Sesión
+                      Iniciar sesión
                     </Link>
                   ) : (
                     <div>
-                      {/* Nombre del usuario logueado en el menú desplegable */}
-			<Link
-			  href="/perfil"
-			  onClick={() => setMenuAbierto(false)}
-			  className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-slate-50/50 border-b border-slate-100 hover:bg-slate-100 transition truncate"
-			>
-			  {usuario?.nombre_visible}
-			</Link>
+                      <Link
+                        href="/perfil"
+                        onClick={() => setMenuAbierto(false)}
+                        className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-white border-b border-slate-100 hover:bg-slate-50 transition truncate"
+                      >
+                        {usuario?.nombre_visible}
+                      </Link>
 
-                      {/* Botón para cerrar sesión */}
                       <button
-                        onClick={async () => {
-                          await cerrarSesion();
-                          setSesionActiva(false);
-                          setUsuario(null);
-                          setMenuAbierto(false);
-                        }}
+                        onClick={handleCerrarSesionManual}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                       >
-                        Cerrar Sesión
+                        Cerrar sesión
                       </button>
                     </div>
                   )}
@@ -194,6 +250,19 @@ export default function PantallaTasas() {
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Tasas y monedas</h1>
           </div>
         </div>
+
+        {/* Banner discreto si la sesión expiró (Entrega 5) sin bloquear Tasas */}
+        {avisoSesionVencida && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm flex justify-between items-center">
+            <span>
+              {avisoSesionVencida}.{' '}
+              <Link href="/login" className="font-semibold underline hover:text-amber-950">
+                Ir a iniciar sesión
+              </Link>
+            </span>
+            <button onClick={() => setAvisoSesionVencida(null)} className="font-bold cursor-pointer">✕</button>
+          </div>
+        )}
 
         <ErrorGeneral mensaje={errorCarga} />
 

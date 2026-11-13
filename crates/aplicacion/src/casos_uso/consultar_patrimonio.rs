@@ -70,7 +70,7 @@ pub struct ResultadoPatrimonio {
     pub moneda_base: String,
     pub cuentas: Vec<CuentaPatrimonio>,
     pub subtotales: Vec<SubtotalPatrimonio>,
-    pub consolidado: Option<ConsolidadoPatrimonio>,
+    pub consolidado: ConsolidadoPatrimonio,
     pub faltantes: Vec<TasaFaltantePatrimonio>,
 }
 
@@ -383,23 +383,22 @@ where
         // 4. Consolidación final.
         // -------------------------------------------------
 
-        let consolidado = if faltantes.is_empty() {
+        let total_parcial = if !conversiones.is_empty() {
             // Todas las monedas pueden convertirse.
             //
             // El dominio suma con precisión completa
             // y redondea UNA sola vez al final.
-            let total = consolidar_en_moneda_base(&moneda_base, &conversiones)
-                .map_err(ErrorConsultarPatrimonio::Conversion)?;
-
-            Some(ConsolidadoPatrimonio {
-                total: total.cantidad().to_string(),
-
-                tasas_usadas,
-            })
+            consolidar_en_moneda_base(&moneda_base, &conversiones)
+                .map_err(ErrorConsultarPatrimonio::Conversion)?
+                .cantidad()
+                .to_string()
         } else {
-            // Regla fundamental de la entrega:
-            // nunca mostramos un total parcial.
-            None
+            "0.00".to_string()
+        };
+
+        let consolidado = ConsolidadoPatrimonio {
+            total: total_parcial,
+            tasas_usadas,
         };
 
         let subtotales = subtotales
@@ -563,7 +562,7 @@ mod tests {
             .ejecutar("2026-10-23")
             .unwrap();
 
-        let consolidado = resultado.consolidado.unwrap();
+        let consolidado = resultado.consolidado;
 
         // 88.700 / 887 = 100 USD
         // 100 + 200 = 300 USD
@@ -577,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn si_falta_una_tasa_no_muestra_total() {
+    fn si_falta_una_tasa_el_total_solo_incluye_lo_convertible() {
         let mut almacen = AlmacenEventosMemoria::nuevo();
 
         almacen
@@ -590,9 +589,10 @@ mod tests {
             .ejecutar("2026-10-23")
             .unwrap();
 
-        // INV-02:
-        // jamás mostramos un total incompleto.
-        assert!(resultado.consolidado.is_none());
+        // Total parcial (pedido por el profesor): sin tasa de USDT a USD no
+        // hay nada que sumar en USD, y el faltante se declara aparte.
+        assert_eq!(resultado.consolidado.total, "0.00");
+        assert!(resultado.consolidado.tasas_usadas.is_empty());
 
         assert_eq!(
             resultado.faltantes,

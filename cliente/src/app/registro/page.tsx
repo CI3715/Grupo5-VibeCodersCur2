@@ -32,16 +32,17 @@ export default function RegistroPage() {
         correo,
         contrasena,
       });
-      router.push('/');
+      // POST /usuarios responde 201 sin token; llevamos al usuario a iniciar sesión
+      router.push('/login');
     } catch (err: any) {
-      if (err.sin_conexion) {
+      // Respetamos estrictamente el contrato de errores Tauri:
+      // { sin_conexion: true } o { campo?, mensaje }
+      if (err?.sin_conexion) {
         setSinConexion(true);
-      } else if (err.campo) {
+      } else if (err?.campo && err?.mensaje) {
         setErroresCampo({ [err.campo]: err.mensaje });
-      } else if (err.mensaje) {
+      } else if (err?.mensaje) {
         setErrorGeneral(err.mensaje);
-      } else {
-        setErrorGeneral('Ocurrió un error al registrar el usuario.');
       }
     } finally {
       setCargando(false);
@@ -62,21 +63,21 @@ export default function RegistroPage() {
 
         <h1 className="text-3xl font-bold text-slate-900 mb-6">Crear Cuenta</h1>
 
-        {/* Aviso de Sin Conexión */}
+        {/* Aviso si llega sin_conexion: true */}
         {sinConexion && (
           <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-xl text-sm mb-4 text-center">
             No hay conexión con el servidor.
           </div>
         )}
 
-        {/* Error General sin campo específico */}
+        {/* Error General si llega { mensaje } sin campo */}
         {errorGeneral && (
           <div className="bg-rose-50 border border-rose-200 text-rose-700 p-3 rounded-xl text-sm mb-4 text-center">
             {errorGeneral}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           
           {/* Nombre de usuario */}
           <div>
@@ -100,7 +101,6 @@ export default function RegistroPage() {
                 type="text"
                 value={nombreUsuario}
                 onChange={(e) => setNombreUsuario(e.target.value)}
-                required
                 placeholder="luisP123"
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-10 pr-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-500"
               />
@@ -130,7 +130,6 @@ export default function RegistroPage() {
                 type="text"
                 value={nombreVisible}
                 onChange={(e) => setNombreVisible(e.target.value)}
-                required
                 placeholder="Luis Perez"
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-10 pr-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-500"
               />
@@ -157,10 +156,9 @@ export default function RegistroPage() {
                 />
               </svg>
               <input
-                type="email"
+                type="text"
                 value={correo}
                 onChange={(e) => setCorreo(e.target.value)}
-                required
                 placeholder="luis123@correo.com"
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-10 pr-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-500"
               />
