@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use division::TipoRegla;
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -53,7 +53,8 @@ impl TryFrom<FilaGasto> for GastoGrupo {
             autor_id: fila.autor_id,
             concepto: fila.concepto,
             monto: fila.monto,
-            fecha: fila.fecha.to_rfc3339(),
+            // La fecha del gasto es un día ("2026-11-12"), como en el contrato.
+            fecha: fila.fecha.date_naive().to_string(),
             pagador_id: fila.pagador_id,
             tipo_regla: tipo_regla_desde_texto(&fila.tipo_regla)?,
             fecha_alta: fila.fecha_alta.to_rfc3339(),
@@ -97,6 +98,19 @@ fn tipo_regla_a_texto(tipo: TipoRegla) -> &'static str {
     }
 }
 
+/// La fecha del gasto llega como día ("2026-11-12", la del contrato HTTP) y
+/// se guarda a medianoche UTC en la columna TIMESTAMPTZ. También acepta un
+/// momento RFC 3339 completo.
+fn fecha_del_gasto(texto: &str) -> Result<DateTime<Utc>, ErrorRepositorioGastos> {
+    if let Ok(dia) = NaiveDate::parse_from_str(texto.trim(), "%Y-%m-%d") {
+        return dia
+            .and_hms_opt(0, 0, 0)
+            .map(|momento| momento.and_utc())
+            .ok_or(ErrorRepositorioGastos::Interno);
+    }
+    texto.parse().map_err(|_| ErrorRepositorioGastos::Interno)
+}
+
 #[async_trait]
 impl RepositorioGastos for RepositorioGastosPostgres {
     async fn registrar(
@@ -104,10 +118,7 @@ impl RepositorioGastos for RepositorioGastosPostgres {
         gasto: &GastoGrupo,
         partes: &[ParteGasto],
     ) -> Result<(), ErrorRepositorioGastos> {
-        let fecha: DateTime<Utc> = gasto
-            .fecha
-            .parse()
-            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+        let fecha = fecha_del_gasto(&gasto.fecha)?;
         let fecha_alta: DateTime<Utc> = gasto
             .fecha_alta
             .parse()
@@ -218,6 +229,27 @@ impl RepositorioGastos for RepositorioGastosPostgres {
 /// Estas pruebas necesitan Postgres de verdad (ver servidor/docker-compose.yml)
 /// y se saltan si DATABASE_URL no está configurada.
 #[cfg(test)]
+mod tests_fecha {
+    use super::*;
+
+    #[test]
+    fn la_fecha_del_gasto_acepta_el_dia_del_contrato() {
+        assert_eq!(
+            fecha_del_gasto("2026-11-12").unwrap().to_rfc3339(),
+            "2026-11-12T00:00:00+00:00"
+        );
+        assert_eq!(
+            fecha_del_gasto("2026-11-12T15:30:00Z")
+                .unwrap()
+                .date_naive()
+                .to_string(),
+            "2026-11-12"
+        );
+        assert!(fecha_del_gasto("12/11/2026").is_err());
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use rust_decimal_macros::dec;
     use serial_test::serial;
@@ -280,7 +312,7 @@ mod tests {
             autor_id: pagador_id.to_string(),
             concepto: "Cena".to_string(),
             monto: dec!(100.00),
-            fecha: "2026-11-11T12:00:00+00:00".to_string(),
+            fecha: "2026-11-11".to_string(),
             pagador_id: pagador_id.to_string(),
             tipo_regla: TipoRegla::Iguales,
             fecha_alta: "2026-11-11T12:00:00+00:00".to_string(),

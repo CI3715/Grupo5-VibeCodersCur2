@@ -176,6 +176,30 @@ impl<'a, C: ClienteSocial, A: AlmacenSesion, R: Reloj> ConsultarEstadoSesion<'a,
     }
 }
 
+/// Token para llamar a las rutas protegidas: `None` si no hay sesión o si ya
+/// venció (en ese caso se borra, igual que al revisar el estado).
+pub struct ObtenerTokenVigente<'a, A: AlmacenSesion, R: Reloj> {
+    almacen: &'a A,
+    reloj: &'a R,
+}
+
+impl<'a, A: AlmacenSesion, R: Reloj> ObtenerTokenVigente<'a, A, R> {
+    pub fn nuevo(almacen: &'a A, reloj: &'a R) -> Self {
+        Self { almacen, reloj }
+    }
+
+    pub fn ejecutar(&self) -> Result<Option<String>, A::Error> {
+        let Some(sesion) = self.almacen.leer()? else {
+            return Ok(None);
+        };
+        if ya_vencio(&sesion.vence_en, &self.reloj.ahora()) {
+            self.almacen.borrar()?;
+            return Ok(None);
+        }
+        Ok(Some(sesion.token))
+    }
+}
+
 /// Un `vence_en` que no se puede leer se trata como vencido: mejor pedir
 /// iniciar sesión de nuevo que usar un token dudoso.
 fn ya_vencio(vence_en: &str, ahora: &str) -> bool {
@@ -424,6 +448,28 @@ mod tests {
 
         assert!(actual.activa);
         assert_eq!(actual.usuario.unwrap().nombre_visible, "Angel");
+    }
+
+    #[test]
+    fn el_token_vigente_solo_existe_con_sesion_no_vencida() {
+        let (_, almacen) = con_sesion_iniciada();
+
+        let ahora = RelojFalso::nuevo(AHORA);
+        assert_eq!(
+            ObtenerTokenVigente::nuevo(&almacen, &ahora)
+                .ejecutar()
+                .unwrap(),
+            Some("token-usuario-1".to_string())
+        );
+
+        let despues = RelojFalso::nuevo(VENCE);
+        assert_eq!(
+            ObtenerTokenVigente::nuevo(&almacen, &despues)
+                .ejecutar()
+                .unwrap(),
+            None
+        );
+        assert_eq!(almacen.leer().unwrap(), None, "el token vencido se borra");
     }
 
     #[test]

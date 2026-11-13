@@ -78,6 +78,23 @@ impl ErrorClienteSocial {
     }
 }
 
+/// Método HTTP de una petición social.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetodoHttp {
+    Get,
+    Post,
+    Delete,
+}
+
+/// Petición a una ruta protegida del servidor (amistades, grupos, gastos).
+/// `cuerpo` es JSON ya armado; `ruta` incluye la consulta si la hay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeticionSocial {
+    pub metodo: MetodoHttp,
+    pub ruta: String,
+    pub cuerpo: Option<String>,
+}
+
 /// Puerto hacia el servidor: es la única puerta de la app hacia la red social.
 ///
 /// Solo viajan datos del usuario (registro, credenciales, token); nunca
@@ -102,4 +119,14 @@ pub trait ClienteSocial {
         &self,
         token: &str,
     ) -> impl Future<Output = Result<UsuarioSocial, ErrorClienteSocial>> + Send;
+
+    /// Llama a una ruta protegida con `Authorization: Bearer <token>` y
+    /// devuelve el cuerpo JSON de la respuesta (`"null"` si viene vacío).
+    /// Lo compartido (amistades, grupos, gastos) solo vive en el servidor:
+    /// la app no lo interpreta, lo muestra.
+    fn llamar_autenticado(
+        &self,
+        token: &str,
+        peticion: &PeticionSocial,
+    ) -> impl Future<Output = Result<String, ErrorClienteSocial>> + Send;
 }

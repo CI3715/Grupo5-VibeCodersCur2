@@ -33,3 +33,7 @@ keyring = "4.2"
 dominio = { path = "../../crates/dominio" }
 aplicacion = { path = "../../crates/aplicacion" }
 infraestructura = { path = "../../crates/infraestructura" }
+# Vista previa local de la división de gastos: el mismo crate que usa el
+# servidor, así los números nunca pueden diferir.
+division = { path = "../../crates/division" }
+rust_decimal.workspace = true
