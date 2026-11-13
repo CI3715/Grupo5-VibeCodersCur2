@@ -8,9 +8,6 @@ use crate::aplicacion::puertos::{
 };
 
 /// Implementación real de [`RepositorioAmistades`] sobre Postgres.
-///
-/// PROVISIONAL (ver `aplicacion::puertos`): este repositorio implementa un
-/// contrato que Jose todavía tiene que confirmar o ajustar.
 pub struct RepositorioAmistadesPostgres {
     pool: PgPool,
 }
@@ -119,20 +116,22 @@ impl RepositorioAmistades for RepositorioAmistadesPostgres {
     async fn actualizar_estado(
         &self,
         id: &str,
+        estado_esperado: EstadoAmistad,
         estado: EstadoAmistad,
-    ) -> Result<(), ErrorRepositorioAmistades> {
-        sqlx::query(
+    ) -> Result<bool, ErrorRepositorioAmistades> {
+        let resultado = sqlx::query(
             "UPDATE amistades
              SET estado = $1, fecha_actualizacion = now()
-             WHERE id = $2",
+             WHERE id = $2 AND estado = $3",
         )
         .bind(estado_a_texto(estado))
         .bind(id)
+        .bind(estado_a_texto(estado_esperado))
         .execute(&self.pool)
         .await
         .map_err(|_| ErrorRepositorioAmistades::Interno)?;
 
-        Ok(())
+        Ok(resultado.rows_affected() == 1)
     }
 
     async fn buscar_por_id(&self, id: &str) -> Result<Option<Amistad>, ErrorRepositorioAmistades> {
@@ -313,10 +312,17 @@ mod tests {
             .crear(&amistad_de_prueba("a-1", "ana", "beto"))
             .await
             .expect("no se pudo crear");
-        repositorio
-            .actualizar_estado("a-1", EstadoAmistad::Aceptada)
+        let aceptada = repositorio
+            .actualizar_estado("a-1", EstadoAmistad::Pendiente, EstadoAmistad::Aceptada)
             .await
             .expect("no se pudo aceptar");
+        assert!(aceptada);
+        assert!(
+            !repositorio
+                .actualizar_estado("a-1", EstadoAmistad::Pendiente, EstadoAmistad::Rechazada)
+                .await
+                .expect("no se pudo comprobar la transición repetida")
+        );
 
         assert!(
             repositorio
@@ -326,7 +332,7 @@ mod tests {
         );
 
         repositorio
-            .actualizar_estado("a-1", EstadoAmistad::Eliminada)
+            .actualizar_estado("a-1", EstadoAmistad::Aceptada, EstadoAmistad::Eliminada)
             .await
             .expect("no se pudo eliminar");
 
@@ -407,7 +413,7 @@ mod tests {
             .await
             .expect("no se pudo crear");
         repositorio
-            .actualizar_estado("a-1", EstadoAmistad::Aceptada)
+            .actualizar_estado("a-1", EstadoAmistad::Pendiente, EstadoAmistad::Aceptada)
             .await
             .expect("no se pudo aceptar");
 
@@ -429,7 +435,7 @@ mod tests {
         .expect("no se pudo insertar el gasto");
 
         repositorio
-            .actualizar_estado("a-1", EstadoAmistad::Eliminada)
+            .actualizar_estado("a-1", EstadoAmistad::Aceptada, EstadoAmistad::Eliminada)
             .await
             .expect("no se pudo eliminar la amistad");
 

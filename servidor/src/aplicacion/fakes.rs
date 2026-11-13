@@ -275,45 +275,96 @@ impl EmisorTokens for EmisorTokensFalso {
 // Fakes sociales mínimos para pruebas HTTP/autenticación.
 
 #[derive(Debug, Default)]
-pub struct RepositorioAmistadesFalso;
+pub struct RepositorioAmistadesFalso {
+    amistades: Mutex<Vec<Amistad>>,
+}
 
 impl RepositorioAmistadesFalso {
     pub fn nuevo() -> Self {
-        Self
+        Self::default()
     }
 }
 
 #[async_trait]
 impl RepositorioAmistades for RepositorioAmistadesFalso {
-    async fn crear(&self, _amistad: &Amistad) -> Result<(), ErrorRepositorioAmistades> {
+    async fn crear(&self, amistad: &Amistad) -> Result<(), ErrorRepositorioAmistades> {
+        let mut amistades = self
+            .amistades
+            .lock()
+            .map_err(|_| ErrorRepositorioAmistades::Interno)?;
+        if amistades.iter().any(|existente| {
+            existente.estado == super::puertos::EstadoAmistad::Pendiente
+                && amistad.estado == super::puertos::EstadoAmistad::Pendiente
+                && ((existente.emisor_id == amistad.emisor_id
+                    && existente.destinatario_id == amistad.destinatario_id)
+                    || (existente.emisor_id == amistad.destinatario_id
+                        && existente.destinatario_id == amistad.emisor_id))
+        }) {
+            return Err(ErrorRepositorioAmistades::InvitacionPendienteDuplicada);
+        }
+        amistades.push(amistad.clone());
         Ok(())
     }
 
     async fn actualizar_estado(
         &self,
-        _id: &str,
-        _estado: super::puertos::EstadoAmistad,
-    ) -> Result<(), ErrorRepositorioAmistades> {
-        Ok(())
+        id: &str,
+        estado_esperado: super::puertos::EstadoAmistad,
+        estado: super::puertos::EstadoAmistad,
+    ) -> Result<bool, ErrorRepositorioAmistades> {
+        let mut amistades = self
+            .amistades
+            .lock()
+            .map_err(|_| ErrorRepositorioAmistades::Interno)?;
+        let Some(amistad) = amistades
+            .iter_mut()
+            .find(|amistad| amistad.id == id && amistad.estado == estado_esperado)
+        else {
+            return Ok(false);
+        };
+        amistad.estado = estado;
+        Ok(true)
     }
 
-    async fn buscar_por_id(&self, _id: &str) -> Result<Option<Amistad>, ErrorRepositorioAmistades> {
-        Ok(None)
+    async fn buscar_por_id(&self, id: &str) -> Result<Option<Amistad>, ErrorRepositorioAmistades> {
+        let amistades = self
+            .amistades
+            .lock()
+            .map_err(|_| ErrorRepositorioAmistades::Interno)?;
+        Ok(amistades.iter().find(|amistad| amistad.id == id).cloned())
     }
 
     async fn listar_por_usuario(
         &self,
-        _usuario_id: &str,
+        usuario_id: &str,
     ) -> Result<Vec<Amistad>, ErrorRepositorioAmistades> {
-        Ok(vec![])
+        let amistades = self
+            .amistades
+            .lock()
+            .map_err(|_| ErrorRepositorioAmistades::Interno)?;
+        Ok(amistades
+            .iter()
+            .filter(|amistad| {
+                amistad.emisor_id == usuario_id || amistad.destinatario_id == usuario_id
+            })
+            .cloned()
+            .collect())
     }
 
     async fn son_amigos(
         &self,
-        _usuario_a: &str,
-        _usuario_b: &str,
+        usuario_a: &str,
+        usuario_b: &str,
     ) -> Result<bool, ErrorRepositorioAmistades> {
-        Ok(false)
+        let amistades = self
+            .amistades
+            .lock()
+            .map_err(|_| ErrorRepositorioAmistades::Interno)?;
+        Ok(amistades.iter().any(|amistad| {
+            amistad.estado == super::puertos::EstadoAmistad::Aceptada
+                && ((amistad.emisor_id == usuario_a && amistad.destinatario_id == usuario_b)
+                    || (amistad.emisor_id == usuario_b && amistad.destinatario_id == usuario_a))
+        }))
     }
 }
 

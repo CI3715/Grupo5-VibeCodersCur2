@@ -3,6 +3,7 @@
 //! Coordinan dominio y puertos sin conocer Axum,
 //! Postgres, Argon2 ni JWT.
 
+mod amistades;
 mod autorizacion_grupo;
 mod crear_grupo;
 mod iniciar_sesion;
@@ -16,6 +17,14 @@ mod ver_grupo;
 
 pub use registrar_usuario::{
     ErrorRegistrarUsuario, RegistrarUsuario, SolicitudRegistrarUsuario, UsuarioRegistrado,
+};
+
+pub use amistades::{
+    BuscarUsuario, EliminarAmistad, ErrorBuscarUsuario, ErrorEliminarAmistad, ErrorInvitarAmistad,
+    ErrorListarAmistades, ErrorResponderInvitacionAmistad, InvitacionAmistadCreada,
+    InvitacionAmistadRespondida, InvitarAmistad, ListadoAmistades, ListarAmistades,
+    RelacionAmistad, ResponderInvitacionAmistad, SolicitudResponderInvitacionAmistad,
+    UsuarioEncontrado,
 };
 
 pub use iniciar_sesion::{

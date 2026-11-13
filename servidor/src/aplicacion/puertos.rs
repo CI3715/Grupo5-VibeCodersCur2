@@ -140,14 +140,8 @@ pub trait GeneradorIds: Send + Sync {
 }
 
 // ============================================================================
-// PROVISIONAL — Entrega 6 (amistades, grupos, miembros, gastos).
-//
-// Jose (amistades) y Daniela (grupos/miembros/gastos) todavía no habían
-// subido sus casos de uso cuando Seijas necesitó estos puertos para escribir
-// y probar los repositorios de Postgres. Estas firmas son un punto de
-// partida razonable, no un contrato cerrado: si tu caso de uso necesita otra
-// forma, ajústala aquí y en el `infraestructura/*_postgres.rs` correspondiente
-// (nada más del proyecto depende todavía de estos traits).
+// Contratos de persistencia para las funciones compartidas de la Entrega 6.
+// Mantener sincronizados los casos de uso y adaptadores al cambiar un puerto.
 // ============================================================================
 
 /// Estado de una solicitud de amistad.
@@ -183,8 +177,7 @@ pub enum ErrorRepositorioAmistades {
     Interno,
 }
 
-/// Puerto de persistencia de amistades. PROVISIONAL: ver nota arriba — es
-/// Jose quien debería confirmar o ajustar esta firma.
+/// Puerto de persistencia de amistades.
 #[async_trait]
 pub trait RepositorioAmistades: Send + Sync {
     /// Guarda una invitación nueva (estado Pendiente). El id y las fechas
@@ -192,13 +185,14 @@ pub trait RepositorioAmistades: Send + Sync {
     /// `RepositorioUsuarios::guardar`.
     async fn crear(&self, amistad: &Amistad) -> Result<(), ErrorRepositorioAmistades>;
 
-    /// Cambia el estado de una amistad existente (aceptar, rechazar o
-    /// eliminar). Eliminar nunca afecta grupos ni gastos.
+    /// Cambia el estado solo si la amistad conserva `estado_esperado`.
+    /// Devuelve `false` si otra operación ya cambió su estado.
     async fn actualizar_estado(
         &self,
         id: &str,
+        estado_esperado: EstadoAmistad,
         estado: EstadoAmistad,
-    ) -> Result<(), ErrorRepositorioAmistades>;
+    ) -> Result<bool, ErrorRepositorioAmistades>;
 
     async fn buscar_por_id(&self, id: &str) -> Result<Option<Amistad>, ErrorRepositorioAmistades>;
 
@@ -239,8 +233,7 @@ pub enum ErrorRepositorioGrupos {
     Interno,
 }
 
-/// Puerto de persistencia de grupos. PROVISIONAL: ver nota arriba — es
-/// Daniela quien debería confirmar o ajustar esta firma.
+/// Puerto de persistencia de grupos.
 #[async_trait]
 pub trait RepositorioGrupos: Send + Sync {
     async fn crear(&self, grupo: &Grupo) -> Result<(), ErrorRepositorioGrupos>;
@@ -291,9 +284,7 @@ pub enum ErrorRepositorioMiembros {
     Interno,
 }
 
-/// Puerto de persistencia de miembros de grupo. PROVISIONAL: ver nota
-/// arriba — es Daniela quien debería confirmar o ajustar esta firma,
-/// especialmente cómo la usa para el 404 a quien no es miembro.
+/// Puerto de persistencia de miembros de grupo.
 #[async_trait]
 pub trait RepositorioMiembros: Send + Sync {
     async fn invitar(
@@ -374,8 +365,7 @@ pub enum ErrorRepositorioGastos {
     Interno,
 }
 
-/// Puerto de persistencia de gastos de grupo. PROVISIONAL: ver nota
-/// arriba — es Daniela quien debería confirmar o ajustar esta firma.
+/// Puerto de persistencia de gastos de grupo.
 #[async_trait]
 pub trait RepositorioGastos: Send + Sync {
     /// Guarda el gasto y todas sus partes en una sola transacción: si falla

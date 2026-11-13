@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 
 use crate::aplicacion::puertos::{
@@ -10,6 +10,7 @@ use crate::aplicacion::puertos::{
     RepositorioGrupos, RepositorioMiembros, RepositorioUsuarios,
 };
 
+mod amistades;
 mod autenticacion;
 mod error;
 mod grupos;
@@ -17,6 +18,10 @@ mod ping;
 mod sesiones;
 mod usuarios;
 
+use amistades::{
+    buscar_usuario, eliminar_amistad, invitar_amistad, listar_amistades,
+    responder_invitacion_amistad,
+};
 use ping::ping;
 use sesiones::iniciar_sesion;
 
@@ -79,12 +84,19 @@ pub fn crear_router_con_estado(estado: EstadoServidor) -> Router {
         .route("/", get(inicio))
         .route("/ping", get(ping))
         // registro de usuarios.
-        .route("/usuarios", post(registrar_usuario))
+        .route("/usuarios", post(registrar_usuario).get(buscar_usuario))
         // Perfil propio.
         // UsuarioAutenticado exige un Bearer válido.
         .route("/usuarios/yo", get(obtener_perfil))
         // Inicio de sesión y emisión del token temporal.
         .route("/sesiones", post(iniciar_sesion))
+        // Amistades e invitaciones.
+        .route("/amistades", post(invitar_amistad).get(listar_amistades))
+        .route(
+            "/amistades/{id}/respuesta",
+            post(responder_invitacion_amistad),
+        )
+        .route("/amistades/{id}", delete(eliminar_amistad))
         // Grupos del usuario e invitaciones pendientes.
         .route("/grupos", post(crear_grupo).get(listar_grupos))
         // El administrador invita a un amigo.
@@ -220,6 +232,21 @@ mod tests {
                 .unwrap()
         }
 
+        fn peticion_json_autenticada(
+            metodo: &str,
+            ruta: &str,
+            cuerpo: String,
+            token: &str,
+        ) -> Request<Body> {
+            Request::builder()
+                .method(metodo)
+                .uri(ruta)
+                .header("content-type", "application/json")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::from(cuerpo))
+                .unwrap()
+        }
+
         fn peticion_registro(
             nombre_usuario: &str,
             correo: &str,
@@ -265,6 +292,159 @@ mod tests {
             .await;
             assert_eq!(estado, StatusCode::CREATED);
             comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn flujo_http_de_amistad_no_expone_correos_y_respeta_estados() {
+            let contexto = contexto_prueba();
+            for (username, email) in [("ana", "ana@ejemplo.com"), ("beto", "beto@ejemplo.com")] {
+                let (estado, _) = enviar(
+                    contexto.app.clone(),
+                    peticion_registro(username, email, CONTRASENA),
+                )
+                .await;
+                assert_eq!(estado, StatusCode::CREATED);
+            }
+
+            let token_ana = contexto
+                .tokens
+                .emitir("usuario-1", AHORA)
+                .expect("debe emitir token para Ana")
+                .token;
+            let token_beto = contexto
+                .tokens
+                .emitir("usuario-2", AHORA)
+                .expect("debe emitir token para Beto")
+                .token;
+
+            let (estado, cuerpo) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada(
+                    "GET",
+                    "/usuarios?usuario=beto",
+                    String::new(),
+                    &token_ana,
+                ),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::OK);
+            assert!(cuerpo.contains(r#""nombre_usuario":"beto""#));
+            assert!(!cuerpo.contains("correo"));
+
+            let (estado, _) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada(
+                    "GET",
+                    "/usuarios?usuario=bet",
+                    String::new(),
+                    &token_ana,
+                ),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::NOT_FOUND);
+
+            let (estado, _) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada(
+                    "POST",
+                    "/amistades",
+                    r#"{"nombre_usuario":"ana"}"#.to_string(),
+                    &token_ana,
+                ),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::BAD_REQUEST);
+
+            let (estado, cuerpo) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada(
+                    "POST",
+                    "/amistades",
+                    r#"{"nombre_usuario":"beto"}"#.to_string(),
+                    &token_ana,
+                ),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::CREATED);
+            let amistad_id =
+                serde_json::from_str::<serde_json::Value>(&cuerpo).unwrap()["amistad_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+
+            let (estado, _) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada(
+                    "POST",
+                    "/amistades",
+                    r#"{"nombre_usuario":"ana"}"#.to_string(),
+                    &token_beto,
+                ),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::CONFLICT);
+
+            let ruta_respuesta = format!("/amistades/{amistad_id}/respuesta");
+            let (estado, _) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada(
+                    "POST",
+                    &ruta_respuesta,
+                    r#"{"aceptar":true}"#.to_string(),
+                    &token_ana,
+                ),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::FORBIDDEN);
+
+            let (estado, _) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada(
+                    "POST",
+                    &ruta_respuesta,
+                    r#"{"aceptar":true}"#.to_string(),
+                    &token_beto,
+                ),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::OK);
+
+            let (estado, _) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada(
+                    "POST",
+                    &ruta_respuesta,
+                    r#"{"aceptar":true}"#.to_string(),
+                    &token_beto,
+                ),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::CONFLICT);
+
+            let (estado, cuerpo) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada("GET", "/amistades", String::new(), &token_ana),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::OK);
+            assert!(cuerpo.contains(r#""nombre_usuario":"beto""#));
+            assert!(!cuerpo.contains("correo"));
+
+            let ruta_eliminar = format!("/amistades/{amistad_id}");
+            let (estado, cuerpo) = enviar(
+                contexto.app.clone(),
+                peticion_json_autenticada("DELETE", &ruta_eliminar, String::new(), &token_ana),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::NO_CONTENT);
+            assert!(cuerpo.is_empty());
+
+            let (estado, _) = enviar(
+                contexto.app,
+                peticion_json_autenticada("DELETE", &ruta_eliminar, String::new(), &token_beto),
+            )
+            .await;
+            assert_eq!(estado, StatusCode::NOT_FOUND);
         }
 
         #[tokio::test]
