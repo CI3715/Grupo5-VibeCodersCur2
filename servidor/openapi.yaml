@@ -3,9 +3,8 @@ info:
   title: API de Cuentas Claras
   version: 1.0.0
   description: |
-    API de registro e inicio de sesión. El servidor almacena únicamente
-    identidades de usuario; las cuentas, movimientos, saldos y tasas
-    permanecen en el dispositivo.
+    API de identidad, amistades y grupos compartidos. Las cuentas,
+    movimientos, saldos y tasas personales permanecen en el dispositivo.
 servers:
   - url: http://127.0.0.1:8000
     description: Desarrollo local
@@ -56,6 +55,224 @@ paths:
                     codigo: correo_duplicado
                     mensaje: El correo ya está registrado.
                     campo: correo
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+    get:
+      operationId: buscarUsuario
+      summary: Buscar un usuario por nombre exacto
+      description: |
+        La búsqueda es exacta y no permite enumerar usuarios por prefijo o
+        coincidencia parcial. La respuesta nunca contiene el correo.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: usuario
+          in: query
+          required: true
+          description: Nombre de usuario completo y exacto.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: Usuario encontrado, sin correo ni identificador interno.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsuarioEncontrado"
+        "400":
+          description: Falta el parámetro o está vacío.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "404":
+          description: No existe una coincidencia exacta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              example:
+                codigo: usuario_no_encontrado
+                mensaje: Usuario no encontrado.
+                campo: usuario
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /amistades:
+    post:
+      operationId: invitarAmistad
+      summary: Enviar una invitación de amistad
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SolicitudInvitarAmistad"
+            example:
+              nombre_usuario: usuario_demo
+      responses:
+        "201":
+          description: Invitación pendiente creada.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitacionAmistadCreada"
+        "400":
+          description: El usuario autenticado intentó invitarse a sí mismo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              example:
+                codigo: auto_invitacion
+                mensaje: No puedes enviarte una invitación a ti mismo.
+                campo: nombre_usuario
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "404":
+          description: No existe el nombre de usuario exacto indicado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "409":
+          description: Ya hay una invitación pendiente entre ambos o ya son amigos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              examples:
+                invitacionPendiente:
+                  value:
+                    codigo: invitacion_pendiente_duplicada
+                    mensaje: Ya existe una invitación pendiente entre estos usuarios.
+                    campo: nombre_usuario
+                yaSonAmigos:
+                  value:
+                    codigo: ya_son_amigos
+                    mensaje: Ya son amigos.
+                    campo: nombre_usuario
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+    get:
+      operationId: listarAmistades
+      summary: Listar amigos e invitaciones del usuario
+      description: |
+        Incluye amistades aceptadas y solicitudes pendientes enviadas o
+        recibidas. Rechazadas y eliminadas se omiten; no se devuelven correos.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Amigos e invitaciones pendientes agrupados por dirección.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListadoAmistades"
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /amistades/{id}/respuesta:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Identificador de la invitación.
+        schema:
+          type: string
+
+    post:
+      operationId: responderInvitacionAmistad
+      summary: Aceptar o rechazar una invitación de amistad
+      description: Solo el destinatario puede responder, y una sola vez.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SolicitudResponderInvitacionAmistad"
+            examples:
+              aceptar:
+                value:
+                  aceptar: true
+              rechazar:
+                value:
+                  aceptar: false
+      responses:
+        "200":
+          description: Invitación respondida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitacionAmistadRespondida"
+        "400":
+          description: Cuerpo de solicitud inválido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "403":
+          description: El usuario autenticado no es el destinatario de la invitación.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "404":
+          description: La invitación no existe.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "409":
+          description: La invitación ya fue respondida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /amistades/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Identificador de la amistad aceptada.
+        schema:
+          type: string
+
+    delete:
+      operationId: eliminarAmistad
+      summary: Eliminar una amistad
+      description: |
+        Cualquiera de los dos amigos puede eliminarla. Solo marca la relación
+        como eliminada; no modifica grupos ni gastos existentes.
+      security:
+        - BearerAuth: []
+      responses:
+        "204":
+          description: Amistad eliminada.
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
+        "404":
+          description: No existe una amistad aceptada activa accesible al usuario.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
         "500":
           $ref: "#/components/responses/ErrorInterno"
 
@@ -475,6 +692,108 @@ components:
         vence_en:
           type: string
           format: date-time
+    UsuarioEncontrado:
+      type: object
+      additionalProperties: false
+      required:
+        - nombre_usuario
+        - nombre_visible
+      properties:
+        nombre_usuario:
+          type: string
+        nombre_visible:
+          type: string
+    SolicitudInvitarAmistad:
+      type: object
+      additionalProperties: false
+      required:
+        - nombre_usuario
+      properties:
+        nombre_usuario:
+          type: string
+          minLength: 1
+    InvitacionAmistadCreada:
+      type: object
+      additionalProperties: false
+      required:
+        - amistad_id
+        - nombre_usuario
+        - nombre_visible
+        - fecha_alta
+      properties:
+        amistad_id:
+          type: string
+        nombre_usuario:
+          type: string
+        nombre_visible:
+          type: string
+        fecha_alta:
+          type: string
+          format: date-time
+    SolicitudResponderInvitacionAmistad:
+      type: object
+      additionalProperties: false
+      required:
+        - aceptar
+      properties:
+        aceptar:
+          type: boolean
+    InvitacionAmistadRespondida:
+      type: object
+      additionalProperties: false
+      required:
+        - amistad_id
+        - estado
+        - fecha_actualizacion
+      properties:
+        amistad_id:
+          type: string
+        estado:
+          type: string
+          enum:
+            - aceptada
+            - rechazada
+        fecha_actualizacion:
+          type: string
+          format: date-time
+    RelacionAmistad:
+      type: object
+      additionalProperties: false
+      required:
+        - amistad_id
+        - nombre_usuario
+        - nombre_visible
+        - fecha_alta
+      properties:
+        amistad_id:
+          type: string
+        nombre_usuario:
+          type: string
+        nombre_visible:
+          type: string
+        fecha_alta:
+          type: string
+          format: date-time
+    ListadoAmistades:
+      type: object
+      additionalProperties: false
+      required:
+        - amigos
+        - enviadas
+        - recibidas
+      properties:
+        amigos:
+          type: array
+          items:
+            $ref: "#/components/schemas/RelacionAmistad"
+        enviadas:
+          type: array
+          items:
+            $ref: "#/components/schemas/RelacionAmistad"
+        recibidas:
+          type: array
+          items:
+            $ref: "#/components/schemas/RelacionAmistad"
     SolicitudCrearGrupo:
       type: object
       required:
