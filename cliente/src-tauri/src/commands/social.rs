@@ -26,16 +26,12 @@ use crate::composicion::ServiciosSesion;
 const ERROR_LEER_SESION: &str = "No se pudo leer la sesión guardada en este dispositivo.";
 
 // ---------------------------------------------------------------------------
-// Rutas del servidor. Las de gastos y ver grupo son las del contrato; las demás
-// son la propuesta mientras Daniela y Jose publican las suyas en openapi.yaml:
-// si cambian, se ajustan solo aquí.
+// Rutas del servidor, tal como las publican servidor/openapi.yaml y
+// servidor/src/routes/mod.rs. Si cambian, se ajustan solo aquí.
 // ---------------------------------------------------------------------------
 
 fn ruta_buscar_usuario(nombre_usuario: &str) -> String {
-    format!(
-        "/usuarios/buscar?nombre_usuario={}",
-        codificar(nombre_usuario)
-    )
+    format!("/usuarios?usuario={}", codificar(nombre_usuario))
 }
 const RUTA_AMISTADES: &str = "/amistades";
 fn ruta_amistad(amistad_id: &str) -> String {
@@ -48,11 +44,11 @@ const RUTA_GRUPOS: &str = "/grupos";
 fn ruta_grupo(grupo_id: &str) -> String {
     format!("/grupos/{}", codificar(grupo_id))
 }
-fn ruta_invitaciones_grupo(grupo_id: &str) -> String {
-    format!("/grupos/{}/invitaciones", codificar(grupo_id))
+fn ruta_miembros_grupo(grupo_id: &str) -> String {
+    format!("/grupos/{}/miembros", codificar(grupo_id))
 }
 fn ruta_respuesta_invitacion_grupo(grupo_id: &str) -> String {
-    format!("/grupos/{}/invitacion/respuesta", codificar(grupo_id))
+    format!("/grupos/{}/miembros/yo/respuesta", codificar(grupo_id))
 }
 fn ruta_gastos_grupo(grupo_id: &str) -> String {
     format!("/grupos/{}/gastos", codificar(grupo_id))
@@ -184,12 +180,17 @@ pub async fn eliminar_amistad(
 
 // --- Grupos ----------------------------------------------------------------
 
+/// Quien lo crea queda como administrador. `moneda` es la del grupo (por
+/// ejemplo, "USD"); descripción y fecha de la actividad son opcionales.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn crear_grupo(
     sesion: State<'_, ServiciosSesion>,
     nombre: String,
+    moneda: String,
+    descripcion: Option<String>,
+    fecha_actividad: Option<String>,
 ) -> Result<Value, ErrorSesionDto> {
-    let cuerpo = json!({ "nombre": nombre.trim() });
+    let cuerpo = cuerpo_crear_grupo(&nombre, &moneda, descripcion, fecha_actividad);
     con_sesion(
         &sesion,
         peticion(MetodoHttp::Post, RUTA_GRUPOS, Some(cuerpo)),
@@ -197,7 +198,29 @@ pub async fn crear_grupo(
     .await
 }
 
-/// Grupos del usuario e invitaciones pendientes.
+/// Los opcionales vacíos no se envían.
+fn cuerpo_crear_grupo(
+    nombre: &str,
+    moneda: &str,
+    descripcion: Option<String>,
+    fecha_actividad: Option<String>,
+) -> Value {
+    let sin_vacio = |texto: Option<String>| {
+        texto
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+    };
+    let mut cuerpo = json!({ "nombre": nombre.trim(), "moneda": moneda.trim() });
+    if let Some(descripcion) = sin_vacio(descripcion) {
+        cuerpo["descripcion"] = json!(descripcion);
+    }
+    if let Some(fecha) = sin_vacio(fecha_actividad) {
+        cuerpo["fecha_actividad"] = json!(fecha);
+    }
+    cuerpo
+}
+
+/// Grupos del usuario e invitaciones pendientes: `{ grupos, invitaciones }`.
 #[tauri::command]
 pub async fn listar_grupos(sesion: State<'_, ServiciosSesion>) -> Result<Value, ErrorSesionDto> {
     con_sesion(&sesion, peticion(MetodoHttp::Get, RUTA_GRUPOS, None)).await
@@ -214,7 +237,7 @@ pub async fn invitar_a_grupo(
         &sesion,
         peticion(
             MetodoHttp::Post,
-            ruta_invitaciones_grupo(&grupo_id),
+            ruta_miembros_grupo(&grupo_id),
             Some(cuerpo),
         ),
     )
@@ -762,7 +785,37 @@ mod tests {
         assert_eq!(ruta_grupo("../usuarios"), "/grupos/..%2Fusuarios");
         assert_eq!(
             ruta_buscar_usuario("ana&x=1"),
-            "/usuarios/buscar?nombre_usuario=ana%26x%3D1"
+            "/usuarios?usuario=ana%26x%3D1"
+        );
+    }
+
+    #[test]
+    fn las_rutas_son_las_del_servidor() {
+        assert_eq!(ruta_buscar_usuario("ana"), "/usuarios?usuario=ana");
+        assert_eq!(ruta_respuesta_amistad("a-1"), "/amistades/a-1/respuesta");
+        assert_eq!(ruta_amistad("a-1"), "/amistades/a-1");
+        assert_eq!(ruta_miembros_grupo("g-1"), "/grupos/g-1/miembros");
+        assert_eq!(
+            ruta_respuesta_invitacion_grupo("g-1"),
+            "/grupos/g-1/miembros/yo/respuesta"
+        );
+        assert_eq!(ruta_gastos_grupo("g-1"), "/grupos/g-1/gastos");
+    }
+
+    #[test]
+    fn crear_grupo_envia_moneda_y_omite_opcionales_vacios() {
+        assert_eq!(
+            cuerpo_crear_grupo(" Viaje ", "USD", Some(" ".to_string()), None),
+            json!({ "nombre": "Viaje", "moneda": "USD" })
+        );
+        assert_eq!(
+            cuerpo_crear_grupo(
+                "Viaje",
+                "USD",
+                Some("Playa".to_string()),
+                Some("2026-12-01".to_string())
+            ),
+            json!({ "nombre": "Viaje", "moneda": "USD", "descripcion": "Playa", "fecha_actividad": "2026-12-01" })
         );
     }
 }
