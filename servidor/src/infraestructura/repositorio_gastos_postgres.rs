@@ -3,9 +3,11 @@ use chrono::{DateTime, NaiveDate, Utc};
 use division::TipoRegla;
 use rust_decimal::Decimal;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::aplicacion::puertos::{
-    ErrorRepositorioGastos, GastoGrupo, ParteGasto, RepositorioGastos,
+    ErrorRegistrarGastoIdempotente, ErrorRepositorioGastos, GastoGrupo, ParteGasto,
+    RepositorioGastos, ResultadoRegistrarGasto,
 };
 
 /// Implementación real de [`RepositorioGastos`] sobre Postgres.
@@ -224,6 +226,136 @@ impl RepositorioGastos for RepositorioGastosPostgres {
 
         filas.into_iter().map(GastoGrupo::try_from).collect()
     }
+
+    async fn registrar_idempotente(
+        &self,
+        usuario_id: &str,
+        clave_idempotencia: &str,
+        huella: &str,
+        gasto: &GastoGrupo,
+        partes: &[ParteGasto],
+    ) -> Result<ResultadoRegistrarGasto, ErrorRegistrarGastoIdempotente> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        let existente: Option<(String, String)> = sqlx::query_as(
+            "SELECT huella, gasto_id FROM claves_idempotencia
+             WHERE usuario_id = $1 AND clave = $2",
+        )
+        .bind(usuario_id)
+        .bind(clave_idempotencia)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        if let Some((huella_guardada, gasto_id)) = existente {
+            if huella_guardada != huella {
+                return Err(ErrorRegistrarGastoIdempotente::ClaveConDatosDistintos);
+            }
+
+            // No hace falta nada más de `tx`: no se escribió nada.
+            let (gasto_existente, partes_existentes) = self
+                .buscar_por_id(&gasto_id)
+                .await?
+                .ok_or(ErrorRepositorioGastos::Interno)?;
+
+            return Ok(ResultadoRegistrarGasto::YaProcesado(
+                Box::new(gasto_existente),
+                partes_existentes,
+            ));
+        }
+
+        let fecha = fecha_del_gasto(&gasto.fecha)?;
+        let fecha_alta: DateTime<Utc> = gasto
+            .fecha_alta
+            .parse()
+            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        sqlx::query(
+            "INSERT INTO gastos_grupo
+                (id, grupo_id, autor_id, concepto, monto, fecha, pagador_id, tipo_regla, fecha_alta)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(&gasto.id)
+        .bind(&gasto.grupo_id)
+        .bind(&gasto.autor_id)
+        .bind(&gasto.concepto)
+        .bind(gasto.monto)
+        .bind(fecha)
+        .bind(&gasto.pagador_id)
+        .bind(tipo_regla_a_texto(gasto.tipo_regla))
+        .bind(fecha_alta)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        for parte in partes {
+            sqlx::query(
+                "INSERT INTO partes_gasto
+                    (gasto_id, usuario_id, valor_indicado, monto_final, con_residuo)
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(&gasto.id)
+            .bind(&parte.usuario_id)
+            .bind(parte.valor_indicado)
+            .bind(parte.monto_final)
+            .bind(parte.con_residuo)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+            // Un evento por participante — a nadie más. Un miembro excluido
+            // de esta división simplemente no aparece en `partes`.
+            //
+            // PROVISIONAL: la forma exacta de `datos` la confirma Jose junto
+            // con `GastoDeGrupoAplicado` del lado de la app.
+            let datos_evento = serde_json::json!({
+                "gasto_id": gasto.id,
+                "grupo_id": gasto.grupo_id,
+                "concepto": gasto.concepto,
+                "monto_total": gasto.monto.to_string(),
+                "fecha": gasto.fecha,
+                "pagador_id": gasto.pagador_id,
+                "tipo_regla": tipo_regla_a_texto(gasto.tipo_regla),
+                "monto": parte.monto_final.to_string(),
+                "valor_indicado": parte.valor_indicado.map(|valor| valor.to_string()),
+                "con_residuo": parte.con_residuo,
+            });
+
+            sqlx::query(
+                "INSERT INTO registro_cambios (id, usuario_id, tipo, datos, gasto_id)
+                 VALUES ($1, $2, 'GastoDeGrupoAplicado', $3, $4)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&parte.usuario_id)
+            .bind(datos_evento)
+            .bind(&gasto.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+        }
+
+        sqlx::query(
+            "INSERT INTO claves_idempotencia (usuario_id, clave, huella, gasto_id)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(usuario_id)
+        .bind(clave_idempotencia)
+        .bind(huella)
+        .bind(&gasto.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        tx.commit()
+            .await
+            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        Ok(ResultadoRegistrarGasto::Creado)
+    }
 }
 
 /// Estas pruebas necesitan Postgres de verdad (ver servidor/docker-compose.yml)
@@ -424,5 +556,131 @@ mod tests {
 
         assert_eq!(gastos.len(), 1);
         assert_eq!(gastos[0].id, "e-1");
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn registrar_idempotente_crea_el_gasto_y_un_evento_por_participante() {
+        let Some(repositorio) = conectar_o_saltar().await else {
+            return;
+        };
+        insertar_usuario(&repositorio.pool, "ana").await;
+        insertar_usuario(&repositorio.pool, "beto").await;
+        insertar_grupo(&repositorio.pool, "g-1", "ana").await;
+
+        let gasto = gasto_de_prueba("e-1", "g-1", "ana");
+        let partes = partes_de_prueba_dos("ana", "beto");
+
+        let resultado = repositorio
+            .registrar_idempotente("ana", "clave-1", "huella-1", &gasto, &partes)
+            .await
+            .expect("no se pudo registrar");
+
+        assert_eq!(resultado, ResultadoRegistrarGasto::Creado);
+
+        let eventos_ana: (i64,) =
+            sqlx::query_as("SELECT count(*) FROM registro_cambios WHERE usuario_id = 'ana'")
+                .fetch_one(&repositorio.pool)
+                .await
+                .expect("no se pudo consultar");
+        let eventos_beto: (i64,) =
+            sqlx::query_as("SELECT count(*) FROM registro_cambios WHERE usuario_id = 'beto'")
+                .fetch_one(&repositorio.pool)
+                .await
+                .expect("no se pudo consultar");
+
+        assert_eq!(eventos_ana.0, 1);
+        assert_eq!(eventos_beto.0, 1);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn la_misma_clave_con_la_misma_huella_devuelve_el_gasto_ya_creado() {
+        let Some(repositorio) = conectar_o_saltar().await else {
+            return;
+        };
+        insertar_usuario(&repositorio.pool, "ana").await;
+        insertar_grupo(&repositorio.pool, "g-1", "ana").await;
+
+        let gasto = gasto_de_prueba("e-1", "g-1", "ana");
+        let partes = partes_de_prueba_una("ana");
+
+        repositorio
+            .registrar_idempotente("ana", "clave-1", "huella-1", &gasto, &partes)
+            .await
+            .expect("no se pudo registrar la primera vez");
+
+        let resultado = repositorio
+            .registrar_idempotente("ana", "clave-1", "huella-1", &gasto, &partes)
+            .await
+            .expect("el reintento con la misma huella no debería fallar");
+
+        match resultado {
+            ResultadoRegistrarGasto::YaProcesado(gasto_existente, _) => {
+                assert_eq!(gasto_existente.id, "e-1");
+            }
+            ResultadoRegistrarGasto::Creado => panic!("no debería crear un segundo gasto"),
+        }
+
+        let cantidad_gastos: (i64,) = sqlx::query_as("SELECT count(*) FROM gastos_grupo")
+            .fetch_one(&repositorio.pool)
+            .await
+            .expect("no se pudo consultar");
+        assert_eq!(cantidad_gastos.0, 1);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn la_misma_clave_con_otra_huella_devuelve_el_conflicto() {
+        let Some(repositorio) = conectar_o_saltar().await else {
+            return;
+        };
+        insertar_usuario(&repositorio.pool, "ana").await;
+        insertar_grupo(&repositorio.pool, "g-1", "ana").await;
+
+        let gasto = gasto_de_prueba("e-1", "g-1", "ana");
+        let partes = partes_de_prueba_una("ana");
+
+        repositorio
+            .registrar_idempotente("ana", "clave-1", "huella-1", &gasto, &partes)
+            .await
+            .expect("no se pudo registrar la primera vez");
+
+        let otro_gasto = gasto_de_prueba("e-2", "g-1", "ana");
+        let error = repositorio
+            .registrar_idempotente("ana", "clave-1", "huella-2", &otro_gasto, &partes)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            ErrorRegistrarGastoIdempotente::ClaveConDatosDistintos
+        );
+    }
+
+    fn partes_de_prueba_una(usuario: &str) -> Vec<ParteGasto> {
+        vec![ParteGasto {
+            usuario_id: usuario.to_string(),
+            valor_indicado: None,
+            monto_final: dec!(100.00),
+            con_residuo: false,
+        }]
+    }
+
+    fn partes_de_prueba_dos(a: &str, b: &str) -> Vec<ParteGasto> {
+        vec![
+            ParteGasto {
+                usuario_id: a.to_string(),
+                valor_indicado: None,
+                monto_final: dec!(50.00),
+                con_residuo: false,
+            },
+            ParteGasto {
+                usuario_id: b.to_string(),
+                valor_indicado: None,
+                monto_final: dec!(50.00),
+                con_residuo: false,
+            },
+        ]
     }
 }
