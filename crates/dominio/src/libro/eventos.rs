@@ -115,6 +115,34 @@ impl MonedaBaseCambiada {
     pub const TIPO: &str = "MonedaBaseCambiada";
 }
 
+/// Entrega 7 — PROVISIONAL: Jose debe confirmar o ajustar esta forma (es
+/// quien define `AplicarCambios`). La aplica al libro local la parte que
+/// le corresponde a este usuario de un gasto de grupo.
+///
+/// `origen_id` es el id del cambio del servidor que lo originó (ver
+/// `GET /cambios`): además de la columna `id` propia de este evento, el
+/// almacén guarda `origen_id` en su propio índice único como segunda
+/// línea de defensa de INV-13/INV-15 — aplicar el mismo cambio dos veces
+/// no debe duplicar nada, aunque `id` se generara distinto cada vez.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GastoDeGrupoAplicado {
+    pub origen_id: String,
+    pub cuenta_id: String,
+    pub grupo_id: String,
+    pub gasto_id: String,
+    pub concepto: String,
+    /// En la moneda de la cuenta, con signo: negativo si el usuario debe
+    /// por este gasto. Texto con decimales, igual que el resto de los
+    /// montos del libro.
+    pub monto: String,
+    /// "AAAA-MM-DD".
+    pub fecha: String,
+}
+
+impl GastoDeGrupoAplicado {
+    pub const TIPO: &str = "GastoDeGrupoAplicado";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

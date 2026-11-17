@@ -3,17 +3,24 @@
 //! Este módulo sigue sin conocer tipos de dominio concretos (`Cuenta`,
 //! `Moneda`, etc.): solo sabe la forma genérica de un evento (id, tipo,
 //! fecha, dispositivo, datos como JSON en texto, y desde la versión 2 del
-//! esquema, el id de la cuenta a la que pertenece). La conversión hacia y
-//! desde eventos reales del dominio vive en [`crate::cuentas`] y
-//! [`crate::movimientos`]. Falta todavía implementar el trait de
-//! repositorio del crate `aplicacion` sobre los eventos de Entrega 3.
+//! esquema, el id de la cuenta a la que pertenece; desde la versión 3,
+//! además `origen_id` para los eventos que vienen de un cambio del
+//! servidor). La conversión hacia y desde eventos reales del dominio vive
+//! en [`crate::cuentas`] y [`crate::movimientos`], que también implementan
+//! ahí el trait `AlmacenEventos` de `aplicacion` sobre este almacén.
 //!
 //! Los eventos son inmutables: no hay forma de actualizarlos ni borrarlos,
 //! ni desde esta API ni directamente en SQLite (los triggers del esquema
 //! rechazan cualquier UPDATE/DELETE sobre la tabla `eventos`). La migración
 //! de esquema es la única excepción: reconstruye la tabla internamente para
-//! agregar la columna `cuenta_id`, pero conserva todas las filas tal cual
-//! estaban (ver [`migrar_a_v2`]).
+//! agregar columnas (`cuenta_id` en [`migrar_a_v2`], `origen_id` en
+//! [`migrar_a_v3`]), pero conserva todas las filas tal cual estaban.
+//!
+//! Desde la versión 3 (Entrega 7) el esquema también tiene las tablas de
+//! sincronización con el servidor: `estado_sincronizacion` (cursor y fecha
+//! de la última sincronización exitosa), `pendientes_de_aplicar` (partes
+//! de gasto de grupo sin cuenta elegida todavía), `cuenta_por_grupo` y
+//! `cola_gastos` — ver [`migrar_a_v3`] y [`AlmacenEventosSqlite::aplicar_lote`].
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,7 +29,7 @@ use rusqlite::{Connection, params};
 use thiserror::Error;
 
 const NOMBRE_ARCHIVO_BD: &str = "cuentas-claras.db";
-const VERSION_ESQUEMA: i64 = 2;
+const VERSION_ESQUEMA: i64 = 3;
 
 const ESQUEMA_V1_SQL: &str = "
     CREATE TABLE IF NOT EXISTS eventos (
@@ -86,6 +93,21 @@ pub struct EventoAlmacenado {
     /// agregada en la versión 2 del esquema, con índice). `None` para
     /// eventos que no están atados a ninguna cuenta en particular.
     pub cuenta_id: Option<String>,
+    /// Id del cambio del servidor que originó este evento (columna
+    /// agregada en la versión 3, con índice único — INV-13/INV-15). `None`
+    /// para eventos que no vienen de una sincronización.
+    pub origen_id: Option<String>,
+}
+
+/// Una parte de gasto de grupo que todavía no se pudo convertir en evento
+/// porque su grupo no tiene cuenta elegida (ver `cuenta_por_grupo`).
+/// Entrega 7 — ver [`AlmacenEventosSqlite::aplicar_lote`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendienteAlmacenada {
+    pub origen_id: String,
+    pub grupo_id: String,
+    pub datos: String,
+    pub llegada: String,
 }
 
 /// Almacén de eventos sobre un archivo SQLite (o en memoria, para pruebas).
@@ -115,6 +137,7 @@ impl AlmacenEventosSqlite {
             .map_err(ErrorAlmacen::Esquema)?;
 
         migrar_a_v2(&conexion)?;
+        migrar_a_v3(&conexion)?;
 
         Ok(Self { conexion })
     }
@@ -126,8 +149,8 @@ impl AlmacenEventosSqlite {
         let filas_afectadas = self
             .conexion
             .execute(
-                "INSERT OR IGNORE INTO eventos (id, tipo, registrado_en, dispositivo, datos, cuenta_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT OR IGNORE INTO eventos (id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     evento.id,
                     evento.tipo,
@@ -135,6 +158,7 @@ impl AlmacenEventosSqlite {
                     evento.dispositivo,
                     evento.datos,
                     evento.cuenta_id,
+                    evento.origen_id,
                 ],
             )
             .map_err(ErrorAlmacen::Insercion)?;
@@ -147,7 +171,7 @@ impl AlmacenEventosSqlite {
         let mut consulta = self
             .conexion
             .prepare(
-                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id
+                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
                  FROM eventos
                  ORDER BY secuencia ASC",
             )
@@ -167,7 +191,7 @@ impl AlmacenEventosSqlite {
         let mut consulta = self
             .conexion
             .prepare(
-                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id
+                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
                  FROM eventos
                  WHERE tipo = ?1
                  ORDER BY secuencia ASC",
@@ -192,7 +216,7 @@ impl AlmacenEventosSqlite {
         let mut consulta = self
             .conexion
             .prepare(
-                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id
+                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
                  FROM eventos
                  WHERE cuenta_id = ?1
                  ORDER BY secuencia ASC",
@@ -216,7 +240,118 @@ impl AlmacenEventosSqlite {
             dispositivo: fila.get(3)?,
             datos: fila.get(4)?,
             cuenta_id: fila.get(5)?,
+            origen_id: fila.get(6)?,
         })
+    }
+
+    /// Entrega 7 — cursor de sincronización actual (0 si nunca se
+    /// sincronizó).
+    pub fn cursor(&self) -> Result<i64, ErrorAlmacen> {
+        self.conexion
+            .query_row(
+                "SELECT cursor FROM estado_sincronizacion WHERE id = 1",
+                [],
+                |fila| fila.get(0),
+            )
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Entrega 7 — pendientes de aplicar, en el orden en que llegaron.
+    pub fn listar_pendientes(&self) -> Result<Vec<PendienteAlmacenada>, ErrorAlmacen> {
+        let mut consulta = self
+            .conexion
+            .prepare(
+                "SELECT origen_id, grupo_id, datos, llegada
+                 FROM pendientes_de_aplicar
+                 ORDER BY llegada ASC",
+            )
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        let filas = consulta
+            .query_map([], |fila| {
+                Ok(PendienteAlmacenada {
+                    origen_id: fila.get(0)?,
+                    grupo_id: fila.get(1)?,
+                    datos: fila.get(2)?,
+                    llegada: fila.get(3)?,
+                })
+            })
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        filas
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Entrega 7 — aplica un lote de cambios de grupo en una sola
+    /// transacción: inserta los eventos nuevos (idempotente por `id`,
+    /// igual que [`Self::insertar`] — INV-13), guarda los pendientes
+    /// nuevos, borra de "pendientes" los que este lote resuelve, y deja
+    /// el cursor y la fecha de sincronización en `estado_sincronizacion`.
+    /// Si cualquier paso falla, no se guarda nada de todo esto, ni el
+    /// cursor avanza.
+    pub fn aplicar_lote(
+        &mut self,
+        eventos: &[EventoAlmacenado],
+        pendientes_nuevos: &[PendienteAlmacenada],
+        ids_pendientes_resueltos: &[String],
+        nuevo_cursor: i64,
+        sincronizado_en: &str,
+    ) -> Result<(), ErrorAlmacen> {
+        let tx = self
+            .conexion
+            .transaction()
+            .map_err(ErrorAlmacen::Insercion)?;
+
+        for evento in eventos {
+            tx.execute(
+                "INSERT OR IGNORE INTO eventos
+                    (id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    evento.id,
+                    evento.tipo,
+                    evento.registrado_en,
+                    evento.dispositivo,
+                    evento.datos,
+                    evento.cuenta_id,
+                    evento.origen_id,
+                ],
+            )
+            .map_err(ErrorAlmacen::Insercion)?;
+        }
+
+        for pendiente in pendientes_nuevos {
+            tx.execute(
+                "INSERT OR IGNORE INTO pendientes_de_aplicar (origen_id, grupo_id, datos, llegada)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    pendiente.origen_id,
+                    pendiente.grupo_id,
+                    pendiente.datos,
+                    pendiente.llegada,
+                ],
+            )
+            .map_err(ErrorAlmacen::Insercion)?;
+        }
+
+        for id in ids_pendientes_resueltos {
+            tx.execute(
+                "DELETE FROM pendientes_de_aplicar WHERE origen_id = ?1",
+                params![id],
+            )
+            .map_err(ErrorAlmacen::Insercion)?;
+        }
+
+        tx.execute(
+            "UPDATE estado_sincronizacion SET cursor = ?1, ultima_sincronizacion = ?2 WHERE id = 1",
+            params![nuevo_cursor, sincronizado_en],
+        )
+        .map_err(ErrorAlmacen::Insercion)?;
+
+        tx.commit().map_err(ErrorAlmacen::Insercion)?;
+
+        Ok(())
     }
 }
 
@@ -232,11 +367,13 @@ impl AlmacenEventosSqlite {
 /// resuelta, copiar, borrar la vieja, renombrar), que es el patrón estándar
 /// de SQLite para este tipo de cambio y no pasa por ningún UPDATE.
 fn migrar_a_v2(conexion: &Connection) -> Result<(), ErrorAlmacen> {
+    const VERSION_V2: i64 = 2;
+
     let version: i64 = conexion
         .query_row("PRAGMA user_version", [], |fila| fila.get(0))
         .map_err(ErrorAlmacen::Esquema)?;
 
-    if version >= VERSION_ESQUEMA {
+    if version >= VERSION_V2 {
         return Ok(());
     }
 
@@ -281,6 +418,109 @@ fn migrar_a_v2(conexion: &Connection) -> Result<(), ErrorAlmacen> {
         .map_err(ErrorAlmacen::Esquema)?;
 
     conexion
+        .pragma_update(None, "user_version", VERSION_V2)
+        .map_err(ErrorAlmacen::Esquema)?;
+
+    Ok(())
+}
+
+/// Migra el esquema de la versión 2 a la 3 (Entrega 7): agrega `origen_id`
+/// a `eventos` (misma técnica de reconstrucción que [`migrar_a_v2`], por
+/// el trigger de solo-inserción) y crea las tablas nuevas de
+/// sincronización (`estado_sincronizacion`, `cuenta_por_grupo`,
+/// `pendientes_de_aplicar`, `cola_gastos`). No pierde ninguna fila de
+/// `eventos`; no hace nada si el esquema ya está en la versión 3 o más.
+fn migrar_a_v3(conexion: &Connection) -> Result<(), ErrorAlmacen> {
+    let version: i64 = conexion
+        .query_row("PRAGMA user_version", [], |fila| fila.get(0))
+        .map_err(ErrorAlmacen::Esquema)?;
+
+    if version >= VERSION_ESQUEMA {
+        return Ok(());
+    }
+
+    conexion
+        .execute_batch(
+            "
+            CREATE TABLE eventos_v3 (
+                secuencia      INTEGER PRIMARY KEY AUTOINCREMENT,
+                id             TEXT NOT NULL UNIQUE,
+                tipo           TEXT NOT NULL,
+                registrado_en  TEXT NOT NULL,
+                dispositivo    TEXT NOT NULL,
+                datos          TEXT NOT NULL,
+                cuenta_id      TEXT,
+                origen_id      TEXT
+            );
+
+            INSERT INTO eventos_v3
+                (secuencia, id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id)
+            SELECT
+                secuencia, id, tipo, registrado_en, dispositivo, datos, cuenta_id,
+                json_extract(datos, '$.origen_id')
+            FROM eventos;
+
+            DROP TABLE eventos;
+            ALTER TABLE eventos_v3 RENAME TO eventos;
+
+            CREATE INDEX IF NOT EXISTS idx_eventos_cuenta_id ON eventos(cuenta_id);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_eventos_origen_id ON eventos(origen_id);
+
+            CREATE TRIGGER IF NOT EXISTS eventos_sin_update
+            BEFORE UPDATE ON eventos
+            BEGIN
+                SELECT RAISE(ABORT, 'los eventos son inmutables: UPDATE no permitido');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS eventos_sin_delete
+            BEFORE DELETE ON eventos
+            BEGIN
+                SELECT RAISE(ABORT, 'los eventos son inmutables: DELETE no permitido');
+            END;
+
+            -- Fila única (id = 1): cursor en 0 si nunca se sincronizó.
+            CREATE TABLE IF NOT EXISTS estado_sincronizacion (
+                id                     INTEGER PRIMARY KEY CHECK (id = 1),
+                cursor                 INTEGER NOT NULL DEFAULT 0,
+                ultima_sincronizacion  TEXT
+            );
+            INSERT OR IGNORE INTO estado_sincronizacion (id, cursor, ultima_sincronizacion)
+                VALUES (1, 0, NULL);
+
+            -- Elección local de cuenta por grupo: se puede cambiar.
+            CREATE TABLE IF NOT EXISTS cuenta_por_grupo (
+                grupo_id   TEXT PRIMARY KEY,
+                cuenta_id  TEXT NOT NULL
+            );
+
+            -- Partes de gasto de grupo sin cuenta elegida todavía. No se
+            -- pierden: se aplican al elegir cuenta (ver
+            -- AlmacenEventosSqlite::aplicar_lote).
+            CREATE TABLE IF NOT EXISTS pendientes_de_aplicar (
+                origen_id  TEXT PRIMARY KEY,
+                grupo_id   TEXT NOT NULL,
+                datos      TEXT NOT NULL,
+                llegada    TEXT NOT NULL
+            );
+
+            -- Gastos de grupo encolados para enviar al servidor sin
+            -- conexión (solo datos de la Entrega 6, nada del libro
+            -- personal). `orden` preserva el orden de encolado.
+            CREATE TABLE IF NOT EXISTS cola_gastos (
+                orden                INTEGER PRIMARY KEY AUTOINCREMENT,
+                clave_idempotencia   TEXT NOT NULL UNIQUE,
+                datos                TEXT NOT NULL,
+                estado               TEXT NOT NULL DEFAULT 'pendiente'
+                    CHECK (estado IN ('pendiente', 'enviado', 'rechazado')),
+                motivo_rechazo       TEXT,
+                creado_en            TEXT NOT NULL,
+                actualizado_en       TEXT NOT NULL
+            );
+            ",
+        )
+        .map_err(ErrorAlmacen::Esquema)?;
+
+    conexion
         .pragma_update(None, "user_version", VERSION_ESQUEMA)
         .map_err(ErrorAlmacen::Esquema)?;
 
@@ -311,6 +551,7 @@ mod tests {
             dispositivo: "dispositivo-prueba".to_string(),
             datos: r#"{"clave":"valor"}"#.to_string(),
             cuenta_id: None,
+            origen_id: None,
         }
     }
 
@@ -544,5 +785,228 @@ mod tests {
         // un no-op y no debe fallar por "duplicate column name".
         let segundo = AlmacenEventosSqlite::abrir(&ruta).expect("segunda apertura falló");
         assert_eq!(segundo.listar().expect("no se pudo listar").len(), 1);
+    }
+
+    // ------------------------------------------------------------------
+    // Entrega 7: sincronización (aplicar_lote, cursor, pendientes).
+    // ------------------------------------------------------------------
+
+    fn pendiente_de_prueba(origen_id: &str, grupo_id: &str) -> PendienteAlmacenada {
+        PendienteAlmacenada {
+            origen_id: origen_id.to_string(),
+            grupo_id: grupo_id.to_string(),
+            datos: r#"{"monto":"10.00"}"#.to_string(),
+            llegada: "2026-11-16T12:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn cursor_empieza_en_cero() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+        assert_eq!(almacen.cursor().expect("no se pudo leer el cursor"), 0);
+    }
+
+    #[test]
+    fn aplicar_lote_guarda_eventos_pendientes_y_avanza_el_cursor() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        almacen
+            .aplicar_lote(
+                &[evento_de_prueba("ev-1", "GastoDeGrupoAplicado")],
+                &[pendiente_de_prueba("origen-2", "g-1")],
+                &[],
+                5,
+                "2026-11-16T12:00:00Z",
+            )
+            .expect("no se pudo aplicar el lote");
+
+        assert_eq!(almacen.listar().expect("no se pudo listar").len(), 1);
+        assert_eq!(
+            almacen
+                .listar_pendientes()
+                .expect("no se pudo listar pendientes")
+                .len(),
+            1
+        );
+        assert_eq!(almacen.cursor().expect("no se pudo leer el cursor"), 5);
+    }
+
+    #[test]
+    fn el_mismo_lote_aplicado_dos_veces_deja_el_mismo_estado() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        let eventos = [evento_de_prueba("ev-1", "GastoDeGrupoAplicado")];
+        let pendientes = [pendiente_de_prueba("origen-2", "g-1")];
+
+        for _ in 0..2 {
+            almacen
+                .aplicar_lote(&eventos, &pendientes, &[], 5, "2026-11-16T12:00:00Z")
+                .expect("no se pudo aplicar el lote");
+        }
+
+        assert_eq!(almacen.listar().expect("no se pudo listar").len(), 1);
+        assert_eq!(
+            almacen
+                .listar_pendientes()
+                .expect("no se pudo listar pendientes")
+                .len(),
+            1
+        );
+        assert_eq!(almacen.cursor().expect("no se pudo leer el cursor"), 5);
+    }
+
+    #[test]
+    fn resolver_un_pendiente_lo_quita_de_la_lista() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        almacen
+            .aplicar_lote(
+                &[],
+                &[pendiente_de_prueba("origen-1", "g-1")],
+                &[],
+                1,
+                "2026-11-16T12:00:00Z",
+            )
+            .expect("no se pudo aplicar el primer lote");
+
+        // Se elige cuenta para g-1: el pendiente se convierte en evento.
+        almacen
+            .aplicar_lote(
+                &[evento_de_prueba("ev-1", "GastoDeGrupoAplicado")],
+                &[],
+                &["origen-1".to_string()],
+                1,
+                "2026-11-16T12:05:00Z",
+            )
+            .expect("no se pudo aplicar el segundo lote");
+
+        assert!(
+            almacen
+                .listar_pendientes()
+                .expect("no se pudo listar pendientes")
+                .is_empty()
+        );
+        assert_eq!(almacen.listar().expect("no se pudo listar").len(), 1);
+    }
+
+    #[test]
+    fn reiniciar_el_cursor_y_reaplicar_el_mismo_lote_no_duplica() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        let eventos = [evento_de_prueba("ev-1", "GastoDeGrupoAplicado")];
+
+        almacen
+            .aplicar_lote(&eventos, &[], &[], 5, "2026-11-16T12:00:00Z")
+            .expect("no se pudo aplicar el lote");
+
+        // "reiniciar_cursor" (comando de Angel): solo afecta el cursor, los
+        // eventos ya guardados no se tocan.
+        almacen
+            .conexion
+            .execute(
+                "UPDATE estado_sincronizacion SET cursor = 0, ultima_sincronizacion = NULL",
+                [],
+            )
+            .expect("no se pudo reiniciar el cursor");
+        assert_eq!(almacen.cursor().expect("no se pudo leer el cursor"), 0);
+
+        // Reaplicar el mismo lote (mismo `id` de evento) no debe duplicar
+        // nada, gracias a INSERT OR IGNORE (INV-13).
+        almacen
+            .aplicar_lote(&eventos, &[], &[], 5, "2026-11-16T12:10:00Z")
+            .expect("no se pudo reaplicar el lote");
+
+        assert_eq!(almacen.listar().expect("no se pudo listar").len(), 1);
+        assert_eq!(almacen.cursor().expect("no se pudo leer el cursor"), 5);
+    }
+
+    #[test]
+    fn si_falla_a_mitad_del_lote_no_queda_nada_a_medias() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        // Forzamos que el último paso del lote (actualizar
+        // estado_sincronizacion) falle, para comprobar que los eventos y
+        // pendientes de la misma llamada tampoco quedan guardados: todo
+        // pasa por la misma transacción.
+        almacen
+            .conexion
+            .execute("DROP TABLE estado_sincronizacion", [])
+            .expect("no se pudo preparar la falla");
+
+        let resultado = almacen.aplicar_lote(
+            &[evento_de_prueba("ev-1", "GastoDeGrupoAplicado")],
+            &[pendiente_de_prueba("origen-1", "g-1")],
+            &[],
+            5,
+            "2026-11-16T12:00:00Z",
+        );
+
+        assert!(resultado.is_err());
+        assert_eq!(almacen.listar().expect("no se pudo listar").len(), 0);
+    }
+
+    /// Simula abrir una base de la Entrega 6 (esquema versión 2, con
+    /// `cuenta_id` pero sin nada de sincronización) con el código actual:
+    /// la migración a v3 debe agregar `origen_id` y las tablas nuevas sin
+    /// perder el evento ya guardado.
+    #[test]
+    fn migra_una_base_de_entrega_6_sin_perder_sus_datos() {
+        let directorio = tempdir().expect("no se pudo crear directorio temporal");
+        let ruta = directorio.path().join("entrega6.db");
+
+        {
+            let conexion = Connection::open(&ruta).expect("no se pudo crear la base vieja");
+            conexion
+                .execute_batch(
+                    "
+                    CREATE TABLE eventos (
+                        secuencia      INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id             TEXT NOT NULL UNIQUE,
+                        tipo           TEXT NOT NULL,
+                        registrado_en  TEXT NOT NULL,
+                        dispositivo    TEXT NOT NULL,
+                        datos          TEXT NOT NULL,
+                        cuenta_id      TEXT
+                    );
+                    CREATE INDEX idx_eventos_cuenta_id ON eventos(cuenta_id);
+                    ",
+                )
+                .expect("no se pudo crear el esquema v2");
+            conexion
+                .execute(
+                    "INSERT INTO eventos (id, tipo, registrado_en, dispositivo, datos, cuenta_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        "evento-e6",
+                        "CuentaCreada",
+                        "2026-01-01T00:00:00Z",
+                        "dispositivo-viejo",
+                        r#"{"cuenta_id":"c-vieja","nombre":"Efectivo","tipo":"efectivo","moneda":"USD","saldo_inicial":"10.00"}"#,
+                        "c-vieja",
+                    ],
+                )
+                .expect("no se pudo insertar el evento viejo");
+            conexion
+                .pragma_update(None, "user_version", 2_i64)
+                .expect("no se pudo fijar user_version");
+        }
+
+        let almacen = AlmacenEventosSqlite::abrir(&ruta).expect("no se pudo abrir y migrar");
+
+        let todos = almacen.listar().expect("no se pudo listar");
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0].id, "evento-e6");
+        assert_eq!(todos[0].cuenta_id.as_deref(), Some("c-vieja"));
+        assert_eq!(todos[0].origen_id, None);
+
+        // Las tablas y el cursor de sincronización ya existen, listos para
+        // usarse, sin haber tocado el evento migrado.
+        assert_eq!(almacen.cursor().expect("no se pudo leer el cursor"), 0);
+        assert!(
+            almacen
+                .listar_pendientes()
+                .expect("no se pudo listar pendientes")
+                .is_empty()
+        );
     }
 }

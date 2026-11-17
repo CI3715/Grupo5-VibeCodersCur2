@@ -2,11 +2,13 @@ use std::fmt::Debug;
 
 use aplicacion::casos_uso::{DetalleCuenta, ListarCuentas};
 use aplicacion::fakes::AlmacenEventosMemoria;
-use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
+use aplicacion::puertos::{
+    AlmacenEventos, DatosEvento, EventoLibro, LoteDeCambios, PendienteDeAplicar,
+};
 use dominio::cambio::MonedaCreada;
 use dominio::libro::{
-    CategoriaCreada, CuentaCreada, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
-    TasaEliminada, TasaRegistrada, TipoCuenta, TipoMovimiento,
+    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
+    MovimientoRegistrado, TasaEliminada, TasaRegistrada, TipoCuenta, TipoMovimiento,
 };
 use rust_decimal::Decimal;
 use tempfile::tempdir;
@@ -229,6 +231,121 @@ fn almacen_eventos_memoria_cumple_el_contrato() {
 #[test]
 fn almacen_eventos_sqlite_cumple_el_contrato() {
     verificar_contrato(|| {
+        AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir SQLite en memoria")
+    });
+}
+
+fn evento_gasto_de_grupo(id: &str, origen_id: &str) -> EventoLibro {
+    EventoLibro {
+        id: id.to_string(),
+        momento: "2026-11-16T12:00:00Z".to_string(),
+        dispositivo_origen: "dispositivo-1".to_string(),
+        datos: DatosEvento::GastoDeGrupoAplicado(GastoDeGrupoAplicado {
+            origen_id: origen_id.to_string(),
+            cuenta_id: "cuenta-1".to_string(),
+            grupo_id: "g-1".to_string(),
+            gasto_id: "gasto-1".to_string(),
+            concepto: "Cena".to_string(),
+            monto: "-10.00".to_string(),
+            fecha: "2026-11-16".to_string(),
+        }),
+    }
+}
+
+/// Entrega 7 — mismas pruebas de contrato que [`verificar_contrato`], pero
+/// para las operaciones de sincronización: deben comportarse igual en
+/// memoria y en SQLite.
+fn verificar_contrato_sincronizacion<T>(mut crear_almacen: impl FnMut() -> T)
+where
+    T: AlmacenEventos,
+    T::Error: Debug,
+{
+    let almacen = crear_almacen();
+    assert_eq!(
+        almacen
+            .cursor_sincronizacion()
+            .expect("el cursor debe poder leerse"),
+        0,
+        "el cursor es 0 si nunca se sincronizó"
+    );
+
+    let mut almacen = crear_almacen();
+    let lote = LoteDeCambios {
+        eventos_nuevos: vec![evento_gasto_de_grupo("ev-1", "origen-1")],
+        pendientes_nuevos: vec![PendienteDeAplicar {
+            origen_id: "origen-2".to_string(),
+            grupo_id: "g-2".to_string(),
+            datos: r#"{"monto":"5.00"}"#.to_string(),
+            llegada: "2026-11-16T12:00:00Z".to_string(),
+        }],
+        ids_pendientes_resueltos: vec![],
+        nuevo_cursor: 7,
+        sincronizado_en: "2026-11-16T12:00:00Z".to_string(),
+    };
+
+    almacen
+        .aplicar_lote_de_cambios(lote.clone())
+        .expect("aplicar el lote debe funcionar");
+
+    assert_eq!(
+        almacen.listar().expect("listar debe funcionar"),
+        vec![evento_gasto_de_grupo("ev-1", "origen-1")]
+    );
+    assert_eq!(
+        almacen
+            .listar_pendientes()
+            .expect("listar pendientes debe funcionar")
+            .len(),
+        1
+    );
+    assert_eq!(
+        almacen
+            .cursor_sincronizacion()
+            .expect("el cursor debe poder leerse"),
+        7
+    );
+
+    // Reaplicar el mismo lote dos veces deja el mismo estado (INV-13):
+    // nada se duplica.
+    almacen
+        .aplicar_lote_de_cambios(lote)
+        .expect("reaplicar el lote no debe fallar");
+    assert_eq!(almacen.listar().expect("listar debe funcionar").len(), 1);
+    assert_eq!(
+        almacen
+            .listar_pendientes()
+            .expect("listar pendientes debe funcionar")
+            .len(),
+        1
+    );
+
+    // Resolver el pendiente (se eligió cuenta) lo saca de la lista.
+    almacen
+        .aplicar_lote_de_cambios(LoteDeCambios {
+            eventos_nuevos: vec![evento_gasto_de_grupo("ev-2", "origen-2")],
+            pendientes_nuevos: vec![],
+            ids_pendientes_resueltos: vec!["origen-2".to_string()],
+            nuevo_cursor: 7,
+            sincronizado_en: "2026-11-16T12:05:00Z".to_string(),
+        })
+        .expect("resolver el pendiente no debe fallar");
+    assert!(
+        almacen
+            .listar_pendientes()
+            .expect("listar pendientes debe funcionar")
+            .is_empty()
+    );
+    assert_eq!(almacen.listar().expect("listar debe funcionar").len(), 2);
+}
+
+#[test]
+fn almacen_eventos_memoria_cumple_el_contrato_de_sincronizacion() {
+    verificar_contrato_sincronizacion(AlmacenEventosMemoria::nuevo);
+}
+
+#[test]
+fn almacen_eventos_sqlite_cumple_el_contrato_de_sincronizacion() {
+    verificar_contrato_sincronizacion(|| {
         AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir SQLite en memoria")
     });
 }
