@@ -1,7 +1,7 @@
 use dominio::cambio::MonedaCreada;
 use dominio::libro::{
-    CategoriaCreada, CuentaCreada, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
-    TasaEliminada, TasaRegistrada,
+    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
+    MovimientoRegistrado, TasaEliminada, TasaRegistrada,
 };
 
 /// Datos específicos de cualquiera de los eventos que forman parte
@@ -21,6 +21,9 @@ pub enum DatosEvento {
     TasaEliminada(TasaEliminada),
     MonedaBaseCambiada(MonedaBaseCambiada),
     MonedaCreada(MonedaCreada),
+
+    /// Entrega 7 — PROVISIONAL (ver `dominio::libro::GastoDeGrupoAplicado`).
+    GastoDeGrupoAplicado(GastoDeGrupoAplicado),
 }
 
 impl DatosEvento {
@@ -36,6 +39,7 @@ impl DatosEvento {
             DatosEvento::TasaEliminada(_) => TasaEliminada::TIPO,
             DatosEvento::MonedaBaseCambiada(_) => MonedaBaseCambiada::TIPO,
             DatosEvento::MonedaCreada(_) => MonedaCreada::TIPO,
+            DatosEvento::GastoDeGrupoAplicado(_) => GastoDeGrupoAplicado::TIPO,
         }
     }
 
@@ -53,6 +57,18 @@ impl DatosEvento {
             | DatosEvento::TasaEliminada(_)
             | DatosEvento::MonedaBaseCambiada(_)
             | DatosEvento::MonedaCreada(_) => None,
+            DatosEvento::GastoDeGrupoAplicado(evento) => Some(&evento.cuenta_id),
+        }
+    }
+
+    /// Entrega 7 — id del cambio del servidor que originó el evento,
+    /// cuando aplica (hoy, solo `GastoDeGrupoAplicado`). El almacén lo usa
+    /// como segunda línea de defensa de INV-13/INV-15 (índice único
+    /// aparte del `id` propio del evento).
+    pub fn origen_id(&self) -> Option<&str> {
+        match self {
+            DatosEvento::GastoDeGrupoAplicado(evento) => Some(&evento.origen_id),
+            _ => None,
         }
     }
 }
@@ -68,6 +84,44 @@ pub struct EventoLibro {
     pub momento: String,
     pub dispositivo_origen: String,
     pub datos: DatosEvento,
+}
+
+/// Entrega 7 — PROVISIONAL: Jose debe confirmar o ajustar esta firma (es
+/// quien define `AplicarCambios`).
+///
+/// Una parte de un gasto de grupo que todavía no se pudo convertir en
+/// [`EventoLibro`] porque su grupo no tiene cuenta elegida (ver
+/// `cuenta_por_grupo`). No se pierde: queda aquí hasta que
+/// `ElegirCuentaDeGrupo` la resuelva.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendienteDeAplicar {
+    /// Id del cambio del servidor que la originó (ver `GET /cambios`).
+    pub origen_id: String,
+    pub grupo_id: String,
+    /// JSON tal como llegó del servidor; `AplicarCambios`/
+    /// `ElegirCuentaDeGrupo` lo interpretan al convertirlo en evento.
+    pub datos: String,
+    pub llegada: String,
+}
+
+/// Entrega 7 — PROVISIONAL: ver [`PendienteDeAplicar`].
+///
+/// Agrupa todo lo que [`AlmacenEventos::aplicar_lote_de_cambios`] debe
+/// dejar guardado (o nada, si algo falla) en una sola operación atómica.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LoteDeCambios {
+    /// Eventos ya resueltos (su grupo ya tenía cuenta elegida).
+    pub eventos_nuevos: Vec<EventoLibro>,
+    /// Partes nuevas que todavía no tienen cuenta elegida.
+    pub pendientes_nuevos: Vec<PendienteDeAplicar>,
+    /// `origen_id` de los pendientes que este lote resuelve (porque pasan
+    /// a `eventos_nuevos`, o porque el usuario eligió cuenta): se borran
+    /// de "pendientes".
+    pub ids_pendientes_resueltos: Vec<String>,
+    /// Cursor de `GET /cambios` después de este lote.
+    pub nuevo_cursor: i64,
+    /// Momento de esta sincronización exitosa.
+    pub sincronizado_en: String,
 }
 
 /// Puerto utilizado por la capa de aplicación para
@@ -87,4 +141,19 @@ pub trait AlmacenEventos {
     /// Recupera los eventos almacenados para que los casos
     /// de uso puedan reconstruir el estado actual.
     fn listar(&self) -> Result<Vec<EventoLibro>, Self::Error>;
+
+    /// Entrega 7 — PROVISIONAL: ver [`LoteDeCambios`].
+    ///
+    /// Aplica todo el lote en una sola operación atómica: si algo falla,
+    /// no se guarda ningún evento ni pendiente de este lote, y el cursor
+    /// no avanza. Insertar un evento o un pendiente cuyo `origen_id` ya se
+    /// había aplicado antes no falla ni lo duplica (INV-13): el mismo
+    /// lote puede reintentarse sin riesgo.
+    fn aplicar_lote_de_cambios(&mut self, lote: LoteDeCambios) -> Result<(), Self::Error>;
+
+    /// Cursor de sincronización actual (0 si nunca se sincronizó).
+    fn cursor_sincronizacion(&self) -> Result<i64, Self::Error>;
+
+    /// Pendientes de aplicar, en el orden en que llegaron.
+    fn listar_pendientes(&self) -> Result<Vec<PendienteDeAplicar>, Self::Error>;
 }

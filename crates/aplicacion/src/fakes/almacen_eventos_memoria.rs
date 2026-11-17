@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use crate::puertos::{AlmacenEventos, EventoLibro};
+use crate::puertos::{AlmacenEventos, EventoLibro, LoteDeCambios, PendienteDeAplicar};
 
 /// Implementación en memoria del puerto AlmacenEventos.
 ///
@@ -9,6 +9,8 @@ use crate::puertos::{AlmacenEventos, EventoLibro};
 #[derive(Debug, Default)]
 pub struct AlmacenEventosMemoria {
     eventos: Vec<EventoLibro>,
+    pendientes: Vec<PendienteDeAplicar>,
+    cursor: i64,
 }
 
 /// Crea un almacén de eventos vacío.
@@ -39,6 +41,40 @@ impl AlmacenEventos for AlmacenEventosMemoria {
     /// Devuelve una copia de los eventos almacenados.
     fn listar(&self) -> Result<Vec<EventoLibro>, Self::Error> {
         Ok(self.eventos.clone())
+    }
+
+    /// En memoria no hay forma de que una escritura falle a medias, así
+    /// que "atómico" aquí es automático: o todo el lote se aplica, o
+    /// ninguna de las llamadas de este método puede fallar (`Infallible`).
+    fn aplicar_lote_de_cambios(&mut self, lote: LoteDeCambios) -> Result<(), Self::Error> {
+        for evento in lote.eventos_nuevos {
+            self.guardar(evento)?;
+        }
+
+        for pendiente in lote.pendientes_nuevos {
+            let ya_existe = self
+                .pendientes
+                .iter()
+                .any(|existente| existente.origen_id == pendiente.origen_id);
+            if !ya_existe {
+                self.pendientes.push(pendiente);
+            }
+        }
+
+        self.pendientes
+            .retain(|pendiente| !lote.ids_pendientes_resueltos.contains(&pendiente.origen_id));
+
+        self.cursor = lote.nuevo_cursor;
+
+        Ok(())
+    }
+
+    fn cursor_sincronizacion(&self) -> Result<i64, Self::Error> {
+        Ok(self.cursor)
+    }
+
+    fn listar_pendientes(&self) -> Result<Vec<PendienteDeAplicar>, Self::Error> {
+        Ok(self.pendientes.clone())
     }
 }
 

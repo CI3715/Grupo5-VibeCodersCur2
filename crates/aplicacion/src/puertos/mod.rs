@@ -5,7 +5,9 @@ mod generador_ids;
 mod identificador_dispositivo;
 mod reloj;
 
-pub use almacen_eventos::{AlmacenEventos, DatosEvento, EventoLibro};
+pub use almacen_eventos::{
+    AlmacenEventos, DatosEvento, EventoLibro, LoteDeCambios, PendienteDeAplicar,
+};
 pub use almacen_sesion::{AlmacenSesion, SesionGuardada};
 pub use cliente_social::{
     ClienteSocial, ErrorClienteSocial, MetodoHttp, PeticionSocial, SesionEmitida,

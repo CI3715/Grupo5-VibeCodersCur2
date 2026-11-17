@@ -5,56 +5,69 @@
 //! `aplicacion`, con `datos: CuentaCreada` ya tipado) y `EventoAlmacenado`
 //! (la fila genérica de SQLite, con `datos` como texto JSON).
 
-use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
+use aplicacion::puertos::{
+    AlmacenEventos, DatosEvento, EventoLibro, LoteDeCambios, PendienteDeAplicar,
+};
 
 use dominio::cambio::MonedaCreada;
 
 use dominio::libro::{
-    CategoriaCreada, CuentaCreada, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
-    TasaEliminada, TasaRegistrada,
+    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
+    MovimientoRegistrado, TasaEliminada, TasaRegistrada,
 };
 
-use crate::sqlite_eventos::{AlmacenEventosSqlite, ErrorAlmacen, EventoAlmacenado};
+use crate::sqlite_eventos::{
+    AlmacenEventosSqlite, ErrorAlmacen, EventoAlmacenado, PendienteAlmacenada,
+};
+
+/// Convierte un evento tipado de `aplicacion` a la fila genérica que
+/// entiende `sqlite_eventos`. Lo usan tanto `guardar` como
+/// `aplicar_lote_de_cambios`.
+fn evento_libro_a_fila(evento: EventoLibro) -> Result<EventoAlmacenado, ErrorAlmacen> {
+    let tipo = evento.datos.tipo().to_string();
+    let cuenta_id = evento.datos.cuenta_id().map(str::to_string);
+    let origen_id = evento.datos.origen_id().map(str::to_string);
+
+    // SQLite guarda los datos específicos del evento como JSON, sin
+    // agregar la envoltura del enum DatosEvento.
+    let datos = match &evento.datos {
+        DatosEvento::CuentaCreada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::CategoriaCreada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::MovimientoRegistrado(datos) => serde_json::to_string(datos),
+
+        DatosEvento::MovimientoCorregido(datos) => serde_json::to_string(datos),
+
+        DatosEvento::TasaRegistrada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::TasaEliminada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::MonedaBaseCambiada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::MonedaCreada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::GastoDeGrupoAplicado(datos) => serde_json::to_string(datos),
+    }
+    .map_err(ErrorAlmacen::FormatoEvento)?;
+
+    Ok(EventoAlmacenado {
+        id: evento.id,
+        tipo,
+        registrado_en: evento.momento,
+        dispositivo: evento.dispositivo_origen,
+        datos,
+        cuenta_id,
+        origen_id,
+    })
+}
 
 impl AlmacenEventos for AlmacenEventosSqlite {
     type Error = ErrorAlmacen;
 
     fn guardar(&mut self, evento: EventoLibro) -> Result<(), Self::Error> {
-        // El tipo y la cuenta asociada se obtienen desde la variante
-        // concreta almacenada dentro de DatosEvento.
-        let tipo = evento.datos.tipo().to_string();
-
-        let cuenta_id = evento.datos.cuenta_id().map(str::to_string);
-
-        // SQLite guarda los datos específicos del evento como JSON,
-        // sin agregar la envoltura del enum DatosEvento.
-        let datos = match &evento.datos {
-            DatosEvento::CuentaCreada(datos) => serde_json::to_string(datos),
-
-            DatosEvento::CategoriaCreada(datos) => serde_json::to_string(datos),
-
-            DatosEvento::MovimientoRegistrado(datos) => serde_json::to_string(datos),
-
-            DatosEvento::MovimientoCorregido(datos) => serde_json::to_string(datos),
-
-            DatosEvento::TasaRegistrada(datos) => serde_json::to_string(datos),
-
-            DatosEvento::TasaEliminada(datos) => serde_json::to_string(datos),
-
-            DatosEvento::MonedaBaseCambiada(datos) => serde_json::to_string(datos),
-
-            DatosEvento::MonedaCreada(datos) => serde_json::to_string(datos),
-        }
-        .map_err(ErrorAlmacen::FormatoEvento)?;
-
-        self.insertar(&EventoAlmacenado {
-            id: evento.id,
-            tipo,
-            registrado_en: evento.momento,
-            dispositivo: evento.dispositivo_origen,
-            datos,
-            cuenta_id,
-        })?;
+        let fila = evento_libro_a_fila(evento)?;
+        self.insertar(&fila)?;
 
         Ok(())
     }
@@ -97,6 +110,9 @@ impl AlmacenEventos for AlmacenEventosSqlite {
                             serde_json::from_str(&evento.datos).map(DatosEvento::MonedaCreada)
                         }
 
+                        GastoDeGrupoAplicado::TIPO => serde_json::from_str(&evento.datos)
+                            .map(DatosEvento::GastoDeGrupoAplicado),
+
                         // Si en SQLite existe un evento perteneciente a otra
                         // versión del sistema, esta aplicación simplemente lo ignora.
                         _ => return None,
@@ -111,6 +127,52 @@ impl AlmacenEventos for AlmacenEventosSqlite {
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(ErrorAlmacen::FormatoEvento)
+    }
+
+    fn aplicar_lote_de_cambios(&mut self, lote: LoteDeCambios) -> Result<(), Self::Error> {
+        let eventos = lote
+            .eventos_nuevos
+            .into_iter()
+            .map(evento_libro_a_fila)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let pendientes_nuevos: Vec<PendienteAlmacenada> = lote
+            .pendientes_nuevos
+            .into_iter()
+            .map(|pendiente| PendienteAlmacenada {
+                origen_id: pendiente.origen_id,
+                grupo_id: pendiente.grupo_id,
+                datos: pendiente.datos,
+                llegada: pendiente.llegada,
+            })
+            .collect();
+
+        AlmacenEventosSqlite::aplicar_lote(
+            self,
+            &eventos,
+            &pendientes_nuevos,
+            &lote.ids_pendientes_resueltos,
+            lote.nuevo_cursor,
+            &lote.sincronizado_en,
+        )
+    }
+
+    fn cursor_sincronizacion(&self) -> Result<i64, Self::Error> {
+        AlmacenEventosSqlite::cursor(self)
+    }
+
+    fn listar_pendientes(&self) -> Result<Vec<PendienteDeAplicar>, Self::Error> {
+        let pendientes = AlmacenEventosSqlite::listar_pendientes(self)?
+            .into_iter()
+            .map(|pendiente| PendienteDeAplicar {
+                origen_id: pendiente.origen_id,
+                grupo_id: pendiente.grupo_id,
+                datos: pendiente.datos,
+                llegada: pendiente.llegada,
+            })
+            .collect();
+
+        Ok(pendientes)
     }
 }
 
@@ -215,6 +277,7 @@ mod tests {
                 dispositivo: "dispositivo-prueba".to_string(),
                 datos: "{}".to_string(),
                 cuenta_id: None,
+                origen_id: None,
             })
             .expect("no se pudo insertar");
 
