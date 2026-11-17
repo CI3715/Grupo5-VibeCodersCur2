@@ -68,6 +68,7 @@ impl ErrorGastoGrupo {
 impl GastoGrupo {
     /// Construye el gasto usando las partes que ya calculó
     /// `division::dividir`.
+    #[allow(clippy::too_many_arguments)]
     pub fn nuevo(
         id: String,
         grupo_id: String,

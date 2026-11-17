@@ -11,11 +11,12 @@ use chrono::{DateTime, Duration, Utc};
 use crate::dominio::Usuario;
 
 use super::puertos::{
-    Amistad, EmisorTokens, ErrorHasher, ErrorRepositorioAmistades, ErrorRepositorioGastos,
-    ErrorRepositorioGrupos, ErrorRepositorioMiembros, ErrorRepositorioUsuarios, ErrorToken,
-    GastoGrupo, GeneradorIds, Grupo, HasherContrasenas, IdentidadToken, Miembro, ParteGasto, Reloj,
-    RepositorioAmistades, RepositorioGastos, RepositorioGrupos, RepositorioMiembros,
-    RepositorioUsuarios, RolMiembro, TokenEmitido,
+    Amistad, EmisorTokens, ErrorHasher, ErrorRegistrarGastoIdempotente, ErrorRepositorioAmistades,
+    ErrorRepositorioGastos, ErrorRepositorioGrupos, ErrorRepositorioMiembros,
+    ErrorRepositorioUsuarios, ErrorToken, GastoGrupo, GeneradorIds, Grupo, HasherContrasenas,
+    IdentidadToken, Miembro, ParteGasto, Reloj, RepositorioAmistades, RepositorioGastos,
+    RepositorioGrupos, RepositorioMiembros, RepositorioUsuarios, ResultadoRegistrarGasto,
+    RolMiembro, TokenEmitido,
 };
 
 /// Repositorio de usuarios completamente en memoria.
@@ -471,6 +472,17 @@ impl RepositorioGastos for RepositorioGastosFalso {
         _grupo_id: &str,
     ) -> Result<Vec<GastoGrupo>, ErrorRepositorioGastos> {
         Ok(vec![])
+    }
+
+    async fn registrar_idempotente(
+        &self,
+        _usuario_id: &str,
+        _clave_idempotencia: &str,
+        _huella: &str,
+        _gasto: &GastoGrupo,
+        _partes: &[ParteGasto],
+    ) -> Result<ResultadoRegistrarGasto, ErrorRegistrarGastoIdempotente> {
+        Ok(ResultadoRegistrarGasto::Creado)
     }
 }
 

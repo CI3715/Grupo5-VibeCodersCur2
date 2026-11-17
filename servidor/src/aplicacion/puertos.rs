@@ -385,4 +385,104 @@ pub trait RepositorioGastos: Send + Sync {
         &self,
         grupo_id: &str,
     ) -> Result<Vec<GastoGrupo>, ErrorRepositorioGastos>;
+
+    /// Entrega 7 — PROVISIONAL: Daniela debe confirmar o ajustar esta firma
+    /// y llamarla desde `RegistrarGastoGrupo` en vez de `registrar`.
+    ///
+    /// Hace, todo en una sola transacción: guarda el gasto y sus partes (lo
+    /// mismo que `registrar`), agrega un evento al registro de cambios de
+    /// cada participante que aparece en `partes` (a nadie más — un excluido
+    /// de la división no recibe nada), y registra la clave de idempotencia.
+    ///
+    /// Es la única forma dyn-segura de garantizar la misma transacción:
+    /// `RepositorioGastos` se usa como `Arc<dyn RepositorioGastos>`, así que
+    /// no puede exponer un tipo de transacción genérico en el puerto (ver
+    /// docs/adr/0002-base-de-datos-del-servidor.md).
+    ///
+    /// - Si `clave_idempotencia` es nueva: crea todo y devuelve `Creado`
+    ///   (HTTP 201).
+    /// - Si ya se usó con la misma `huella`: no crea nada nuevo y devuelve
+    ///   `YaProcesado` con el gasto que ya existía (HTTP 200).
+    /// - Si ya se usó con otra `huella`: devuelve
+    ///   `ErrorRegistrarGastoIdempotente::ClaveConDatosDistintos` (HTTP 409).
+    async fn registrar_idempotente(
+        &self,
+        usuario_id: &str,
+        clave_idempotencia: &str,
+        huella: &str,
+        gasto: &GastoGrupo,
+        partes: &[ParteGasto],
+    ) -> Result<ResultadoRegistrarGasto, ErrorRegistrarGastoIdempotente>;
+}
+
+/// Resultado de [`RepositorioGastos::registrar_idempotente`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResultadoRegistrarGasto {
+    /// Se creó un gasto nuevo (HTTP 201). El caller ya tiene los datos
+    /// (los mismos `gasto`/`partes` que pasó), no hace falta devolverlos.
+    Creado,
+
+    /// La clave de idempotencia ya se había usado con la misma huella
+    /// (HTTP 200): no se creó nada nuevo, este es el gasto que ya existía.
+    YaProcesado(Box<GastoGrupo>, Vec<ParteGasto>),
+}
+
+/// Error de [`RepositorioGastos::registrar_idempotente`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorRegistrarGastoIdempotente {
+    /// La clave de idempotencia ya se usó, pero con una huella distinta
+    /// (HTTP 409): el caller está reutilizando la clave para otra petición.
+    #[error("Esta clave de idempotencia ya se usó con datos distintos.")]
+    ClaveConDatosDistintos,
+
+    #[error(transparent)]
+    Gastos(#[from] ErrorRepositorioGastos),
+}
+
+/// Un evento ya traducido para `GET /cambios`.
+///
+/// Entrega 7 — PROVISIONAL: `datos` es JSON serializado; la forma exacta de
+/// ese JSON (qué campos trae el evento de un gasto de grupo) la define
+/// Jose junto con el tipo de dominio `GastoDeGrupoAplicado` del lado de la
+/// app — avísenme si hace falta cambiar algo de lo que guardé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cambio {
+    pub id: String,
+    pub posicion: i64,
+    pub tipo: String,
+    pub datos: String,
+    pub creado_en: String,
+}
+
+/// Página de cambios devuelta por `GET /cambios`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoteCambios {
+    pub cambios: Vec<Cambio>,
+    /// Nuevo cursor: la posición del último cambio devuelto (o `desde` si
+    /// no había ninguno).
+    pub cursor: i64,
+    pub hay_mas: bool,
+}
+
+/// Error común del repositorio de registro de cambios.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ErrorRepositorioRegistroCambios {
+    #[error("Ocurrió un error interno al leer el registro de cambios.")]
+    Interno,
+}
+
+/// Puerto de lectura del registro de cambios (`GET /cambios`). Entrega 7 —
+/// PROVISIONAL: Daniela debe confirmar o ajustar esta firma.
+#[async_trait]
+pub trait RepositorioRegistroCambios: Send + Sync {
+    /// Cambios de `usuario_id` con posición mayor que `desde`, en orden,
+    /// como máximo `limite`. Nunca devuelve cambios de otro usuario. El
+    /// caso de uso valida `desde`/`limite` y responde 400 si el cursor es
+    /// inválido antes de llamar aquí — este puerto asume que ya son válidos.
+    async fn leer_cambios(
+        &self,
+        usuario_id: &str,
+        desde: i64,
+        limite: u32,
+    ) -> Result<LoteCambios, ErrorRepositorioRegistroCambios>;
 }
