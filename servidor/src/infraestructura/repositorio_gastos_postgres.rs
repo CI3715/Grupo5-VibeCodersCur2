@@ -266,8 +266,8 @@ impl RepositorioGastos for RepositorioGastosPostgres {
             ));
         }
 
-        let fecha = fecha_del_gasto(&gasto.fecha)?;
-        let fecha_alta: DateTime<Utc> = gasto
+        let _fecha = fecha_del_gasto(&gasto.fecha)?;
+        let _fecha_alta: DateTime<Utc> = gasto
             .fecha_alta
             .parse()
             .map_err(|_| ErrorRepositorioGastos::Interno)?;

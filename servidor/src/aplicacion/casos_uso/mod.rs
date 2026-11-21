@@ -50,7 +50,8 @@ pub use responder_invitacion_grupo::{
 
 pub use registrar_gasto_grupo::{
     ErrorRegistrarGastoGrupo, GastoGrupoRegistrado, ParteGastoRegistrada, RegistrarGastoGrupo,
-    SolicitudParticipanteGasto, SolicitudRegistrarGastoGrupo, SolicitudReglaGasto,
+    ResultadoRegistrarGastoGrupo, SolicitudParticipanteGasto, SolicitudRegistrarGastoGrupo,
+    SolicitudReglaGasto,
 };
 
 pub use ver_grupo::{

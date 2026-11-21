@@ -30,6 +30,7 @@ rust_decimal.workspace = true
 division = { path = "../crates/division" }
 # Serializa los eventos del registro de cambios (columna JSONB).
 serde_json.workspace = true
+sha2 = "0.11.1"
 
 [dev-dependencies]
 # Permite ejecutar el Router de Axum directamente en pruebas,
