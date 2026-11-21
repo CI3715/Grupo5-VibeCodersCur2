@@ -450,7 +450,7 @@ pub struct Cambio {
     pub id: String,
     pub posicion: i64,
     pub tipo: String,
-    pub datos: String,
+    pub datos: serde_json::Value,
     pub creado_en: String,
 }
 

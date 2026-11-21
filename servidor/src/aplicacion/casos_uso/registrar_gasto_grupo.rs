@@ -333,7 +333,7 @@ where
             fecha_alta: self.reloj.ahora(),
         };
 
-        // Seijas implementó esta operación de forma
+        // Se implementó esta operación de forma
         // transaccional: gasto + partes se guardan juntos.
         self.gastos
             .registrar(&gasto, &partes_persistencia)
