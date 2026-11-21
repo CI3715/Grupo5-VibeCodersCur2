@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { listen } from '@tauri-apps/api/event';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { estadoSesion, cerrarSesion, DatosUsuario } from '../../services/authService';
 import {
@@ -14,6 +15,18 @@ import {
   UsuarioSocial
 } from '../../services/socialService';
 import { listarMonedas, MonedaCatalogo } from '../../services/cambioService';
+import { obtenerCuentas, Cuenta } from '../../services/pingService';
+import {
+  EstadoSincronizacion,
+  PendienteAplicar,
+  ItemColaGasto,
+  obtenerCuentaGrupo,
+  elegirCuentaDeGrupo,
+  obtenerEstadoSincronizacion,
+  ejecutarSincronizar,
+  listarPendientesAplicar,
+  listarColaGastos,
+} from '../../services/registrarCuentGrupService';
 import Link from 'next/link';
 import FormularioGrupo from '../../components/FormularioGrupo';
 import FormularioGastoGrupo from '../../components/FormularioGastoGrupo';
@@ -30,11 +43,26 @@ export default function GruposPage() {
   const [sesionActiva, setSesionActiva] = useState(false);
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
 
-  // Estados de datos
+  // Estados de datos de grupos
   const [grupos, setGrupos] = useState<GrupoResumen[]>([]);
   const [invitacionesPendientes, setInvitacionesPendientes] = useState<GrupoResumen[]>([]);
   const [grupoActivoId, setGrupoActivoId] = useState<string | null>(null);
   const [detalleGrupo, setDetalleGrupo] = useState<DetalleGrupo | null>(null);
+
+  // Entrega 7: Cuenta por grupo, sincronización, pendientes y cola
+  const [cuentasPersonales, setCuentasPersonales] = useState<Cuenta[]>([]);
+  const [cuentaGrupoActual, setCuentaGrupoActual] = useState<string>('');
+  const [guardandoCuentaGrupo, setGuardandoCuentaGrupo] = useState(false);
+
+  const [sincronizando, setSincronizando] = useState(false);
+  const [estadoSync, setEstadoSync] = useState<EstadoSincronizacion>({
+    ultima_sincronizacion: null,
+    pendientes: 0,
+    en_cola: 0,
+  });
+
+  const [pendientes, setPendientes] = useState<PendienteAplicar[]>([]);
+  const [colaGastos, setColaGastos] = useState<ItemColaGasto[]>([]);
 
   // Catálogo de monedas
   const [monedasCatalogo, setMonedasCatalogo] = useState<MonedaCatalogo[]>([]);
@@ -64,6 +92,8 @@ export default function GruposPage() {
     }
   };
 
+  const obtenerValorCuenta = (cta: Cuenta, idx: number) => cta.id ?? `${cta.nombre}-${idx}`;
+
   const limpiarEstadoLocal = () => {
     setSesionActiva(false);
     setUsuario(null);
@@ -73,14 +103,18 @@ export default function GruposPage() {
     setInvitacionesPendientes([]);
     setGrupoActivoId(null);
     setDetalleGrupo(null);
+    setCuentasPersonales([]);
+    setCuentaGrupoActual('');
+    setPendientes([]);
+    setColaGastos([]);
   };
 
   // Entrega 5: vencida: true llega una sola vez -> redirige con el aviso exacto
-  const redirigirPorSesionVencida = () => {
+  const redirigirPorSesionVencida = useCallback(() => {
     limpiarEstadoLocal();
     localStorage.setItem('aviso_sesion', 'Tu sesión venció, inicia sesión de nuevo');
     router.push('/login');
-  };
+  }, [router]);
 
   // Cierre de sesión manual
   const handleCerrarSesionManual = async () => {
@@ -93,10 +127,19 @@ export default function GruposPage() {
     router.push('/login');
   };
 
-  // Maneja errores del contrato Tauri: { sin_conexion: true } o { campo?, mensaje }
   const manejarErrorContrato = async (err: any, setterMensaje?: (msg: string) => void) => {
-    if (err?.sin_conexion) {
+    if (err?.sin_conexion || err?.error === 'sin_conexion') {
       setSinConexion(true);
+      return;
+    }
+
+    if (err?.sesion_vencida) {
+      redirigirPorSesionVencida();
+      return;
+    }
+    
+    if (err?.sin_sesion) {
+      limpiarEstadoLocal();
       return;
     }
 
@@ -123,7 +166,41 @@ export default function GruposPage() {
     }
   };
 
-  const cargarDatos = async () => {
+  const cargarDatosEntrega7 = useCallback(async (idGrupoActivo?: string | null) => {
+    const [resCuentas, sync, listaPendientes, listaCola, cuentaGuardada] = await Promise.all([
+      obtenerCuentas().catch(() => ({ cuentas: [], subtotales: [] })),
+      obtenerEstadoSincronizacion(),
+      listarPendientesAplicar(),
+      listarColaGastos(),
+      idGrupoActivo ? obtenerCuentaGrupo(idGrupoActivo) : Promise.resolve(''),
+    ]);
+
+    setCuentasPersonales(resCuentas?.cuentas ?? []);
+    setEstadoSync({
+      ultima_sincronizacion: sync.ultima_sincronizacion ?? null,
+      pendientes: sync.pendientes ?? listaPendientes.length,
+      en_cola: sync.en_cola ?? listaCola.filter((i) => i.estado === 'pendiente').length,
+    });
+    setPendientes(listaPendientes);
+    setColaGastos(listaCola);
+
+    if (idGrupoActivo) {
+      setCuentaGrupoActual(cuentaGuardada);
+    }
+  }, []);
+
+  const cargarDetalle = useCallback(async (id: string) => {
+    try {
+      const detalle = await verGrupo(id);
+      setDetalleGrupo(detalle);
+      const cuentaGuardada = await obtenerCuentaGrupo(id);
+      setCuentaGrupoActual(cuentaGuardada);
+    } catch (err: any) {
+      await manejarErrorContrato(err);
+    }
+  }, []);
+
+  const cargarDatos = useCallback(async () => {
     try {
       const resGrupos = await listarGrupos();
       setGrupos(resGrupos.grupos);
@@ -144,28 +221,20 @@ export default function GruposPage() {
 
       if (resGrupos.grupos.length > 0) {
         const existeActual = resGrupos.grupos.some((g) => g.id === grupoActivoId);
-        if (!grupoActivoId || !existeActual) {
-          setGrupoActivoId(resGrupos.grupos[0].id);
-        } else {
-          await cargarDetalle(grupoActivoId);
-        }
+        const idObjetivo = !grupoActivoId || !existeActual ? resGrupos.grupos[0].id : grupoActivoId;
+        setGrupoActivoId(idObjetivo);
+        await cargarDetalle(idObjetivo);
+        await cargarDatosEntrega7(idObjetivo);
       } else {
         setGrupoActivoId(null);
         setDetalleGrupo(null);
+        setCuentaGrupoActual('');
+        await cargarDatosEntrega7(null);
       }
     } catch (err: any) {
       await manejarErrorContrato(err);
     }
-  };
-
-  const cargarDetalle = async (id: string) => {
-    try {
-      const detalle = await verGrupo(id);
-      setDetalleGrupo(detalle);
-    } catch (err: any) {
-      await manejarErrorContrato(err);
-    }
-  };
+  }, [grupoActivoId, cargarDetalle, cargarDatosEntrega7]);
 
   useEffect(() => {
     const init = async () => {
@@ -176,13 +245,11 @@ export default function GruposPage() {
       try {
         const sesion = await estadoSesion();
 
-        // Entrega 5: Si el token expiró, avisar y mandar a /login
         if (sesion.vencida) {
           redirigirPorSesionVencida();
           return;
         }
 
-        // Entrega 6: Sin sesión -> no redirige; muestra invitación a iniciar sesión
         if (!sesion.activa) {
           setSesionActiva(false);
           setUsuario(null);
@@ -203,13 +270,69 @@ export default function GruposPage() {
       }
     };
     init();
-  }, [router]);
+  }, [router, redirigirPorSesionVencida]);
 
   useEffect(() => {
     if (sesionActiva && grupoActivoId) {
       cargarDetalle(grupoActivoId);
     }
-  }, [grupoActivoId, sesionActiva]);
+  }, [grupoActivoId, sesionActiva, cargarDetalle]);
+  
+  // Escucha cuando Rust sincroniza automáticamente en segundo plano
+  useEffect(() => {
+     if (!sesionActiva) return;
+     
+     if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) return;
+
+     const desuscribir = listen('sincronizacion', () => {
+        cargarDatos();
+     });
+
+     return () => {
+        desuscribir.then((fn) => fn());
+     };
+  }, [sesionActiva, cargarDatos]);
+
+  const handleSincronizar = async () => {
+     setSincronizando(true);
+     setSinConexion(false);
+     setErrorGeneral(null);
+     try {
+       const resultado = await ejecutarSincronizar();
+       setEstadoSync((prev) => ({
+         ...prev,
+         ultima_sincronizacion: resultado?.ultima_sincronizacion ?? prev.ultima_sincronizacion,
+         pendientes: resultado?.pendientes ?? prev.pendientes,
+       }));
+       await cargarDatos();
+      setAviso('Sincronización completada.');
+    } catch (err: any) {
+      await manejarErrorContrato(err, setAviso);
+    } finally {
+      setSincronizando(false);
+    }
+  };
+
+  const handleCambiarCuentaGrupo = async (cuentaId: string) => {
+    if (!detalleGrupo) return;
+    const idGrupo = detalleGrupo.grupo.id;
+    setGuardandoCuentaGrupo(true);
+    try {
+      await elegirCuentaDeGrupo(idGrupo, cuentaId);
+      setCuentaGrupoActual(cuentaId);
+      await cargarDatosEntrega7(idGrupo);
+      await cargarDetalle(idGrupo);
+      setAviso(
+        cuentaId
+          ? 'Cuenta del grupo actualizada. Las partes pendientes en esa moneda se aplicarán.'
+          : 'Se quitó la cuenta asignada al grupo.'
+      );
+    } catch (err: any) {
+      await manejarErrorContrato(err, setAviso);
+    } finally {
+      setGuardandoCuentaGrupo(false);
+    }
+  };
 
   const handleInvitarAmigo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,12 +361,30 @@ export default function GruposPage() {
     }
   };
 
+  // Solo cuentas activas y en la moneda del grupo
+  const cuentasElegiblesGrupo = detalleGrupo
+    ? cuentasPersonales.filter((c: any) => {
+        const activa = c.activa !== false && c.estado !== 'archivada' && c.estado !== 'inactiva';
+        return activa && c.moneda.toUpperCase() === detalleGrupo.grupo.moneda.toUpperCase();
+      })
+    : [];
+
+  const pendientesGrupoActual = detalleGrupo
+    ? pendientes.filter((p) => p.grupo_id === detalleGrupo.grupo.id)
+    : pendientes;
+
+  const obtenerNombreGrupo = (idGrupo: string) =>
+    grupos.find((g) => g.id === idGrupo)?.nombre ?? 'Grupo';
+   
+  const obtenerMonedaGrupo = (idGrupo: string) =>
+    grupos.find((g) => g.id === idGrupo)?.moneda ?? 'USD';
+
   return (
     <main className="min-h-screen bg-slate-100 text-slate-800 p-6 md:p-8 flex flex-col items-center">
       <div className="max-w-4xl w-full flex flex-col space-y-4">
         
         {/* Encabezado Principal */}
-        <div className="flex justify-between items-center mb-2 shrink-0">
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-2 shrink-0">
           <div className="flex items-center gap-3 relative">
             <div>
               <button
@@ -329,40 +470,56 @@ export default function GruposPage() {
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Grupos</h1>
           </div>
 
-          {sesionActiva && !sinConexion && (
-            <button
-              onClick={() => setMostrarModalCrearGrupo(true)}
-              className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer text-sm"
-            >
-              <span className="text-lg leading-none">+</span> Nuevo grupo
-            </button>
+          {/* Botón Sincronizar + Última sincronización + Nuevo grupo */}
+          {sesionActiva && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="text-right hidden sm:block">
+                <p className="text-[11px] text-slate-400">Última sincronización</p>
+                <p className="text-xs font-medium text-slate-600">
+                  {estadoSync.ultima_sincronizacion ?? 'Aún no está sincronizado'}
+                </p>
+              </div>
+              <button
+                onClick={handleSincronizar}
+                disabled={sincronizando}
+                className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-medium px-3.5 py-2.5 rounded-xl transition shadow-sm text-sm cursor-pointer"
+              >
+                {sincronizando ? 'Sincronizando...' : 'Sincronizar'}
+              </button>
+              <button
+                onClick={() => setMostrarModalCrearGrupo(true)}
+                className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer text-sm"
+              >
+                <span className="text-lg leading-none">+</span> Nuevo grupo
+              </button>
+            </div>
           )}
         </div>
 
-        {/* Aviso si llega sin_conexion: true */}
+        {/* Aviso si no hay conexión  */}
         {sinConexion && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-xl text-sm mb-4 text-center">
-            No hay conexión con el servidor.
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3.5 rounded-xl text-sm flex justify-between items-center">
+            <span>Sin conexión con el servidor. Puedes seguir operando localmente; los gastos se encolarán.</span>
+            <button onClick={() => setSinConexion(false)} className="font-bold cursor-pointer">✕</button>
           </div>
         )}
 
         {aviso && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-sm mb-4 shadow-sm flex justify-between items-center">
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-sm shadow-sm flex justify-between items-center">
             <span>{aviso}</span>
             <button onClick={() => setAviso(null)} className="font-bold cursor-pointer">✕</button>
           </div>
         )}
 
         {errorGeneral && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-xl text-sm mb-4 text-center">
+          <div className="bg-rose-50 border border-rose-200 text-rose-700 p-4 rounded-xl text-sm text-center">
             {errorGeneral}
           </div>
         )}
 
         {cargando ? (
           <div className="text-center py-12 text-slate-400 animate-pulse text-lg">Cargando sección de grupos...</div>
-        ) : sinConexion ? null : !sesionActiva ? (
-          /* Entrega 6: Sin sesión, invitar a iniciar sesión */
+        ) : !sesionActiva ? (
           <div className="bg-white border border-slate-200 rounded-2xl p-8 shadow-sm text-center max-w-md mx-auto w-full my-6">
             <h2 className="text-xl font-bold text-slate-900 mb-2">Inicia sesión para ver tus grupos</h2>
             <p className="text-sm text-slate-500 mb-6">
@@ -386,7 +543,7 @@ export default function GruposPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
             
-            {/* Columna Izquierda: Mis Grupos e Invitaciones Pendientes */}
+            {/* Columna Izquierda: Mis Grupos, Invitaciones y Cola sin conexión */}
             <div className="md:col-span-5 flex flex-col space-y-4">
               
               {/* Lista de Grupos */}
@@ -453,53 +610,165 @@ export default function GruposPage() {
                 </div>
               )}
 
+              {/* Entrega 7: Cola de gastos sin conexión */}
+              {colaGastos.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                      Cola de envío sin conexión
+                    </h2>
+                    
+                  </div>
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {colaGastos.map((item) => (
+                      <div
+                        key={item.clave_idempotencia}
+                        className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between border-b border-slate-200/80 pb-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400 truncate">
+                            Grupo: {obtenerNombreGrupo(item.grupo_id)}
+                          </span>
+                          {item.estado === 'pendiente' && (
+                            <span className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0">
+                              Pendiente de envío
+                            </span>
+                          )}
+                          {item.estado === 'rechazado' && (
+                            <span className="bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0">
+                              Rechazado
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex justify-between items-center text-slate-500">
+                          <span className="font-semibold truncate pr-2">{item.cuerpo.concepto}</span>
+                          <span className="font-bold shrink-0">
+                            {obtenerSimboloMoneda(obtenerMonedaGrupo(item.grupo_id))}{item.cuerpo.monto}
+                          </span>
+                        </div>
+
+                        {item.estado === 'rechazado' && item.motivo_rechazo && (
+                          <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1">
+                            Motivo de rechazo: {item.motivo_rechazo}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
             </div>
 
             {/* Columna Derecha: Detalle del Grupo Activo */}
             <div className="md:col-span-7 flex flex-col space-y-4">
               {detalleGrupo ? (
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-5">
+                <div className="bg-blue-900 border border-blue-800 text-white rounded-2xl p-5 shadow-md space-y-5">
                   
-                  {/* Cabecera del Grupo */}
-                  <div className="flex justify-between items-start border-b border-slate-100 pb-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h2 className="text-xl font-bold text-slate-900">{detalleGrupo.grupo.nombre}</h2>
-                        <span className="text-[10px] font-bold bg-slate-200 text-slate-700 px-2 py-0.5 rounded-md uppercase">
-                          {detalleGrupo.grupo.moneda}
+                {/* Cabecera del Grupo */}
+		<div className="flex flex-wrap justify-between items-start gap-3 border-b border-blue-800/80 pb-3">
+		  <div>
+		    <div className="flex items-center gap-2">
+		      <h2 className="text-xl font-bold text-blue-300">{detalleGrupo.grupo.nombre}</h2>
+		      <span className="text-[10px] font-bold bg-blue-950/50 border border-blue-800/40 text-blue-300 px-2 py-0.5 rounded-md uppercase">
+			{detalleGrupo.grupo.moneda}
+		      </span>
+		    </div>
+		    <p className="text-xs text-blue-300 mt-0.5">
+		      {detalleGrupo.grupo.actividad_fecha}
+		    </p>
+		    {detalleGrupo.grupo.descripcion && (
+		      <p className="text-xs text-blue-100/80 italic mt-1">{detalleGrupo.grupo.descripcion}</p>
+		    )}
+		  </div>
+
+		  {/* Botones de acción: Elegir cuenta  + Nuevo Gasto */}
+		  <div className="flex flex-wrap items-center gap-2">
+		    <div className="relative">
+		      <select
+			id="selector-cuenta-grupo"
+			aria-label="Cuenta para este grupo"
+			title={`Solo cuentas activas en ${detalleGrupo.grupo.moneda}`}
+			disabled={guardandoCuentaGrupo}
+			value={cuentaGrupoActual}
+			onChange={(e) => handleCambiarCuentaGrupo(e.target.value)}
+			className="appearance-none bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium pl-3 pr-7 py-1.5 rounded-xl text-xs transition shadow-sm cursor-pointer focus:outline-none disabled:opacity-50"
+		      >
+			{!cuentaGrupoActual && (
+			  <option value="" disabled>
+			    Elegir cuenta ({detalleGrupo.grupo.moneda})
+			  </option>
+			)}
+			{cuentasElegiblesGrupo.map((cta, idx) => {
+			  const valor = obtenerValorCuenta(cta, idx);
+			  return (
+			    <option key={valor} value={valor} className="bg-white text-slate-900">
+			      {cta.nombre}
+			    </option>
+			  );
+			})}
+		      </select>
+		      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-500">
+			▼
+		      </span>
+		    </div>
+
+		    <button
+		      onClick={() => setMostrarModalGasto(true)}
+		      className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-3 py-1.5 rounded-xl text-xs transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+		    >
+		      <span>+</span> Nuevo Gasto
+		    </button>
+		  </div>
+		</div>
+
+                  {/* Entrega 7: Selector "Cuenta para este grupo" (solo activas en la moneda del grupo) */}
+
+                  {pendientesGrupoActual.length > 0 && (
+                    <div className="bg-blue-950/50 border border-blue-800/40 rounded-xl p-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-amber-300">
+                          Aviso: tienes {pendientesGrupoActual.length} parte(s) pendiente(s) de aplicar
+                        </p>
+                        <span className="text-[10px] bg-amber-200 text-amber-900 font-semibold px-2 py-0.5 rounded-full">
+                          Elige cuenta para aplicar
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {detalleGrupo.grupo.actividad_fecha} 
-                      </p>
-                      {detalleGrupo.grupo.descripcion && (
-                        <p className="text-xs text-slate-400 italic mt-1">{detalleGrupo.grupo.descripcion}</p>
-                      )}
+                      <div className="space-y-1.5">
+                        {pendientesGrupoActual.map((pend) => (
+                          <div
+                            key={pend.origen_id}
+                            className="bg-white/80 border border-blue-200/80 rounded-lg px-3 py-2 flex justify-between items-center text-xs text-slate-800"
+                          >
+                            <div>
+                              <span className="font-semibold">{pend.datos.concepto}</span>
+                              <span className="text-slate-500 ml-2">{pend.datos.fecha}</span>
+                            </div>
+                            <span className="font-bold">
+                              {obtenerSimboloMoneda(pend.datos.moneda)}{pend.datos.monto}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                    <button
-                      onClick={() => setMostrarModalGasto(true)}
-                      className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-3 py-1.5 rounded-xl text-xs transition shadow-sm flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <span>+</span> Nuevo Gasto
-                    </button>
-                  </div>
+                  )}
 
                   {/* Miembros & Formulario de Invitación */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2.5">
+                  <div className="bg-blue-950/50 border border-blue-800/40 rounded-xl p-3.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300 mb-2.5">
                       Miembros ({detalleGrupo.miembros.length})
                     </h3>
                     <div className="flex flex-wrap gap-1.5 mb-3">
                       {detalleGrupo.miembros.map((m) => (
-                        <span key={m} className="bg-white border border-slate-200 text-slate-800 text-xs px-2 py-0.5 rounded-lg font-medium shadow-2xs">
-                          @{m} {m === detalleGrupo.grupo.creador && <span className="text-[10px] text-amber-600 font-bold">(Admin)</span>}
+                        <span key={m} className="bg-blue-950/80 border border-blue-800/60 text-blue-100 text-xs px-2 py-0.5 rounded-lg font-medium shadow-2xs">
+                          @{m} {m === detalleGrupo.grupo.creador && <span className="text-[10px] text-amber-300 font-bold">(Admin)</span>}
                         </span>
                       ))}
                     </div>
 
-                    {/* Validación de Administrador / Creador */}
                     {usuario?.nombre_usuario === detalleGrupo.grupo.creador ? (
-                      <form onSubmit={handleInvitarAmigo} className="flex gap-2 pt-2 border-t border-slate-200/60">
+                      <form onSubmit={handleInvitarAmigo} className="flex gap-2 pt-2 border-t border-blue-800/60">
                         <select
                           value={amigoAInvitar}
                           onChange={(e) => setAmigoAInvitar(e.target.value)}
@@ -523,7 +792,7 @@ export default function GruposPage() {
                         </button>
                       </form>
                     ) : (
-                      <p className="text-xs text-slate-400">
+                      <p className="text-xs text-blue-300/70">
                         No puedes invitar a otros al grupo por no ser administrador.
                       </p>
                     )}
@@ -531,7 +800,7 @@ export default function GruposPage() {
 
                   {/* Balances */}
                   <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2.5">Balances del Grupo</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300 mb-2.5">Balances del Grupo</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {detalleGrupo.balances.map((b) => {
                         const num = parseFloat(b.balance);
@@ -545,7 +814,7 @@ export default function GruposPage() {
                               esPositivo
                                 ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                                 : esCero
-                                ? 'bg-slate-50 border-slate-200 text-slate-700'
+                                ? 'bg-blue-950/50 border-blue-800/40 text-blue-100'
                                 : 'bg-rose-50 border-rose-200 text-rose-900'
                             }`}
                           >
@@ -561,29 +830,29 @@ export default function GruposPage() {
 
                   {/* Historial de Gastos */}
                   <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2.5">Gastos Registrados</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300 mb-2.5">Gastos Registrados</h3>
                     {detalleGrupo.gastos.length === 0 ? (
-                      <p className="text-xs text-slate-400 py-4 text-center">No hay gastos registrados en este grupo aún.</p>
+                      <p className="text-xs text-blue-300/70 py-4 text-center">No hay gastos registrados en este grupo aún.</p>
                     ) : (
                       <div className="space-y-2.5">
                         {detalleGrupo.gastos.map((gst) => {
                           const simboloMoneda = obtenerSimboloMoneda(detalleGrupo.grupo.moneda);
                           return (
-                            <div key={gst.id} className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                            <div key={gst.id} className="bg-blue-950/50 border border-blue-800/40 rounded-xl p-3.5">
                               <div className="flex justify-between items-start mb-1.5">
                                 <div>
-                                  <h4 className="font-bold text-slate-900 text-sm">{gst.concepto}</h4>
-                                  <p className="text-xs text-slate-400">
-                                    Pagado por <span className="font-semibold text-slate-700">@{gst.pagador}</span> el {gst.fecha}
+                                  <h4 className="font-bold text-white text-sm">{gst.concepto}</h4>
+                                  <p className="text-xs text-blue-300">
+                                    Pagado por <span className="font-semibold text-white">@{gst.pagador}</span> el {gst.fecha}
                                   </p>
                                 </div>
-                                <span className="font-extrabold text-sm text-slate-900">{simboloMoneda}{gst.monto}</span>
+                                <span className="font-extrabold text-sm text-white">{simboloMoneda}{gst.monto}</span>
                               </div>
 
-                              <div className="mt-2 pt-2 border-t border-slate-200/60 space-y-1">
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">División:</p>
+                              <div className="mt-2 pt-2 border-t border-blue-800/60 space-y-1">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-blue-300">División:</p>
                                 {gst.partes?.map((p) => (
-                                  <div key={p.usuario} className="flex justify-between items-center text-xs text-slate-700">
+                                  <div key={p.usuario} className="flex justify-between items-center text-xs text-blue-100">
                                     <span>@{p.usuario}</span>
                                     <span className="font-medium flex items-center gap-1.5">
                                       {simboloMoneda}{p.monto} 
@@ -632,18 +901,24 @@ export default function GruposPage() {
         />
       )}
 
-      {/* Modal Nuevo gasto: vista previa local con el mismo crate de división que el servidor */}
+      {/* Modal Nuevo gasto */}
       {mostrarModalGasto && detalleGrupo && (
         <FormularioGastoGrupo
           grupoId={detalleGrupo.grupo.id}
           miembros={detalleGrupo.miembros}
           usuarioActual={usuario?.nombre_usuario}
           onCerrar={() => setMostrarModalGasto(false)}
-          onRegistrado={() => {
-            setMostrarModalGasto(false);
-            setAviso('Gasto registrado.');
-            cargarDetalle(detalleGrupo.grupo.id);
-          }}
+          onRegistrado={(gasto: any) => {
+	     setMostrarModalGasto(false);
+	     if (gasto?.pendiente_de_envio) {
+		setSinConexion(true);
+		setAviso('Sin conexión: gasto guardado en cola (pendiente de envío).');
+	     } else {
+		setAviso('Gasto registrado y sincronizado.');
+	     }
+             cargarDetalle(detalleGrupo.grupo.id);
+	     cargarDatosEntrega7(detalleGrupo.grupo.id);
+             }}
         />
       )}
     </main>

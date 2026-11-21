@@ -47,6 +47,8 @@ export interface MovimientoDetalle {
   monto: string;
   corregido: boolean;
   es_ajuste: boolean;
+  es_gasto_grupo?: boolean;
+  origen?: string;
   movimiento_original_id: string | null;
 }
 
@@ -188,7 +190,17 @@ const simulacion = {
     { id: 'cat-regalos', nombre: 'Regalos', tipo: 'ingreso' },
     { id: 'cat-otros-ingresos', nombre: 'Otros ingresos', tipo: 'ingreso' },
   ] as Categoria[],
-  movimientos: [] as MovimientoSimulado[],
+  movimientos: [
+    {
+    id: 'mov-grupo-demo-1',
+    cuenta_id: 'cta-1',
+    categoria_id: 'cat-alimentacion',
+    tipo: 'gasto',
+    monto: '33.33',
+    fecha: '2026-11-20',
+    nota: 'Grupo · Viaje a Mérida — Almuerzo en el páramo',
+  },
+  ] as MovimientoSimulado[],
   ajustes: [] as AjusteDto[],
 
   crearCategoria({ nombre, tipo }: CrearCategoriaRequest): Categoria {
@@ -254,6 +266,12 @@ const simulacion = {
       throw {
         campo: 'movimiento',
         mensaje: 'Este movimiento no existe o es un ajuste, que no se puede corregir.',
+      };
+    }
+    if (original.nota?.startsWith('Grupo ·')) {
+      throw {
+        campo: 'movimiento',
+        mensaje: 'Los movimientos de grupo no se pueden corregir desde el libro.',
       };
     }
     const correcto = montoValido(data.monto_correcto);
