@@ -1,5 +1,6 @@
 'use client';
 
+import { listen } from '@tauri-apps/api/event';
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { estadoSesion, cerrarSesion, DatosUsuario } from '../../services/authService';
@@ -133,7 +134,12 @@ export default function GruposPage() {
     }
 
     if (err?.sesion_vencida) {
-      setErrorGeneral('Tu sesión venció, inicia sesión de nuevo');
+      redirigirPorSesionVencida();
+      return;
+    }
+    
+    if (err?.sin_sesion) {
+      limpiarEstadoLocal();
       return;
     }
 
@@ -271,27 +277,34 @@ export default function GruposPage() {
       cargarDetalle(grupoActivoId);
     }
   }, [grupoActivoId, sesionActiva, cargarDetalle]);
+  
+  // Escucha cuando Rust sincroniza automáticamente en segundo plano
+  useEffect(() => {
+     if (!sesionActiva) return;
+     
+     if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) return;
+
+     const desuscribir = listen('sincronizacion', () => {
+        cargarDatos();
+     });
+
+     return () => {
+        desuscribir.then((fn) => fn());
+     };
+  }, [sesionActiva, cargarDatos]);
 
   const handleSincronizar = async () => {
-    setSincronizando(true);
-    setSinConexion(false);
-    setErrorGeneral(null);
-    try {
-      const resultado = await ejecutarSincronizar();
-      if (resultado?.sesion_vencida) {
-        setErrorGeneral('Tu sesión venció, inicia sesión de nuevo');
-        return;
-      }
-      if (resultado?.sin_conexion) {
-        setSinConexion(true);
-        return;
-      }
-      setEstadoSync((prev) => ({
-        ...prev,
-        ultima_sincronizacion: resultado?.ultima_sincronizacion ?? prev.ultima_sincronizacion,
-        pendientes: resultado?.pendientes ?? prev.pendientes,
-      }));
-      await cargarDatos();
+     setSincronizando(true);
+     setSinConexion(false);
+     setErrorGeneral(null);
+     try {
+       const resultado = await ejecutarSincronizar();
+       setEstadoSync((prev) => ({
+         ...prev,
+         ultima_sincronizacion: resultado?.ultima_sincronizacion ?? prev.ultima_sincronizacion,
+         pendientes: resultado?.pendientes ?? prev.pendientes,
+       }));
+       await cargarDatos();
       setAviso('Sincronización completada.');
     } catch (err: any) {
       await manejarErrorContrato(err, setAviso);
@@ -362,6 +375,9 @@ export default function GruposPage() {
 
   const obtenerNombreGrupo = (idGrupo: string) =>
     grupos.find((g) => g.id === idGrupo)?.nombre ?? 'Grupo';
+   
+  const obtenerMonedaGrupo = (idGrupo: string) =>
+    grupos.find((g) => g.id === idGrupo)?.moneda ?? 'USD';
 
   return (
     <main className="min-h-screen bg-slate-100 text-slate-800 p-6 md:p-8 flex flex-col items-center">
@@ -460,7 +476,7 @@ export default function GruposPage() {
               <div className="text-right hidden sm:block">
                 <p className="text-[11px] text-slate-400">Última sincronización</p>
                 <p className="text-xs font-medium text-slate-600">
-                  {estadoSync.ultima_sincronizacion ?? 'Aún no sincronizado'}
+                  {estadoSync.ultima_sincronizacion ?? 'Aún no está sincronizado'}
                 </p>
               </div>
               <button
@@ -480,7 +496,7 @@ export default function GruposPage() {
           )}
         </div>
 
-        {/* Aviso si no hay conexión (no bloquea el uso local de la app) */}
+        {/* Aviso si no hay conexión  */}
         {sinConexion && (
           <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3.5 rounded-xl text-sm flex justify-between items-center">
             <span>Sin conexión con el servidor. Puedes seguir operando localmente; los gastos se encolarán.</span>
@@ -606,7 +622,7 @@ export default function GruposPage() {
                   <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                     {colaGastos.map((item) => (
                       <div
-                        key={item.id}
+                        key={item.clave_idempotencia}
                         className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs space-y-1.5"
                       >
                         <div className="flex items-center justify-between border-b border-slate-200/80 pb-1">
@@ -618,11 +634,6 @@ export default function GruposPage() {
                               Pendiente de envío
                             </span>
                           )}
-                          {item.estado === 'enviado' && (
-                            <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0">
-                              Enviado
-                            </span>
-                          )}
                           {item.estado === 'rechazado' && (
                             <span className="bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0">
                               Rechazado
@@ -631,9 +642,9 @@ export default function GruposPage() {
                         </div>
 
                         <div className="flex justify-between items-center text-slate-500">
-                          <span className="font-semibold truncate pr-2">{item.concepto}</span>
+                          <span className="font-semibold truncate pr-2">{item.cuerpo.concepto}</span>
                           <span className="font-bold shrink-0">
-                            {obtenerSimboloMoneda(item.moneda)}{item.monto}
+                            {obtenerSimboloMoneda(obtenerMonedaGrupo(item.grupo_id))}{item.cuerpo.monto}
                           </span>
                         </div>
 
@@ -693,7 +704,7 @@ export default function GruposPage() {
 			  const valor = obtenerValorCuenta(cta, idx);
 			  return (
 			    <option key={valor} value={valor} className="bg-white text-slate-900">
-			      Cuenta: {cta.nombre}
+			      {cta.nombre}
 			    </option>
 			  );
 			})}
@@ -727,15 +738,15 @@ export default function GruposPage() {
                       <div className="space-y-1.5">
                         {pendientesGrupoActual.map((pend) => (
                           <div
-                            key={pend.id}
+                            key={pend.origen_id}
                             className="bg-white/80 border border-blue-200/80 rounded-lg px-3 py-2 flex justify-between items-center text-xs text-slate-800"
                           >
                             <div>
-                              <span className="font-semibold">{pend.concepto}</span>
-                              <span className="text-slate-500 ml-2">{pend.fecha}</span>
+                              <span className="font-semibold">{pend.datos.concepto}</span>
+                              <span className="text-slate-500 ml-2">{pend.datos.fecha}</span>
                             </div>
                             <span className="font-bold">
-                              {obtenerSimboloMoneda(pend.moneda)}{pend.monto}
+                              {obtenerSimboloMoneda(pend.datos.moneda)}{pend.datos.monto}
                             </span>
                           </div>
                         ))}
@@ -897,9 +908,9 @@ export default function GruposPage() {
           miembros={detalleGrupo.miembros}
           usuarioActual={usuario?.nombre_usuario}
           onCerrar={() => setMostrarModalGasto(false)}
-          onRegistrado={(gasto: any) => { ////////////esto espera mas avance de mis compas para ver como es la estructura 
+          onRegistrado={(gasto: any) => {
 	     setMostrarModalGasto(false);
-	     if (gasto?.encolado || gasto?.estado === 'pendiente') {
+	     if (gasto?.pendiente_de_envio) {
 		setSinConexion(true);
 		setAviso('Sin conexión: gasto guardado en cola (pendiente de envío).');
 	     } else {
