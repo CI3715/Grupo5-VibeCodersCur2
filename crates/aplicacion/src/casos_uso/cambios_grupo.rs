@@ -32,21 +32,11 @@ pub struct ResumenCambios {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+/// Solo falla si no se puede leer o guardar el libro. Un cambio que no se
+/// puede aplicar queda pendiente o se ignora, nunca detiene el lote.
 pub enum ErrorAplicarCambios<E> {
     #[error("No se pudieron leer o guardar los cambios del libro.")]
     Almacen(E),
-    #[error("Los datos del cambio de gasto de grupo {origen_id} no son válidos.")]
-    DatosInvalidos { origen_id: String },
-    #[error("La cuenta elegida para el grupo no existe.")]
-    CuentaNoExiste,
-    #[error("La cuenta elegida no usa la moneda del gasto de grupo.")]
-    MonedaIncompatible,
-    #[error(transparent)]
-    Cuenta(#[from] ErrorCuenta),
-    #[error(transparent)]
-    Movimiento(#[from] ErrorMovimiento),
-    #[error(transparent)]
-    Monto(#[from] ErrorMonto),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,48 +155,50 @@ impl AplicarCambios {
                 continue;
             }
 
-            let parte =
-                parsear_parte(&cambio.datos).map_err(|_| ErrorAplicarCambios::DatosInvalidos {
-                    origen_id: cambio.id.clone(),
-                })?;
-            let moneda =
-                buscar_moneda(&monedas, &parte.moneda).map_err(ErrorAplicarCambios::Cuenta)?;
-            let monto =
-                Monto::desde_texto(&parte.monto, &moneda).map_err(ErrorAplicarCambios::Monto)?;
-            if monto.cantidad() <= rust_decimal::Decimal::ZERO {
-                return Err(ErrorAplicarCambios::Movimiento(
-                    ErrorMovimiento::MontoNoPositivo,
-                ));
+            // Un cambio que no se puede usar nunca detiene la sincronización:
+            // si abortara, el cursor no avanzaría y el mismo lote fallaría en
+            // cada intento.
+            let Ok(parte) = parsear_parte(&cambio.datos) else {
+                // Mal formado: no hay nada que aplicar ni que mostrar.
+                resumen.ignorados += 1;
+                continue;
+            };
+            if !monto_positivo(&parte.monto) {
+                // Una parte de 0.00 (por ejemplo, 0.01 entre tres) no mueve
+                // ninguna cuenta.
+                resumen.ignorados += 1;
+                continue;
             }
 
-            if let Some(cuenta_id) = almacen
+            let cuenta_id = almacen
                 .cuenta_de_grupo(&parte.grupo_id)
-                .map_err(ErrorAplicarCambios::Almacen)?
-            {
-                let cuenta = reconstruir_cuenta(&eventos, &monedas, &cuenta_id)
-                    .map_err(mapear_error_cuenta::<A::Error>)?
-                    .ok_or(ErrorAplicarCambios::CuentaNoExiste)?;
-                if !cuenta.moneda().codigo().eq_ignore_ascii_case(&parte.moneda) {
-                    return Err(ErrorAplicarCambios::MonedaIncompatible);
+                .map_err(ErrorAplicarCambios::Almacen)?;
+            let aplicable = cuenta_id.and_then(|cuenta_id| {
+                movimiento_en_cuenta(&eventos, &monedas, &cuenta_id, &cambio.id, &parte)
+            });
+
+            match aplicable {
+                Some(datos_evento) => {
+                    lote.eventos_nuevos.push(evento_local(
+                        datos_evento,
+                        generador_ids,
+                        dispositivo,
+                        sincronizado_en,
+                    ));
+                    resumen.aplicados += 1;
                 }
-                let datos_evento = parte.evento(&cambio.id, &cuenta_id);
-                Movimiento::desde_gasto_de_grupo(&datos_evento, &cuenta)
-                    .map_err(ErrorAplicarCambios::Movimiento)?;
-                lote.eventos_nuevos.push(evento_local(
-                    datos_evento,
-                    generador_ids,
-                    dispositivo,
-                    sincronizado_en,
-                ));
-                resumen.aplicados += 1;
-            } else {
-                lote.pendientes_nuevos.push(PendienteDeAplicar {
-                    origen_id: cambio.id.clone(),
-                    grupo_id: parte.grupo_id,
-                    datos: cambio.datos.to_string(),
-                    llegada: sincronizado_en.to_string(),
-                });
-                resumen.pendientes += 1;
+                // Sin cuenta elegida, o la cuenta no puede recibirlo (moneda
+                // que este dispositivo no conoce, cuenta de otra moneda o que
+                // ya no existe): queda pendiente y se ve en la app.
+                None => {
+                    lote.pendientes_nuevos.push(PendienteDeAplicar {
+                        origen_id: cambio.id.clone(),
+                        grupo_id: parte.grupo_id,
+                        datos: cambio.datos.to_string(),
+                        llegada: sincronizado_en.to_string(),
+                    });
+                    resumen.pendientes += 1;
+                }
             }
         }
 
@@ -393,8 +385,31 @@ fn monedas_disponibles(eventos: &[EventoLibro]) -> Vec<dominio::cambio::Moneda> 
     monedas
 }
 
-fn mapear_error_cuenta<E>(error: ErrorCuenta) -> ErrorAplicarCambios<E> {
-    ErrorAplicarCambios::Cuenta(error)
+/// El monto de la parte es un decimal mayor que cero.
+fn monto_positivo(monto: &str) -> bool {
+    monto
+        .trim()
+        .parse::<rust_decimal::Decimal>()
+        .is_ok_and(|valor| valor > rust_decimal::Decimal::ZERO)
+}
+
+/// El evento local de la parte, si la cuenta elegida puede recibirla.
+fn movimiento_en_cuenta(
+    eventos: &[EventoLibro],
+    monedas: &[dominio::cambio::Moneda],
+    cuenta_id: &str,
+    origen_id: &str,
+    parte: &DatosParteGasto,
+) -> Option<GastoDeGrupoAplicado> {
+    let cuenta = reconstruir_cuenta(eventos, monedas, cuenta_id).ok()??;
+    let moneda = buscar_moneda(monedas, &parte.moneda).ok()?;
+    if cuenta.moneda() != &moneda {
+        return None;
+    }
+    Monto::desde_texto(&parte.monto, &moneda).ok()?;
+    let datos_evento = parte.evento(origen_id, cuenta_id);
+    Movimiento::desde_gasto_de_grupo(&datos_evento, &cuenta).ok()?;
+    Some(datos_evento)
 }
 
 fn mapear_error_cuenta_grupo<E>(error: ErrorCuenta) -> ErrorElegirCuentaGrupo<E> {
@@ -509,7 +524,7 @@ mod tests {
         let cambio = parte("cambio-ya-aplicado", "grupo-1", "33.33");
         let primero = AplicarCambios::ejecutar(
             &mut almacen,
-            &[cambio.clone()],
+            std::slice::from_ref(&cambio),
             7,
             AHORA,
             &generador,
@@ -661,5 +676,95 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, ErrorElegirCuentaGrupo::MonedaIncompatible));
         assert_eq!(almacen.cuenta_de_grupo("grupo-1").unwrap(), None);
+    }
+
+    fn con_moneda(mut cambio: CambioSincronizado, moneda: &str) -> CambioSincronizado {
+        cambio.datos["moneda"] = json!(moneda);
+        cambio
+    }
+
+    fn elegir_cuenta_usd(
+        almacen: &mut AlmacenEventosMemoria,
+        generador: &GeneradorIdsFalso,
+        dispositivo: &IdentificadorDispositivoFalso,
+    ) {
+        ElegirCuentaDeGrupo::ejecutar(
+            almacen,
+            "grupo-1",
+            "USD",
+            "cuenta-1",
+            AHORA,
+            generador,
+            dispositivo,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn un_cambio_que_no_se_puede_usar_no_traba_el_lote() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        cuenta(&mut almacen, "200.00");
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("dispositivo-test");
+        let generador = ids(5);
+        elegir_cuenta_usd(&mut almacen, &generador, &dispositivo);
+
+        let mal_formado = CambioSincronizado {
+            id: "cambio-roto".to_string(),
+            tipo: TIPO_PARTE_GASTO.to_string(),
+            datos: json!({ "grupo_id": "grupo-1" }),
+        };
+        let cambios = [
+            mal_formado,
+            parte("cambio-cero", "grupo-1", "0.00"),
+            con_moneda(parte("cambio-gbp", "grupo-2", "10.00"), "GBP"),
+            parte("cambio-bueno", "grupo-1", "20.00"),
+        ];
+
+        let resumen =
+            AplicarCambios::ejecutar(&mut almacen, &cambios, 12, AHORA, &generador, &dispositivo)
+                .unwrap();
+
+        assert_eq!(
+            resumen,
+            ResumenCambios {
+                aplicados: 1,
+                pendientes: 1,
+                ignorados: 2,
+            }
+        );
+        assert_eq!(almacen.cursor_sincronizacion().unwrap(), 12);
+        assert_eq!(
+            ListarCuentas::nuevo(&almacen).ejecutar().unwrap().cuentas[0].saldo,
+            "180.00"
+        );
+        let pendientes = almacen.listar_pendientes().unwrap();
+        assert_eq!(pendientes.len(), 1);
+        assert_eq!(pendientes[0].origen_id, "cambio-gbp");
+    }
+
+    #[test]
+    fn una_parte_que_la_cuenta_elegida_no_puede_recibir_queda_pendiente() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        cuenta(&mut almacen, "200.00");
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("dispositivo-test");
+        let generador = ids(3);
+        elegir_cuenta_usd(&mut almacen, &generador, &dispositivo);
+
+        let resumen = AplicarCambios::ejecutar(
+            &mut almacen,
+            &[con_moneda(parte("cambio-eur", "grupo-1", "10.00"), "EUR")],
+            3,
+            AHORA,
+            &generador,
+            &dispositivo,
+        )
+        .unwrap();
+
+        assert_eq!(resumen.pendientes, 1);
+        assert_eq!(almacen.cursor_sincronizacion().unwrap(), 3);
+        assert_eq!(
+            ListarCuentas::nuevo(&almacen).ejecutar().unwrap().cuentas[0].saldo,
+            "200.00"
+        );
     }
 }

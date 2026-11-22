@@ -5,18 +5,12 @@
 //! 200 { eventos: [{ id, posicion, tipo, datos }], cursor, hay_mas }
 //! ```
 //!
-//! El servidor todavía no publica la ruta. Internamente Daniela y Seijas
-//! llaman `cambios` a la lista, así que se acepta cualquiera de los dos
-//! nombres. `datos` puede llegar como objeto JSON o como texto con JSON
-//! adentro (así lo guarda hoy `Cambio::datos` en el servidor): se normaliza
-//! siempre a objeto.
+//! Se acepta también `cambios` como nombre de la lista, y `datos` como objeto
+//! JSON o como texto con JSON adentro: se normaliza siempre a objeto. El
+//! servidor hoy manda `eventos` con `datos` como objeto.
 
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
-
-/// Tipo de evento que hoy sabe aplicar la app. Cualquier otro se ignora sin
-/// fallar (reglas de la Entrega 7).
-pub const TIPO_PARTE_DE_GASTO: &str = "ParteDeGastoDeGrupo";
 
 /// Ruta de la consulta, con el cursor ya puesto.
 pub fn ruta_cambios(desde: i64) -> String {
@@ -41,13 +35,6 @@ pub struct CambioRemoto {
     pub tipo: String,
     #[serde(default, deserialize_with = "datos_como_objeto")]
     pub datos: Value,
-}
-
-impl CambioRemoto {
-    /// `grupo_id` de los datos, si viene.
-    pub fn grupo_id(&self) -> Option<&str> {
-        self.datos.get("grupo_id").and_then(Value::as_str)
-    }
 }
 
 fn datos_como_objeto<'de, D: Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
@@ -86,7 +73,7 @@ mod tests {
         assert_eq!(lote.cursor, 7);
         assert!(!lote.hay_mas);
         assert_eq!(lote.eventos[0].id, "c-1");
-        assert_eq!(lote.eventos[0].grupo_id(), Some("g-1"));
+        assert_eq!(lote.eventos[0].datos["grupo_id"], json!("g-1"));
         assert_eq!(lote.eventos[0].datos["monto"], json!("33.33"));
     }
 
@@ -99,7 +86,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(lote.eventos[0].grupo_id(), Some("g-9"));
+        assert_eq!(lote.eventos[0].datos["grupo_id"], json!("g-9"));
         assert!(lote.hay_mas);
     }
 
@@ -113,7 +100,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(lote.eventos[0].tipo, "AlgoDelFuturo");
-        assert_eq!(lote.eventos[0].grupo_id(), None);
+        assert_eq!(lote.eventos[0].datos.get("grupo_id"), None);
     }
 
     #[test]

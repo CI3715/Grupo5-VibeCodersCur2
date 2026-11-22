@@ -566,15 +566,15 @@ paths:
         evento con su parte (ver `GET /cambios`); un miembro excluido de la
         división no recibe nada.
 
-        Con `Idempotency-Key`, reenviar la misma operación no crea otro gasto:
-        si la clave ya fue procesada con los mismos datos, responde 200 con el
-        gasto ya registrado; con datos distintos, 409.
+        `Idempotency-Key` es obligatoria. Reenviar la misma operación no crea
+        otro gasto: si la clave ya fue procesada con los mismos datos, responde
+        200 con el gasto ya registrado; con datos distintos, 409.
       security:
         - BearerAuth: []
       parameters:
         - name: Idempotency-Key
           in: header
-          required: false
+          required: true
           description: |
             Clave única de la operación. La app la genera una sola vez al
             encolar el gasto y la repite en cada reintento.
@@ -615,12 +615,18 @@ paths:
               schema:
                 $ref: "#/components/schemas/GastoRegistrado"
         "400":
-          description: Datos o regla de división inválidos.
+          description: |
+            Falta la `Idempotency-Key`, o los datos o la regla de división son
+            inválidos.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorApi"
               examples:
+                sinIdempotencyKey:
+                  value:
+                    codigo: idempotency_key_invalida
+                    mensaje: Se requiere el encabezado Idempotency-Key.
                 porcentajesNoSuman:
                   value:
                     codigo: porcentajes_no_suman
@@ -679,6 +685,15 @@ paths:
             format: int64
             minimum: 0
             default: 0
+        - name: limite
+          in: query
+          required: false
+          description: Cuántos eventos devolver como máximo en el lote.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
       responses:
         "200":
           description: Lote de eventos, el nuevo cursor y si quedan más.
@@ -703,15 +718,24 @@ paths:
                 cursor: 1
                 hay_mas: false
         "400":
-          description: El cursor no es un número entero mayor o igual que 0.
+          description: |
+            El cursor no es un número entero mayor o igual que 0, o el límite
+            no está entre 1 y 100.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorApi"
-              example:
-                codigo: cursor_invalido
-                mensaje: El cursor debe ser un número entero mayor o igual que 0.
-                campo: desde
+              examples:
+                cursorInvalido:
+                  value:
+                    codigo: cursor_invalido
+                    mensaje: El cursor no es válido.
+                    campo: desde
+                limiteInvalido:
+                  value:
+                    codigo: limite_invalido
+                    mensaje: El límite debe estar entre 1 y 100.
+                    campo: limite
         "401":
           $ref: "#/components/responses/NoAutenticado"
         "500":

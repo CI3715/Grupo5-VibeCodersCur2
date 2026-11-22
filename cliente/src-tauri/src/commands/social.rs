@@ -50,9 +50,6 @@ fn ruta_miembros_grupo(grupo_id: &str) -> String {
 fn ruta_respuesta_invitacion_grupo(grupo_id: &str) -> String {
     format!("/grupos/{}/miembros/yo/respuesta", codificar(grupo_id))
 }
-fn ruta_gastos_grupo(grupo_id: &str) -> String {
-    format!("/grupos/{}/gastos", codificar(grupo_id))
-}
 
 /// Codifica un segmento o valor de la URL: un id o un nombre nunca puede
 /// cambiar la ruta (por ejemplo, con "/" o "?").
@@ -301,36 +298,6 @@ pub struct ParteDto {
     pub con_residuo: bool,
 }
 
-/// Registra el gasto en el servidor. Antes lo divide localmente con el mismo
-/// crate que el servidor: un error de la regla (por ejemplo, "Los porcentajes
-/// suman 95; faltan 5") se muestra sin viajar a la red. La división que vale
-/// es la que devuelve el servidor.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn registrar_gasto_grupo(
-    sesion: State<'_, ServiciosSesion>,
-    grupo_id: String,
-    concepto: String,
-    monto: String,
-    fecha: String,
-    pagador: String,
-    regla: ReglaDto,
-) -> Result<Value, ErrorSesionDto> {
-    registrar_gasto_con(
-        &sesion.cliente,
-        &sesion.almacen,
-        &sesion.reloj,
-        &grupo_id,
-        GastoNuevo {
-            concepto,
-            monto,
-            fecha,
-            pagador,
-            regla,
-        },
-    )
-    .await
-}
-
 /// Vista previa local, en vivo, de cuánto le toca a cada uno. No necesita
 /// sesión ni conexión.
 #[tauri::command(rename_all = "snake_case")]
@@ -350,47 +317,6 @@ pub fn previsualizar_division(
             con_residuo: p.con_residuo,
         })
         .collect())
-}
-
-pub(crate) struct GastoNuevo {
-    pub concepto: String,
-    pub monto: String,
-    pub fecha: String,
-    pub pagador: String,
-    pub regla: ReglaDto,
-}
-
-async fn registrar_gasto_con<C: ClienteSocial, A: AlmacenSesion, R: Reloj>(
-    cliente: &C,
-    almacen: &A,
-    reloj: &R,
-    grupo_id: &str,
-    gasto: GastoNuevo,
-) -> Result<Value, ErrorSesionDto> {
-    let concepto = gasto.concepto.trim();
-    if concepto.is_empty() {
-        return Err(campo("concepto", "Escribe el concepto del gasto."));
-    }
-    if gasto.pagador.trim().is_empty() {
-        return Err(campo("pagador", "Elige quién pagó."));
-    }
-    // Misma validación que el servidor, antes de enviar.
-    previsualizar_division(gasto.monto.clone(), gasto.regla.clone())?;
-
-    let cuerpo = json!({
-        "concepto": concepto,
-        "monto": gasto.monto.trim(),
-        "fecha": gasto.fecha.trim(),
-        "pagador": gasto.pagador.trim(),
-        "regla": gasto.regla,
-    });
-    llamar(
-        cliente,
-        almacen,
-        reloj,
-        peticion(MetodoHttp::Post, ruta_gastos_grupo(grupo_id), Some(cuerpo)),
-    )
-    .await
 }
 
 fn campo(campo: &str, mensaje: &str) -> ErrorSesionDto {
@@ -714,71 +640,6 @@ mod tests {
         assert!(almacen.leer().unwrap().is_some());
     }
 
-    fn gasto(regla: ReglaDto) -> GastoNuevo {
-        GastoNuevo {
-            concepto: "Cena".to_string(),
-            monto: "100.00".to_string(),
-            fecha: "2026-11-11".to_string(),
-            pagador: "ana".to_string(),
-            regla,
-        }
-    }
-
-    #[test]
-    fn registrar_gasto_envia_el_contrato_a_la_ruta_del_grupo() {
-        let cliente = ClienteSocialFalso::nuevo(VENCE);
-        cliente.responder_social(Ok(r#"{"id":"gasto-1"}"#.to_string()));
-        let almacen = con_sesion_guardada();
-
-        esperar(registrar_gasto_con(
-            &cliente,
-            &almacen,
-            &RelojFalso::nuevo(AHORA),
-            "g-1",
-            gasto(iguales(&["ana", "beto", "carla"])),
-        ))
-        .unwrap();
-
-        let (_, enviada) = cliente.ultima_peticion().unwrap();
-        assert_eq!(enviada.metodo, MetodoHttp::Post);
-        assert_eq!(enviada.ruta, "/grupos/g-1/gastos");
-        let cuerpo: Value = serde_json::from_str(enviada.cuerpo.as_deref().unwrap()).unwrap();
-        assert_eq!(
-            cuerpo,
-            json!({
-                "concepto": "Cena",
-                "monto": "100.00",
-                "fecha": "2026-11-11",
-                "pagador": "ana",
-                "regla": {
-                    "tipo": "iguales",
-                    "participantes": [{ "usuario": "ana" }, { "usuario": "beto" }, { "usuario": "carla" }]
-                }
-            })
-        );
-    }
-
-    #[test]
-    fn un_gasto_que_no_cuadra_no_se_envia() {
-        let cliente = ClienteSocialFalso::nuevo(VENCE);
-        let almacen = con_sesion_guardada();
-
-        let error = esperar(registrar_gasto_con(
-            &cliente,
-            &almacen,
-            &RelojFalso::nuevo(AHORA),
-            "g-1",
-            gasto(con_valores("porcentajes", &[("ana", "50"), ("beto", "45")])),
-        ))
-        .unwrap_err();
-
-        assert_eq!(
-            json_error(error),
-            json!({ "campo": "regla", "mensaje": "Los porcentajes suman 95; faltan 5" })
-        );
-        assert_eq!(cliente.ultima_peticion(), None);
-    }
-
     #[test]
     fn los_ids_no_pueden_cambiar_la_ruta() {
         assert_eq!(ruta_grupo("g-1"), "/grupos/g-1");
@@ -799,7 +660,6 @@ mod tests {
             ruta_respuesta_invitacion_grupo("g-1"),
             "/grupos/g-1/miembros/yo/respuesta"
         );
-        assert_eq!(ruta_gastos_grupo("g-1"), "/grupos/g-1/gastos");
     }
 
     #[test]

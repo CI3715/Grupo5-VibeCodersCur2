@@ -41,6 +41,8 @@ fn cambiar_moneda_base(
         .expect("se debe poder cambiar la moneda base");
 }
 
+// Ayudante de prueba: cada argumento es un campo de la tasa.
+#[allow(clippy::too_many_arguments)]
 fn registrar_tasa(
     almacen: &mut AlmacenEventosMemoria,
     reloj: &RelojFalso,

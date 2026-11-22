@@ -11,7 +11,6 @@ use crate::aplicacion::puertos::{
 /// Solo lee: quien escribe en `registro_cambios` es
 /// [`crate::infraestructura::RepositorioGastosPostgres::registrar_idempotente`],
 /// dentro de la misma transacción que crea el gasto.
-
 pub struct RepositorioRegistroCambiosPostgres {
     pool: PgPool,
 }

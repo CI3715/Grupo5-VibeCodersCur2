@@ -11,7 +11,6 @@ use crate::aplicacion::puertos::{
 };
 
 /// Implementación real de [`RepositorioGastos`] sobre Postgres.
-
 pub struct RepositorioGastosPostgres {
     pool: PgPool,
 }
