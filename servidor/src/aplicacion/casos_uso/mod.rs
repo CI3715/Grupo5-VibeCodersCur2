@@ -9,6 +9,7 @@ mod crear_grupo;
 mod iniciar_sesion;
 mod invitar_a_grupo;
 mod listar_grupos;
+mod obtener_cambios;
 mod obtener_perfil;
 mod registrar_gasto_grupo;
 mod registrar_usuario;
@@ -58,3 +59,5 @@ pub use ver_grupo::{
     BalanceGrupoVisto, ErrorVerGrupo, GastoGrupoVisto, GrupoVisto, MiembroGrupoVisto,
     ParteGastoVista, VerGrupo,
 };
+
+pub use obtener_cambios::{ErrorObtenerCambios, ObtenerCambios, ResultadoObtenerCambios};

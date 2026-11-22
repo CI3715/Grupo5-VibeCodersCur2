@@ -7,11 +7,12 @@ use axum::{
 
 use crate::aplicacion::puertos::{
     EmisorTokens, GeneradorIds, HasherContrasenas, Reloj, RepositorioAmistades, RepositorioGastos,
-    RepositorioGrupos, RepositorioMiembros, RepositorioUsuarios,
+    RepositorioGrupos, RepositorioMiembros, RepositorioRegistroCambios, RepositorioUsuarios,
 };
 
 mod amistades;
 mod autenticacion;
+mod cambios;
 mod error;
 mod grupos;
 mod ping;
@@ -23,6 +24,7 @@ use amistades::{
     responder_invitacion_amistad,
 };
 use ping::ping;
+
 use sesiones::iniciar_sesion;
 
 use usuarios::{obtener_perfil, registrar_usuario};
@@ -31,6 +33,8 @@ use grupos::{
     crear_grupo, invitar_a_grupo, listar_grupos, registrar_gasto_grupo, responder_invitacion_grupo,
     ver_grupo,
 };
+
+use cambios::obtener_cambios;
 
 /// Dependencias compartidas por los handlers HTTP.
 ///
@@ -59,6 +63,10 @@ pub struct EstadoServidor {
 
     /// Repositorio de gastos compartidos y sus partes.
     pub gastos: Arc<dyn RepositorioGastos>,
+
+    /// Registro incremental de eventos remotos
+    /// disponibles para sincronización.
+    pub cambios: Arc<dyn RepositorioRegistroCambios>,
 }
 
 // Handler para la ruta raíz del servidor.
@@ -110,6 +118,7 @@ pub fn crear_router_con_estado(estado: EstadoServidor) -> Router {
         .route("/grupos/{id}", get(ver_grupo))
         // Registro de gastos compartidos.
         .route("/grupos/{id}/gastos", post(registrar_gasto_grupo))
+        .route("/cambios", get(obtener_cambios))
         .with_state(Arc::new(estado))
 }
 
@@ -127,7 +136,7 @@ mod tests {
     use crate::aplicacion::fakes::{
         EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
         RepositorioAmistadesFalso, RepositorioGastosFalso, RepositorioGruposFalso,
-        RepositorioMiembrosFalso, RepositorioUsuariosMemoria,
+        RepositorioMiembrosFalso, RepositorioRegistroCambiosFalso, RepositorioUsuariosMemoria,
     };
 
     use super::{EstadoServidor, crear_router_con_estado};
@@ -146,6 +155,8 @@ mod tests {
             miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
 
             gastos: Arc::new(RepositorioGastosFalso::nuevo()),
+
+            cambios: Arc::new(RepositorioRegistroCambiosFalso::nuevo()),
 
             hasher: Arc::new(HasherContrasenasFalso::nuevo()),
 
@@ -178,7 +189,8 @@ mod tests {
             fakes::{
                 EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
                 RepositorioAmistadesFalso, RepositorioGastosFalso, RepositorioGruposFalso,
-                RepositorioMiembrosFalso, RepositorioUsuariosMemoria,
+                RepositorioMiembrosFalso, RepositorioRegistroCambiosFalso,
+                RepositorioUsuariosMemoria,
             },
             puertos::EmisorTokens,
         };
@@ -205,6 +217,8 @@ mod tests {
                 miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
 
                 gastos: Arc::new(RepositorioGastosFalso::nuevo()),
+
+                cambios: Arc::new(RepositorioRegistroCambiosFalso::nuevo()),
 
                 hasher: Arc::new(HasherContrasenasFalso::nuevo()),
 
@@ -631,6 +645,58 @@ mod tests {
 
             assert_eq!(estado, StatusCode::UNAUTHORIZED);
             comprobar_que_no_expone_contrasena(&cuerpo);
+        }
+
+        #[tokio::test]
+        async fn cambios_sin_token_devuelve_401() {
+            let estado = EstadoServidor {
+                repositorio: Arc::new(RepositorioUsuariosMemoria::nuevo()),
+
+                amistades: Arc::new(RepositorioAmistadesFalso::nuevo()),
+
+                grupos: Arc::new(RepositorioGruposFalso::nuevo()),
+
+                miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
+
+                gastos: Arc::new(RepositorioGastosFalso::nuevo()),
+
+                cambios: Arc::new(RepositorioRegistroCambiosFalso::nuevo()),
+
+                hasher: Arc::new(HasherContrasenasFalso::nuevo()),
+
+                tokens: Arc::new(EmisorTokensFalso::nuevo(60)),
+
+                reloj: Arc::new(RelojFalso::nuevo(AHORA)),
+
+                generador_ids: Arc::new(GeneradorIdsFalso::nuevo(
+                    (1..=10).map(|id| format!("usuario-{id}")).collect(),
+                )),
+            };
+
+            let app = crear_router_con_estado(estado);
+
+            let respuesta = app
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri("/cambios?desde=0")
+                        // Deliberadamente NO enviamos
+                        // Authorization.
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(respuesta.status(), StatusCode::UNAUTHORIZED);
+
+            let cuerpo = to_bytes(respuesta.into_body(), usize::MAX).await.unwrap();
+
+            let json: serde_json::Value = serde_json::from_slice(&cuerpo).unwrap();
+
+            assert_eq!(json["codigo"], "token_ausente");
+
+            assert_eq!(json["mensaje"], "Se requiere un token de acceso.");
         }
     }
 

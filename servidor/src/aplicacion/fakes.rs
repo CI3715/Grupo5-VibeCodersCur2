@@ -11,11 +11,12 @@ use chrono::{DateTime, Duration, Utc};
 use crate::dominio::Usuario;
 
 use super::puertos::{
-    Amistad, EmisorTokens, ErrorHasher, ErrorRegistrarGastoIdempotente, ErrorRepositorioAmistades,
-    ErrorRepositorioGastos, ErrorRepositorioGrupos, ErrorRepositorioMiembros,
-    ErrorRepositorioUsuarios, ErrorToken, GastoGrupo, GeneradorIds, Grupo, HasherContrasenas,
-    IdentidadToken, Miembro, ParteGasto, Reloj, RepositorioAmistades, RepositorioGastos,
-    RepositorioGrupos, RepositorioMiembros, RepositorioUsuarios, ResultadoRegistrarGasto,
+    Amistad, Cambio, EmisorTokens, ErrorHasher, ErrorRegistrarGastoIdempotente,
+    ErrorRepositorioAmistades, ErrorRepositorioGastos, ErrorRepositorioGrupos,
+    ErrorRepositorioMiembros, ErrorRepositorioRegistroCambios, ErrorRepositorioUsuarios,
+    ErrorToken, GastoGrupo, GeneradorIds, Grupo, HasherContrasenas, IdentidadToken, LoteCambios,
+    Miembro, ParteGasto, Reloj, RepositorioAmistades, RepositorioGastos, RepositorioGrupos,
+    RepositorioMiembros, RepositorioRegistroCambios, RepositorioUsuarios, ResultadoRegistrarGasto,
     RolMiembro, TokenEmitido,
 };
 
@@ -483,6 +484,31 @@ impl RepositorioGastos for RepositorioGastosFalso {
         _partes: &[ParteGasto],
     ) -> Result<ResultadoRegistrarGasto, ErrorRegistrarGastoIdempotente> {
         Ok(ResultadoRegistrarGasto::Creado)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct RepositorioRegistroCambiosFalso;
+
+impl RepositorioRegistroCambiosFalso {
+    pub fn nuevo() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl RepositorioRegistroCambios for RepositorioRegistroCambiosFalso {
+    async fn leer_cambios(
+        &self,
+        _usuario_id: &str,
+        desde: i64,
+        _limite: u32,
+    ) -> Result<LoteCambios, ErrorRepositorioRegistroCambios> {
+        Ok(LoteCambios {
+            cambios: Vec::<Cambio>::new(),
+            cursor: desde,
+            hay_mas: false,
+        })
     }
 }
 
