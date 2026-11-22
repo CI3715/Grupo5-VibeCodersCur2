@@ -26,6 +26,7 @@ import {
   ejecutarSincronizar,
   listarPendientesAplicar,
   listarColaGastos,
+  reiniciarCursorDemo,
 } from '../../services/registrarCuentGrupService';
 import Link from 'next/link';
 import FormularioGrupo from '../../components/FormularioGrupo';
@@ -293,11 +294,14 @@ export default function GruposPage() {
      };
   }, [sesionActiva, cargarDatos]);
 
-  const handleSincronizar = async () => {
+  // Con `desdeCero` (botón "Reiniciar cursor", Entrega 7 paso 3) vuelve a pedir
+  // todo desde el cursor 0. Los eventos ya aplicados se ignoran y el libro no cambia.
+  const handleSincronizar = async (desdeCero = false) => {
      setSincronizando(true);
      setSinConexion(false);
      setErrorGeneral(null);
      try {
+       if (desdeCero) await reiniciarCursorDemo();
        const resultado = await ejecutarSincronizar();
        setEstadoSync((prev) => ({
          ...prev,
@@ -305,7 +309,11 @@ export default function GruposPage() {
          pendientes: resultado?.pendientes ?? prev.pendientes,
        }));
        await cargarDatos();
-      setAviso('Sincronización completada.');
+      setAviso(
+        desdeCero
+          ? 'Cursor reiniciado a cero y sincronización completada. Los gastos ya aplicados no se repiten.'
+          : 'Sincronización completada.'
+      );
     } catch (err: any) {
       await manejarErrorContrato(err, setAviso);
     } finally {
@@ -480,11 +488,19 @@ export default function GruposPage() {
                 </p>
               </div>
               <button
-                onClick={handleSincronizar}
+                onClick={() => handleSincronizar()}
                 disabled={sincronizando}
                 className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-medium px-3.5 py-2.5 rounded-xl transition shadow-sm text-sm cursor-pointer"
               >
                 {sincronizando ? 'Sincronizando...' : 'Sincronizar'}
+              </button>
+              <button
+                onClick={() => handleSincronizar(true)}
+                disabled={sincronizando}
+                title="Vuelve a pedir todos los cambios desde el principio. Los ya aplicados no se duplican."
+                className="bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-slate-700 font-medium px-3.5 py-2.5 rounded-xl transition shadow-sm text-sm cursor-pointer"
+              >
+                Reiniciar cursor
               </button>
               <button
                 onClick={() => setMostrarModalCrearGrupo(true)}
