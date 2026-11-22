@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::aplicacion::casos_uso::{
     CrearGrupo, ErrorCrearGrupo, ErrorInvitarAGrupo, ErrorListarGrupos, ErrorRegistrarGastoGrupo,
-    ErrorResponderInvitacionGrupo, ErrorVerGrupo, GrupoCreado, GrupoListado,
+    ErrorResponderInvitacionGrupo, ErrorVerGrupo, GastoGrupoRegistrado, GrupoCreado, GrupoListado,
     InvitacionGrupoListado, InvitarAGrupo, ListarGrupos, RegistrarGastoGrupo,
     ResponderInvitacionGrupo, ResultadoRegistrarGastoGrupo, SolicitudCrearGrupo,
     SolicitudInvitarAGrupo, SolicitudParticipanteGasto, SolicitudRegistrarGastoGrupo,
@@ -422,19 +422,7 @@ pub async fn registrar_gasto_grupo(
 ) -> Result<(StatusCode, Json<RespuestaGastoRegistrado>), ErrorHttp> {
     // La aplicación genera esta clave una sola vez y la reutiliza
     // en todos los reintentos de la misma operación.
-    let clave_idempotencia = headers
-        .get("Idempotency-Key")
-        .and_then(|valor| valor.to_str().ok())
-        .map(str::trim)
-        .filter(|valor| !valor.is_empty())
-        .ok_or_else(|| {
-            ErrorHttp::nuevo(
-                StatusCode::BAD_REQUEST,
-                "idempotency_key_invalida",
-                "Se requiere el encabezado Idempotency-Key.",
-                None,
-            )
-        })?;
+    let clave_idempotencia = obtener_clave_idempotencia(&headers)?;
 
     let tipo_regla = parsear_tipo_regla(&peticion.regla.tipo)?;
 
@@ -477,11 +465,7 @@ pub async fn registrar_gasto_grupo(
         .await
         .map_err(mapear_error_registrar_gasto)?;
 
-    let (status, gasto) = match resultado {
-        ResultadoRegistrarGastoGrupo::Creado(gasto) => (StatusCode::CREATED, gasto),
-
-        ResultadoRegistrarGastoGrupo::YaProcesado(gasto) => (StatusCode::OK, gasto),
-    };
+    let (status, gasto) = mapear_resultado_registrar_gasto(resultado);
 
     Ok((
         status,
@@ -508,6 +492,41 @@ pub async fn registrar_gasto_grupo(
                 .collect(),
         }),
     ))
+}
+
+/// Obtiene la clave que identifica de forma única
+/// un intento de registrar un gasto.
+///
+/// La misma operación debe reutilizar siempre la misma clave.
+fn obtener_clave_idempotencia(headers: &HeaderMap) -> Result<&str, ErrorHttp> {
+    headers
+        .get("Idempotency-Key")
+        .and_then(|valor| valor.to_str().ok())
+        .map(str::trim)
+        .filter(|valor| !valor.is_empty())
+        .ok_or_else(|| {
+            ErrorHttp::nuevo(
+                StatusCode::BAD_REQUEST,
+                "idempotency_key_invalida",
+                "Se requiere el encabezado Idempotency-Key.",
+                None,
+            )
+        })
+}
+
+/// Traduce el resultado idempotente del caso de uso
+/// al código HTTP definido por el contrato.
+///
+/// - gasto nuevo: 201
+/// - misma operación ya procesada: 200
+fn mapear_resultado_registrar_gasto(
+    resultado: ResultadoRegistrarGastoGrupo,
+) -> (StatusCode, GastoGrupoRegistrado) {
+    match resultado {
+        ResultadoRegistrarGastoGrupo::Creado(gasto) => (StatusCode::CREATED, gasto),
+
+        ResultadoRegistrarGastoGrupo::YaProcesado(gasto) => (StatusCode::OK, gasto),
+    }
 }
 
 // ============================================================
@@ -843,5 +862,111 @@ mod tests {
         assert_eq!(json["mensaje"], "Grupo no encontrado.");
 
         assert!(json.get("campo").is_none());
+    }
+
+    #[test]
+    fn idempotency_key_valida_se_acepta() {
+        let mut headers = HeaderMap::new();
+
+        headers.insert("Idempotency-Key", "clave-gasto-123".parse().unwrap());
+
+        let clave = obtener_clave_idempotencia(&headers).unwrap();
+
+        assert_eq!(clave, "clave-gasto-123");
+    }
+
+    #[tokio::test]
+    async fn idempotency_key_ausente_devuelve_400() {
+        let headers = HeaderMap::new();
+
+        let error = obtener_clave_idempotencia(&headers).unwrap_err();
+
+        let respuesta = error.into_response();
+
+        assert_eq!(respuesta.status(), StatusCode::BAD_REQUEST);
+
+        let cuerpo = to_bytes(respuesta.into_body(), usize::MAX).await.unwrap();
+
+        let json: Value = serde_json::from_slice(&cuerpo).unwrap();
+
+        assert_eq!(json["codigo"], "idempotency_key_invalida");
+    }
+
+    #[tokio::test]
+    async fn idempotency_key_vacia_devuelve_400() {
+        let mut headers = HeaderMap::new();
+
+        headers.insert("Idempotency-Key", "   ".parse().unwrap());
+
+        let error = obtener_clave_idempotencia(&headers).unwrap_err();
+
+        let respuesta = error.into_response();
+
+        assert_eq!(respuesta.status(), StatusCode::BAD_REQUEST);
+
+        let cuerpo = to_bytes(respuesta.into_body(), usize::MAX).await.unwrap();
+
+        let json: Value = serde_json::from_slice(&cuerpo).unwrap();
+
+        assert_eq!(json["codigo"], "idempotency_key_invalida");
+    }
+
+    #[tokio::test]
+    async fn misma_clave_con_datos_distintos_devuelve_409() {
+        let error = mapear_error_registrar_gasto(ErrorRegistrarGastoGrupo::ClaveConDatosDistintos);
+
+        let respuesta = error.into_response();
+
+        assert_eq!(respuesta.status(), StatusCode::CONFLICT);
+
+        let cuerpo = to_bytes(respuesta.into_body(), usize::MAX).await.unwrap();
+
+        let json: Value = serde_json::from_slice(&cuerpo).unwrap();
+
+        assert_eq!(json["codigo"], "idempotency_key_reutilizada");
+    }
+
+    /// Construye un gasto mínimo para probar únicamente
+    /// la traducción del resultado idempotente a HTTP.
+    fn gasto_registrado_de_prueba() -> GastoGrupoRegistrado {
+        GastoGrupoRegistrado {
+            id: "gasto-1".to_string(),
+            grupo_id: "grupo-1".to_string(),
+            concepto: "Hotel".to_string(),
+
+            monto: Decimal::new(10_000, 2),
+
+            fecha: "2026-11-22".to_string(),
+
+            pagador: "ana".to_string(),
+
+            tipo_regla: TipoRegla::Iguales,
+
+            partes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn gasto_nuevo_devuelve_201() {
+        let resultado = ResultadoRegistrarGastoGrupo::Creado(gasto_registrado_de_prueba());
+
+        let (status, gasto) = mapear_resultado_registrar_gasto(resultado);
+
+        assert_eq!(status, StatusCode::CREATED);
+
+        assert_eq!(gasto.id, "gasto-1");
+    }
+
+    #[test]
+    fn gasto_ya_procesado_devuelve_200() {
+        let resultado = ResultadoRegistrarGastoGrupo::YaProcesado(gasto_registrado_de_prueba());
+
+        let (status, gasto) = mapear_resultado_registrar_gasto(resultado);
+
+        assert_eq!(status, StatusCode::OK);
+
+        // El reintento debe devolver el gasto
+        // que ya había sido procesado.
+        assert_eq!(gasto.id, "gasto-1");
     }
 }

@@ -608,3 +608,115 @@ fn tipo_regla_canonico(tipo: TipoRegla) -> &'static str {
         TipoRegla::Montos => "montos",
     }
 }
+
+#[cfg(test)]
+mod tests_huella {
+    use division::{Participante, Regla, TipoRegla};
+    use rust_decimal::Decimal;
+
+    use super::*;
+
+    /// La representación decimal no debe cambiar
+    /// la identidad de la operación.
+    ///
+    /// 100.00 y 100.000 representan exactamente
+    /// el mismo monto.
+    #[test]
+    fn huella_normaliza_decimales_equivalentes() {
+        let regla = Regla {
+            tipo: TipoRegla::Iguales,
+
+            participantes: vec![
+                Participante {
+                    usuario: "ana".to_string(),
+                    valor: None,
+                },
+                Participante {
+                    usuario: "beto".to_string(),
+                    valor: None,
+                },
+            ],
+        };
+
+        let huella_1 = calcular_huella_gasto(
+            "grupo-1",
+            "Hotel",
+            Decimal::new(10_000, 2),
+            "2026-11-22",
+            "ana",
+            &regla,
+        );
+
+        let huella_2 = calcular_huella_gasto(
+            "grupo-1",
+            "Hotel",
+            Decimal::new(100_000, 3),
+            "2026-11-22",
+            "ana",
+            &regla,
+        );
+
+        assert_eq!(
+            huella_1, huella_2,
+            "montos decimales equivalentes deben producir la misma huella"
+        );
+    }
+
+    /// El orden en que el cliente envía los
+    /// participantes no debe cambiar la huella.
+    #[test]
+    fn huella_no_depende_del_orden_de_participantes() {
+        let regla_1 = Regla {
+            tipo: TipoRegla::Iguales,
+
+            participantes: vec![
+                Participante {
+                    usuario: "ana".to_string(),
+                    valor: None,
+                },
+                Participante {
+                    usuario: "beto".to_string(),
+                    valor: None,
+                },
+            ],
+        };
+
+        let regla_2 = Regla {
+            tipo: TipoRegla::Iguales,
+
+            participantes: vec![
+                Participante {
+                    usuario: "beto".to_string(),
+                    valor: None,
+                },
+                Participante {
+                    usuario: "ana".to_string(),
+                    valor: None,
+                },
+            ],
+        };
+
+        let huella_1 = calcular_huella_gasto(
+            "grupo-1",
+            "Hotel",
+            Decimal::new(10_000, 2),
+            "2026-11-22",
+            "ana",
+            &regla_1,
+        );
+
+        let huella_2 = calcular_huella_gasto(
+            "grupo-1",
+            "Hotel",
+            Decimal::new(10_000, 2),
+            "2026-11-22",
+            "ana",
+            &regla_2,
+        );
+
+        assert_eq!(
+            huella_1, huella_2,
+            "el orden de los participantes no debe cambiar la huella"
+        );
+    }
+}
