@@ -11,9 +11,7 @@ use crate::aplicacion::puertos::{
 };
 
 /// Implementación real de [`RepositorioGastos`] sobre Postgres.
-///
-/// PROVISIONAL (ver `aplicacion::puertos`): este repositorio implementa un
-/// contrato que Daniela todavía tiene que confirmar o ajustar.
+
 pub struct RepositorioGastosPostgres {
     pool: PgPool,
 }
@@ -268,29 +266,83 @@ impl RepositorioGastos for RepositorioGastosPostgres {
             ));
         }
 
-        let fecha = fecha_del_gasto(&gasto.fecha)?;
-        let fecha_alta: DateTime<Utc> = gasto
+        let _fecha = fecha_del_gasto(&gasto.fecha)?;
+        let _fecha_alta: DateTime<Utc> = gasto
             .fecha_alta
             .parse()
             .map_err(|_| ErrorRepositorioGastos::Interno)?;
 
-        sqlx::query(
-            "INSERT INTO gastos_grupo
-                (id, grupo_id, autor_id, concepto, monto, fecha, pagador_id, tipo_regla, fecha_alta)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        // Obtenemos el nombre y la moneda del grupo dentro de la misma transacción
+        // para que el gasto y sus eventos se creen de forma consistente.
+        let (grupo_nombre, grupo_moneda): (String, String) = sqlx::query_as(
+            "SELECT nombre, moneda
+            FROM grupos
+            WHERE id = $1",
         )
-        .bind(&gasto.id)
         .bind(&gasto.grupo_id)
-        .bind(&gasto.autor_id)
-        .bind(&gasto.concepto)
-        .bind(gasto.monto)
-        .bind(fecha)
-        .bind(&gasto.pagador_id)
-        .bind(tipo_regla_a_texto(gasto.tipo_regla))
-        .bind(fecha_alta)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        let resultado_clave = sqlx::query(
+            "INSERT INTO claves_idempotencia (usuario_id, clave, huella, gasto_id)
+            VALUES ($1, $2, $3, $4)",
+        )
+        .bind(usuario_id)
+        .bind(clave_idempotencia)
+        .bind(huella)
+        .bind(&gasto.id)
+        .execute(&mut *tx)
+        .await;
+
+        if let Err(error) = resultado_clave {
+            // Dos solicitudes con la misma Idempotency-Key pueden llegar
+            // simultáneamente. La restricción UNIQUE garantiza que solo una
+            // transacción gane.
+            let es_conflicto_unico = error
+                .as_database_error()
+                .is_some_and(|error_bd| error_bd.is_unique_violation());
+
+            if !es_conflicto_unico {
+                return Err(ErrorRepositorioGastos::Interno.into());
+            }
+
+            // Esta transacción ya está abortada por Postgres.
+            // La revertimos antes de consultar el resultado ganador.
+            tx.rollback()
+                .await
+                .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+            let existente: Option<(String, String)> = sqlx::query_as(
+                "SELECT huella, gasto_id
+                    FROM claves_idempotencia
+                    WHERE usuario_id = $1
+                    AND clave = $2",
+            )
+            .bind(usuario_id)
+            .bind(clave_idempotencia)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+            let Some((huella_guardada, gasto_id)) = existente else {
+                return Err(ErrorRepositorioGastos::Interno.into());
+            };
+
+            if huella_guardada != huella {
+                return Err(ErrorRegistrarGastoIdempotente::ClaveConDatosDistintos);
+            }
+
+            let (gasto_existente, partes_existentes) = self
+                .buscar_por_id(&gasto_id)
+                .await?
+                .ok_or(ErrorRepositorioGastos::Interno)?;
+
+            return Ok(ResultadoRegistrarGasto::YaProcesado(
+                Box::new(gasto_existente),
+                partes_existentes,
+            ));
+        }
 
         for parte in partes {
             sqlx::query(
@@ -310,24 +362,21 @@ impl RepositorioGastos for RepositorioGastosPostgres {
             // Un evento por participante — a nadie más. Un miembro excluido
             // de esta división simplemente no aparece en `partes`.
             //
-            // PROVISIONAL: la forma exacta de `datos` la confirma Jose junto
-            // con `GastoDeGrupoAplicado` del lado de la app.
+            // Este es el evento remoto que descargará la aplicación.
             let datos_evento = serde_json::json!({
-                "gasto_id": gasto.id,
                 "grupo_id": gasto.grupo_id,
+                "grupo_nombre": grupo_nombre,
+                "gasto_id": gasto.id,
                 "concepto": gasto.concepto,
-                "monto_total": gasto.monto.to_string(),
                 "fecha": gasto.fecha,
-                "pagador_id": gasto.pagador_id,
-                "tipo_regla": tipo_regla_a_texto(gasto.tipo_regla),
+                "moneda": grupo_moneda,
                 "monto": parte.monto_final.to_string(),
-                "valor_indicado": parte.valor_indicado.map(|valor| valor.to_string()),
                 "con_residuo": parte.con_residuo,
             });
 
             sqlx::query(
                 "INSERT INTO registro_cambios (id, usuario_id, tipo, datos, gasto_id)
-                 VALUES ($1, $2, 'GastoDeGrupoAplicado', $3, $4)",
+                 VALUES ($1, $2, 'ParteDeGastoDeGrupo', $3, $4)",
             )
             .bind(Uuid::new_v4().to_string())
             .bind(&parte.usuario_id)
@@ -591,6 +640,34 @@ mod tests {
 
         assert_eq!(eventos_ana.0, 1);
         assert_eq!(eventos_beto.0, 1);
+        // El evento remoto debe tener el tipo y el payload que consume
+        // la sincronización de Entrega 7.
+        let (tipo, datos): (String, serde_json::Value) = sqlx::query_as(
+            "SELECT tipo, datos
+            FROM registro_cambios
+            WHERE usuario_id = 'ana'",
+        )
+        .fetch_one(&repositorio.pool)
+        .await
+        .expect("no se pudo consultar el evento");
+
+        assert_eq!(tipo, "ParteDeGastoDeGrupo");
+
+        assert_eq!(datos["grupo_id"], "g-1");
+
+        assert_eq!(datos["grupo_nombre"], "Grupo de prueba");
+
+        assert_eq!(datos["gasto_id"], "e-1");
+
+        assert_eq!(datos["concepto"], "Cena");
+
+        assert_eq!(datos["fecha"], "2026-11-11");
+
+        assert_eq!(datos["moneda"], "VES");
+
+        assert_eq!(datos["monto"], "50.00");
+
+        assert_eq!(datos["con_residuo"], false);
     }
 
     #[tokio::test]

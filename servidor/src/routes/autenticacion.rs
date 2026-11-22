@@ -126,7 +126,7 @@ mod tests {
         fakes::{
             EmisorTokensFalso, GeneradorIdsFalso, HasherContrasenasFalso, RelojFalso,
             RepositorioAmistadesFalso, RepositorioGastosFalso, RepositorioGruposFalso,
-            RepositorioMiembrosFalso, RepositorioUsuariosMemoria,
+            RepositorioMiembrosFalso, RepositorioRegistroCambiosFalso, RepositorioUsuariosMemoria,
         },
         puertos::EmisorTokens,
     };
@@ -146,6 +146,8 @@ mod tests {
             miembros: Arc::new(RepositorioMiembrosFalso::nuevo()),
 
             gastos: Arc::new(RepositorioGastosFalso::nuevo()),
+
+            cambios: Arc::new(RepositorioRegistroCambiosFalso::nuevo()),
 
             hasher: Arc::new(HasherContrasenasFalso::nuevo()),
 

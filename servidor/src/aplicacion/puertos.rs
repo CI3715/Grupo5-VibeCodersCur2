@@ -24,7 +24,6 @@ pub enum ErrorRepositorioUsuarios {
 /// Puerto de persistencia de usuarios.
 ///
 /// La aplicación solamente conoce este contrato.
-/// Seijas implementará posteriormente este trait con Postgres/sqlx.
 #[async_trait]
 pub trait RepositorioUsuarios: Send + Sync {
     /// Busca un usuario por su identificador.
@@ -450,7 +449,7 @@ pub struct Cambio {
     pub id: String,
     pub posicion: i64,
     pub tipo: String,
-    pub datos: String,
+    pub datos: serde_json::Value,
     pub creado_en: String,
 }
 
