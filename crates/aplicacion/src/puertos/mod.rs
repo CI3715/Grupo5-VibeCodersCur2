@@ -6,7 +6,7 @@ mod identificador_dispositivo;
 mod reloj;
 
 pub use almacen_eventos::{
-    AlmacenEventos, DatosEvento, EventoLibro, LoteDeCambios, PendienteDeAplicar,
+    AlmacenEventos, CuentaDeGrupo, DatosEvento, EventoLibro, LoteDeCambios, PendienteDeAplicar,
 };
 pub use almacen_sesion::{AlmacenSesion, SesionGuardada};
 pub use cliente_social::{

@@ -244,10 +244,12 @@ fn evento_gasto_de_grupo(id: &str, origen_id: &str) -> EventoLibro {
             origen_id: origen_id.to_string(),
             cuenta_id: "cuenta-1".to_string(),
             grupo_id: "g-1".to_string(),
+            grupo_nombre: "Viaje".to_string(),
             gasto_id: "gasto-1".to_string(),
             concepto: "Cena".to_string(),
-            monto: "-10.00".to_string(),
+            monto: "10.00".to_string(),
             fecha: "2026-11-16".to_string(),
+            con_residuo: false,
         }),
     }
 }
@@ -279,8 +281,9 @@ where
             llegada: "2026-11-16T12:00:00Z".to_string(),
         }],
         ids_pendientes_resueltos: vec![],
+        cuentas_por_grupo_actualizadas: vec![],
         nuevo_cursor: 7,
-        sincronizado_en: "2026-11-16T12:00:00Z".to_string(),
+        sincronizado_en: Some("2026-11-16T12:00:00Z".to_string()),
     };
 
     almacen
@@ -325,8 +328,9 @@ where
             eventos_nuevos: vec![evento_gasto_de_grupo("ev-2", "origen-2")],
             pendientes_nuevos: vec![],
             ids_pendientes_resueltos: vec!["origen-2".to_string()],
+            cuentas_por_grupo_actualizadas: vec![],
             nuevo_cursor: 7,
-            sincronizado_en: "2026-11-16T12:05:00Z".to_string(),
+            sincronizado_en: Some("2026-11-16T12:05:00Z".to_string()),
         })
         .expect("resolver el pendiente no debe fallar");
     assert!(

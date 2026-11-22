@@ -92,14 +92,16 @@ where
                     DatosEvento::MovimientoRegistrado(datos)
                         if datos.cuenta_id == cuenta.id().valor() =>
                     {
-                        Some(datos)
+                        Some(Movimiento::desde_evento(datos, &cuenta))
                     }
-
+                    DatosEvento::GastoDeGrupoAplicado(datos)
+                        if datos.cuenta_id == cuenta.id().valor() =>
+                    {
+                        Some(Movimiento::desde_gasto_de_grupo(datos, &cuenta))
+                    }
                     _ => None,
                 })
-                .map(|datos| {
-                    Movimiento::desde_evento(datos, &cuenta).map_err(ErrorListarCuentas::Movimiento)
-                })
+                .map(|resultado| resultado.map_err(ErrorListarCuentas::Movimiento))
                 .collect::<Result<Vec<_>, _>>()?;
 
             let ajustes: Vec<Ajuste> = eventos

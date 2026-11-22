@@ -230,6 +230,20 @@ where
                         }
                     }
 
+                    DatosEvento::GastoDeGrupoAplicado(datos)
+                        if datos.cuenta_id == cuenta.id().valor() =>
+                    {
+                        let fecha_movimiento = Fecha::desde_texto(&datos.fecha)
+                            .map_err(ErrorConsultarPatrimonio::Movimiento)?;
+
+                        if fecha_movimiento <= fecha_consulta {
+                            movimientos.push(
+                                Movimiento::desde_gasto_de_grupo(datos, &cuenta)
+                                    .map_err(ErrorConsultarPatrimonio::Movimiento)?,
+                            );
+                        }
+                    }
+
                     DatosEvento::MovimientoCorregido(datos)
                         if datos.cuenta_id == cuenta.id().valor() =>
                     {

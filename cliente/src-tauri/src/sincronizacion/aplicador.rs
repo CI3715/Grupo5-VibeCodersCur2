@@ -1,24 +1,11 @@
-//! Punto de entrega entre la sincronización y el caso de uso `AplicarCambios`
-//! de Jose.
-//!
-//! `sincronizar` no decide qué hacer con cada evento: le entrega cada lote a
-//! un [`AplicadorCambios`]. Hoy `AplicarCambios` todavía no existe, así que
-//! [`PuenteProvisional`] guarda cada parte nueva como pendiente, sin tocar
-//! ninguna cuenta. No se pierde nada y el cursor avanza en la misma
-//! transacción (`aplicar_lote_de_cambios`). Cuando el usuario elija cuenta,
-//! `ElegirCuentaDeGrupo` aplicará esos pendientes.
-//!
-//! PROVISIONAL, para Jose: cuando `AplicarCambios` esté listo, se implementa
-//! `AplicadorCambios` llamándolo (o se cambia este trait por su firma) y se
-//! cambia `PuenteProvisional` por esa implementación en
-//! `commands/sincronizacion.rs`. Lo que `sincronizar` espera de vuelta es
-//! [`ResumenLote`].
+//! Adapta el contrato HTTP de sincronización al caso de uso `AplicarCambios`.
 
-use std::collections::HashSet;
+use aplicacion::{
+    casos_uso::{AplicarCambios, CambioSincronizado},
+    puertos::{AlmacenEventos, GeneradorIds, IdentificadorDispositivo},
+};
 
-use aplicacion::puertos::{AlmacenEventos, LoteDeCambios, PendienteDeAplicar};
-
-use super::contrato::{LoteRemoto, TIPO_PARTE_DE_GASTO};
+use super::contrato::LoteRemoto;
 
 /// Cuántos eventos del lote terminaron en cada lado.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -48,56 +35,52 @@ pub trait AplicadorCambios {
         libro: &mut L,
         lote: &LoteRemoto,
         sincronizado_en: &str,
-    ) -> Result<ResumenLote, L::Error>;
+    ) -> Result<ResumenLote, String>
+    where
+        L::Error: std::fmt::Debug;
 }
 
-/// Ver la documentación del módulo.
-pub struct PuenteProvisional;
+pub struct AplicadorLibro<'a, G, D> {
+    pub generador_ids: &'a G,
+    pub dispositivo: &'a D,
+}
 
-impl AplicadorCambios for PuenteProvisional {
+impl<G, D> AplicadorCambios for AplicadorLibro<'_, G, D>
+where
+    G: GeneradorIds,
+    D: IdentificadorDispositivo,
+{
     fn aplicar<L: AlmacenEventos>(
         &self,
         libro: &mut L,
         lote: &LoteRemoto,
         sincronizado_en: &str,
-    ) -> Result<ResumenLote, L::Error> {
-        // Lo que ya está en el libro o en pendientes, por `origen_id`. El
-        // índice único de SQLite también lo impediría; revisar antes sirve
-        // para contar bien los ignorados.
-        let mut vistos: HashSet<String> = libro
-            .listar()?
-            .into_iter()
-            .filter_map(|e| e.datos.origen_id().map(str::to_string))
+    ) -> Result<ResumenLote, String>
+    where
+        L::Error: std::fmt::Debug,
+    {
+        let cambios: Vec<CambioSincronizado> = lote
+            .eventos
+            .iter()
+            .map(|cambio| CambioSincronizado {
+                id: cambio.id.clone(),
+                tipo: cambio.tipo.clone(),
+                datos: cambio.datos.clone(),
+            })
             .collect();
-        vistos.extend(libro.listar_pendientes()?.into_iter().map(|p| p.origen_id));
-
-        let mut resumen = ResumenLote::default();
-        let mut pendientes_nuevos = Vec::new();
-
-        for cambio in &lote.eventos {
-            let grupo_id = cambio.grupo_id();
-            let es_conocido = cambio.tipo == TIPO_PARTE_DE_GASTO && grupo_id.is_some();
-            if !es_conocido || !vistos.insert(cambio.id.clone()) {
-                resumen.ignorados += 1;
-                continue;
-            }
-            pendientes_nuevos.push(PendienteDeAplicar {
-                origen_id: cambio.id.clone(),
-                grupo_id: grupo_id.unwrap_or_default().to_string(),
-                datos: cambio.datos.to_string(),
-                llegada: sincronizado_en.to_string(),
-            });
-            resumen.pendientes += 1;
-        }
-
-        libro.aplicar_lote_de_cambios(LoteDeCambios {
-            eventos_nuevos: Vec::new(),
-            pendientes_nuevos,
-            ids_pendientes_resueltos: Vec::new(),
-            nuevo_cursor: lote.cursor,
-            sincronizado_en: sincronizado_en.to_string(),
-        })?;
-
-        Ok(resumen)
+        AplicarCambios::ejecutar(
+            libro,
+            &cambios,
+            lote.cursor,
+            sincronizado_en,
+            self.generador_ids,
+            self.dispositivo,
+        )
+        .map(|resumen| ResumenLote {
+            aplicados: resumen.aplicados,
+            pendientes: resumen.pendientes,
+            ignorados: resumen.ignorados,
+        })
+        .map_err(|error| format!("{error:?}"))
     }
 }

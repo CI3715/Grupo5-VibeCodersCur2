@@ -108,7 +108,7 @@ pub struct Sincronizador<'a, S, A, R, L, P> {
     pub reloj: &'a R,
     pub libro: &'a Mutex<L>,
     pub base: &'a BaseSincronizacion,
-    pub aplicador: &'a P,
+    pub aplicador: P,
 }
 
 impl<S, A, R, L, P> Sincronizador<'_, S, A, R, L, P>
@@ -250,7 +250,15 @@ where
             lote.cursor = lote.cursor.max(desde);
 
             let ahora = self.reloj.ahora();
-            let parcial = self.con_libro(|l| self.aplicador.aplicar(l, &lote, &ahora))?;
+            let mut libro = self
+                .libro
+                .lock()
+                .map_err(|_| Fallo::Interno("el libro quedó bloqueado".to_string()))?;
+            let parcial = self
+                .aplicador
+                .aplicar(&mut *libro, &lote, &ahora)
+                .map_err(Fallo::Interno)?;
+            drop(libro);
             resumen.sumar(parcial);
 
             if !lote.hay_mas {
@@ -309,16 +317,34 @@ mod tests {
     use std::future::{Future, ready};
 
     use aplicacion::fakes::{AlmacenSesionMemoria, RelojFalso};
-    use aplicacion::puertos::{SesionGuardada, UsuarioSocial};
+    use aplicacion::puertos::{
+        GeneradorIds, IdentificadorDispositivo, SesionGuardada, UsuarioSocial,
+    };
     use serde_json::json;
 
     use super::*;
-    use crate::sincronizacion::aplicador::PuenteProvisional;
+    use crate::sincronizacion::aplicador::AplicadorLibro;
     use crate::sincronizacion::base_sqlite::pruebas::ArchivoTemporal;
     use crate::sincronizacion::contrato::{CambioRemoto, LoteRemoto};
 
     const AHORA: &str = "2026-11-21T12:00:00Z";
     const VENCE: &str = "2026-11-21T13:00:00Z";
+
+    struct GeneradorTest;
+
+    impl GeneradorIds for GeneradorTest {
+        fn generar(&self) -> String {
+            "evento-test".to_string()
+        }
+    }
+
+    struct DispositivoTest;
+
+    impl IdentificadorDispositivo for DispositivoTest {
+        fn obtener(&self) -> String {
+            "dispositivo-test".to_string()
+        }
+    }
 
     /// Servidor de mentira con respuestas en fila: cada llamada toma la
     /// siguiente. Guarda todo lo que se le pidió.
@@ -458,6 +484,8 @@ mod tests {
         reloj: RelojFalso,
         libro: Mutex<Libro>,
         base: BaseSincronizacion,
+        generador: GeneradorTest,
+        dispositivo: DispositivoTest,
         // Al final: borra el archivo cuando ya se cerraron las conexiones.
         _archivo: ArchivoTemporal,
     }
@@ -477,6 +505,8 @@ mod tests {
                 reloj: RelojFalso::nuevo(AHORA),
                 libro: Mutex::new(libro),
                 base,
+                generador: GeneradorTest,
+                dispositivo: DispositivoTest,
                 _archivo: archivo,
             }
         }
@@ -489,7 +519,7 @@ mod tests {
             AlmacenSesionMemoria,
             RelojFalso,
             Libro,
-            PuenteProvisional,
+            AplicadorLibro<'_, GeneradorTest, DispositivoTest>,
         > {
             Sincronizador {
                 servidor: &self.servidor,
@@ -497,7 +527,10 @@ mod tests {
                 reloj: &self.reloj,
                 libro: &self.libro,
                 base: &self.base,
-                aplicador: &PuenteProvisional,
+                aplicador: AplicadorLibro {
+                    generador_ids: &self.generador,
+                    dispositivo: &self.dispositivo,
+                },
             }
         }
 

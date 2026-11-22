@@ -392,7 +392,7 @@ mod tests {
             .libro
             .aplicar_lote_de_cambios(LoteDeCambios {
                 nuevo_cursor: 42,
-                sincronizado_en: AHORA.to_string(),
+                sincronizado_en: Some(AHORA.to_string()),
                 ..LoteDeCambios::default()
             })
             .unwrap();
