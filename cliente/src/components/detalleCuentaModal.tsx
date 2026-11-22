@@ -112,16 +112,23 @@ export default function DetalleCuentaModal({
   const ajustesDe = (original: MovimientoDetalle) =>
     movimientos.filter((m) => m.es_ajuste && m.movimiento_original_id === original.id);
 
-  const corregir = (mov: MovimientoDetalle) => {
-    if (mov.tipo === 'ajuste') return;
-    onAbrirModalCorregir?.({
-      id: mov.id,
-      tipo: mov.tipo,
-      monto: montoVigente(mov, movimientos, moneda.decimales),
-      fecha: mov.fecha,
-      categoria: mov.categoria,
-    });
-  };
+  const corregir = (mov: any) => {
+     if (
+        mov.tipo === 'ajuste' ||
+        mov.es_gasto_grupo ||
+        mov.origen === 'gasto_grupo' ||
+        mov.tipo === 'gasto_grupo'
+     ) {
+        return;
+  }
+  onAbrirModalCorregir?.({
+    id: mov.id,
+    tipo: mov.tipo,
+    monto: montoVigente(mov, movimientos, moneda.decimales),
+    fecha: mov.fecha,
+    categoria: mov.categoria,
+  });
+};
 
   return (
     <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
@@ -202,8 +209,15 @@ export default function DetalleCuentaModal({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {movimientos.map((mov) => {
+                  {movimientos.map((mov: any) => {
                     const esGasto = mov.monto.trim().startsWith('-');
+                    const esGastoGrupo = Boolean(
+    			mov.es_gasto_grupo ||
+    			mov.origen === 'gasto_grupo' ||
+    			mov.tipo === 'gasto_grupo' ||
+    			mov.nota?.startsWith('Grupo ·') ||
+    			mov.categoria?.startsWith('Grupo ·')
+  		    );
                     const original = mov.es_ajuste ? buscar(mov.movimiento_original_id) : undefined;
                     const ajustes = mov.corregido ? ajustesDe(mov) : [];
 
@@ -221,6 +235,12 @@ export default function DetalleCuentaModal({
                         <div className="space-y-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-slate-900 text-sm">{mov.categoria}</span>
+                            
+                            {esGastoGrupo && (
+   			       <span className="bg-indigo-100 text-indigo-800 text-[10px] px-2 py-0.5 rounded-full font-semibold">
+      				  Gasto de grupo
+    			       </span>
+  			    )}
 
                             {mov.corregido && (
                               <span className="bg-slate-200 text-slate-700 text-[10px] px-2 py-0.5 rounded-full font-semibold">
@@ -259,7 +279,7 @@ export default function DetalleCuentaModal({
                           </span>
 
                           {/* Solo los movimientos originales se corrigen; nunca se editan ni se eliminan. */}
-                          {!mov.es_ajuste && onAbrirModalCorregir && (
+                          {!mov.es_ajuste && !esGastoGrupo && onAbrirModalCorregir && (
                             <button
                               onClick={() => corregir(mov)}
                               className="text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 px-2.5 py-1 rounded-lg transition cursor-pointer"
