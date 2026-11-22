@@ -265,8 +265,8 @@ impl RepositorioGastos for RepositorioGastosPostgres {
             ));
         }
 
-        let _fecha = fecha_del_gasto(&gasto.fecha)?;
-        let _fecha_alta: DateTime<Utc> = gasto
+        let fecha = fecha_del_gasto(&gasto.fecha)?;
+        let fecha_alta: DateTime<Utc> = gasto
             .fecha_alta
             .parse()
             .map_err(|_| ErrorRepositorioGastos::Interno)?;
@@ -280,6 +280,27 @@ impl RepositorioGastos for RepositorioGastosPostgres {
         )
         .bind(&gasto.grupo_id)
         .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        // El gasto va primero: `claves_idempotencia.gasto_id` apunta a
+        // `gastos_grupo`. Si la clave choca con otra solicitud, el rollback
+        // deshace también este INSERT.
+        sqlx::query(
+            "INSERT INTO gastos_grupo
+                (id, grupo_id, autor_id, concepto, monto, fecha, pagador_id, tipo_regla, fecha_alta)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(&gasto.id)
+        .bind(&gasto.grupo_id)
+        .bind(&gasto.autor_id)
+        .bind(&gasto.concepto)
+        .bind(gasto.monto)
+        .bind(fecha)
+        .bind(&gasto.pagador_id)
+        .bind(tipo_regla_a_texto(gasto.tipo_regla))
+        .bind(fecha_alta)
+        .execute(&mut *tx)
         .await
         .map_err(|_| ErrorRepositorioGastos::Interno)?;
 
@@ -385,18 +406,6 @@ impl RepositorioGastos for RepositorioGastosPostgres {
             .await
             .map_err(|_| ErrorRepositorioGastos::Interno)?;
         }
-
-        sqlx::query(
-            "INSERT INTO claves_idempotencia (usuario_id, clave, huella, gasto_id)
-             VALUES ($1, $2, $3, $4)",
-        )
-        .bind(usuario_id)
-        .bind(clave_idempotencia)
-        .bind(huella)
-        .bind(&gasto.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|_| ErrorRepositorioGastos::Interno)?;
 
         tx.commit()
             .await
