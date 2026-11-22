@@ -37,3 +37,6 @@ infraestructura = { path = "../../crates/infraestructura" }
 # servidor, así los números nunca pueden diferir.
 division = { path = "../../crates/division" }
 rust_decimal.workspace = true
+# Tablas de sincronización (cola_gastos, estado_sincronizacion) que no tienen
+# puerto en `aplicacion`. Misma versión que `infraestructura`: un solo SQLite.
+rusqlite = { version = "0.32", features = ["bundled"] }
