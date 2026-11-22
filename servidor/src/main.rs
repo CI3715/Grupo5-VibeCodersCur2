@@ -70,6 +70,10 @@ async fn main() {
         gastos: Arc::new(repositorio_gastos),
     });
 
+    // Registro de peticiones en la terminal, sin contrasenas ni tokens
+    let app =
+        routes::con_registro_de_peticiones(app, Arc::new(|linea| println!("[petición] {linea}")));
+
     // Obtiene la dirección del servidor desde la variable de entorno SERVER_ADDR.
     // Si no existe, utiliza 127.0.0.1:8000 como valor por defecto.
     let direction = env::var("SERVER_ADDR").unwrap_or_else(|_| "127.0.0.1:8000".to_string());

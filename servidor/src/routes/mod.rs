@@ -15,8 +15,11 @@ mod autenticacion;
 mod error;
 mod grupos;
 mod ping;
+mod registro_peticiones;
 mod sesiones;
 mod usuarios;
+
+pub use registro_peticiones::{DestinoRegistro, con_registro_de_peticiones};
 
 use amistades::{
     buscar_usuario, eliminar_amistad, invitar_amistad, listar_amistades,
