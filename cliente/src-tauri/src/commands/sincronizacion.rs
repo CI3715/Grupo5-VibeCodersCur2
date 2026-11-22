@@ -6,14 +6,19 @@
 //!   `{ sin_conexion: true }`, `{ sin_sesion: true }` o `{ mensaje }`.
 //! - `estado_sincronizacion()` → `{ ultima_sincronizacion, pendientes, en_cola }`.
 //! - `listar_pendientes()` → partes de gasto que esperan cuenta.
+//! - `elegir_cuenta_grupo(...)` → registra la cuenta local y aplica pendientes.
+//! - `obtener_cuenta_grupo(...)` → devuelve la cuenta local elegida, si existe.
 //! - `listar_cola()` → gastos "pendiente de envío" y rechazados con su motivo.
 //! - `reiniciar_cursor()` → solo para la demo.
 //! - `registrar_gasto_grupo(...)`: los mismos argumentos que en la Entrega 6,
 //!   ahora con cola e `Idempotency-Key` (ver [`manejar_registrar_gasto`]).
 //!
-//! `elegir_cuenta_grupo` es de Jose (`ElegirCuentaDeGrupo`), no está aquí.
-
-use aplicacion::puertos::GeneradorIds;
+use aplicacion::{
+    casos_uso::{
+        ElegirCuentaDeGrupo, ErrorElegirCuentaGrupo, ErrorObtenerCuentaGrupo, ObtenerCuentaDeGrupo,
+    },
+    puertos::{GeneradorIds, Reloj},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::ipc::Invoke;
@@ -43,6 +48,12 @@ pub struct ResultadoSincronizacionDto {
     pub rechazados: u32,
 }
 
+#[derive(Debug, Serialize, PartialEq)]
+pub struct CuentaGrupoElegidaDto {
+    pub cuenta_id: String,
+    pub aplicados: u32,
+}
+
 impl From<ResultadoSincronizacion> for ResultadoSincronizacionDto {
     fn from(r: ResultadoSincronizacion) -> Self {
         Self {
@@ -56,6 +67,52 @@ impl From<ResultadoSincronizacion> for ResultadoSincronizacionDto {
     }
 }
 
+/// Guarda la cuenta elegida localmente y aplica los gastos pendientes de ese grupo.
+#[tauri::command(rename_all = "snake_case")]
+pub fn elegir_cuenta_grupo(
+    servicios: State<'_, Servicios>,
+    grupo_id: String,
+    moneda_grupo: String,
+    cuenta_id: String,
+) -> Result<CuentaGrupoElegidaDto, ErrorSincronizacionDto> {
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|_| local("libro bloqueado"))?;
+    let ahora = servicios.reloj.ahora();
+    let resultado = ElegirCuentaDeGrupo::ejecutar(
+        &mut *almacen,
+        &grupo_id,
+        &moneda_grupo,
+        &cuenta_id,
+        &ahora,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .map_err(error_elegir_cuenta)?;
+    Ok(CuentaGrupoElegidaDto {
+        cuenta_id: resultado.cuenta_id,
+        aplicados: resultado.aplicados,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn obtener_cuenta_grupo(
+    servicios: State<'_, Servicios>,
+    grupo_id: String,
+) -> Result<Option<String>, ErrorSincronizacionDto> {
+    let almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|_| local("libro bloqueado"))?;
+    ObtenerCuentaDeGrupo::ejecutar(&*almacen, &grupo_id).map_err(|error| match error {
+        ErrorObtenerCuentaGrupo::GrupoInvalido => ErrorSincronizacionDto::Mensaje {
+            mensaje: "El grupo es obligatorio.".to_string(),
+        },
+        ErrorObtenerCuentaGrupo::Almacen(error) => local(error),
+    })
+}
+
 /// `{ sesion_vencida: true }`, `{ sin_conexion: true }`,
 /// `{ sin_sesion: true }` o `{ mensaje }`.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -65,6 +122,32 @@ pub enum ErrorSincronizacionDto {
     SinConexion { sin_conexion: bool },
     SinSesion { sin_sesion: bool },
     Mensaje { mensaje: String },
+}
+
+fn error_elegir_cuenta<E: std::fmt::Debug>(
+    error: ErrorElegirCuentaGrupo<E>,
+) -> ErrorSincronizacionDto {
+    let mensaje = match error {
+        ErrorElegirCuentaGrupo::GrupoInvalido => "El grupo es obligatorio.",
+        ErrorElegirCuentaGrupo::MonedaGrupoInvalida => "La moneda del grupo no es válida.",
+        ErrorElegirCuentaGrupo::CuentaNoExiste => "La cuenta no existe o no está activa.",
+        ErrorElegirCuentaGrupo::MonedaIncompatible => {
+            "La cuenta debe tener la misma moneda del grupo."
+        }
+        ErrorElegirCuentaGrupo::PendienteInvalido => {
+            "No se pudo interpretar un gasto pendiente de este grupo."
+        }
+        ErrorElegirCuentaGrupo::MonedaPendienteIncompatible => {
+            "Un gasto pendiente tiene una moneda distinta a la de la cuenta."
+        }
+        ErrorElegirCuentaGrupo::Cuenta(error) => return local(error),
+        ErrorElegirCuentaGrupo::Movimiento(error) => return local(error),
+        ErrorElegirCuentaGrupo::Monto(error) => return local(error),
+        ErrorElegirCuentaGrupo::Almacen(error) => return local(error),
+    };
+    ErrorSincronizacionDto::Mensaje {
+        mensaje: mensaje.to_string(),
+    }
 }
 
 impl From<Fallo> for ErrorSincronizacionDto {

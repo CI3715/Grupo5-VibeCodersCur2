@@ -318,7 +318,7 @@ export default function GruposPage() {
     const idGrupo = detalleGrupo.grupo.id;
     setGuardandoCuentaGrupo(true);
     try {
-      await elegirCuentaDeGrupo(idGrupo, cuentaId);
+      await elegirCuentaDeGrupo(idGrupo, cuentaId, detalleGrupo.grupo.moneda);
       setCuentaGrupoActual(cuentaId);
       await cargarDatosEntrega7(idGrupo);
       await cargarDetalle(idGrupo);

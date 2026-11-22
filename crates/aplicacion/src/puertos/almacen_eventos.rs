@@ -22,7 +22,7 @@ pub enum DatosEvento {
     MonedaBaseCambiada(MonedaBaseCambiada),
     MonedaCreada(MonedaCreada),
 
-    /// Entrega 7 — PROVISIONAL (ver `dominio::libro::GastoDeGrupoAplicado`).
+    /// Una parte de gasto de grupo ya aplicada localmente.
     GastoDeGrupoAplicado(GastoDeGrupoAplicado),
 }
 
@@ -86,9 +86,6 @@ pub struct EventoLibro {
     pub datos: DatosEvento,
 }
 
-/// Entrega 7 — PROVISIONAL: Jose debe confirmar o ajustar esta firma (es
-/// quien define `AplicarCambios`).
-///
 /// Una parte de un gasto de grupo que todavía no se pudo convertir en
 /// [`EventoLibro`] porque su grupo no tiene cuenta elegida (ver
 /// `cuenta_por_grupo`). No se pierde: queda aquí hasta que
@@ -104,8 +101,6 @@ pub struct PendienteDeAplicar {
     pub llegada: String,
 }
 
-/// Entrega 7 — PROVISIONAL: ver [`PendienteDeAplicar`].
-///
 /// Agrupa todo lo que [`AlmacenEventos::aplicar_lote_de_cambios`] debe
 /// dejar guardado (o nada, si algo falla) en una sola operación atómica.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -118,10 +113,20 @@ pub struct LoteDeCambios {
     /// a `eventos_nuevos`, o porque el usuario eligió cuenta): se borran
     /// de "pendientes".
     pub ids_pendientes_resueltos: Vec<String>,
+    /// Elecciones locales de cuenta que se guardan en la misma transacción.
+    pub cuentas_por_grupo_actualizadas: Vec<CuentaDeGrupo>,
     /// Cursor de `GET /cambios` después de este lote.
     pub nuevo_cursor: i64,
     /// Momento de esta sincronización exitosa.
-    pub sincronizado_en: String,
+    /// Si es `None`, conserva la fecha de la última sincronización.
+    pub sincronizado_en: Option<String>,
+}
+
+/// Cuenta personal elegida para aplicar partes de un grupo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CuentaDeGrupo {
+    pub grupo_id: String,
+    pub cuenta_id: String,
 }
 
 /// Puerto utilizado por la capa de aplicación para
@@ -142,8 +147,6 @@ pub trait AlmacenEventos {
     /// de uso puedan reconstruir el estado actual.
     fn listar(&self) -> Result<Vec<EventoLibro>, Self::Error>;
 
-    /// Entrega 7 — PROVISIONAL: ver [`LoteDeCambios`].
-    ///
     /// Aplica todo el lote en una sola operación atómica: si algo falla,
     /// no se guarda ningún evento ni pendiente de este lote, y el cursor
     /// no avanza. Insertar un evento o un pendiente cuyo `origen_id` ya se
@@ -156,4 +159,7 @@ pub trait AlmacenEventos {
 
     /// Pendientes de aplicar, en el orden en que llegaron.
     fn listar_pendientes(&self) -> Result<Vec<PendienteDeAplicar>, Self::Error>;
+
+    /// Cuenta personal elegida para el grupo, si existe.
+    fn cuenta_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error>;
 }

@@ -25,7 +25,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use aplicacion::puertos::CuentaDeGrupo;
 use thiserror::Error;
 
 const NOMBRE_ARCHIVO_BD: &str = "cuentas-claras.db";
@@ -283,6 +285,18 @@ impl AlmacenEventosSqlite {
             .map_err(ErrorAlmacen::Lectura)
     }
 
+    /// Cuenta personal elegida para aplicar partes del grupo.
+    pub fn cuenta_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, ErrorAlmacen> {
+        self.conexion
+            .query_row(
+                "SELECT cuenta_id FROM cuenta_por_grupo WHERE grupo_id = ?1",
+                params![grupo_id],
+                |fila| fila.get(0),
+            )
+            .optional()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
     /// Entrega 7 — aplica un lote de cambios de grupo en una sola
     /// transacción: inserta los eventos nuevos (idempotente por `id`,
     /// igual que [`Self::insertar`] — INV-13), guarda los pendientes
@@ -295,8 +309,9 @@ impl AlmacenEventosSqlite {
         eventos: &[EventoAlmacenado],
         pendientes_nuevos: &[PendienteAlmacenada],
         ids_pendientes_resueltos: &[String],
+        cuentas_por_grupo_actualizadas: &[CuentaDeGrupo],
         nuevo_cursor: i64,
-        sincronizado_en: &str,
+        sincronizado_en: Option<&str>,
     ) -> Result<(), ErrorAlmacen> {
         let tx = self
             .conexion
@@ -343,8 +358,20 @@ impl AlmacenEventosSqlite {
             .map_err(ErrorAlmacen::Insercion)?;
         }
 
+        for cuenta in cuentas_por_grupo_actualizadas {
+            tx.execute(
+                "INSERT INTO cuenta_por_grupo (grupo_id, cuenta_id)
+                 VALUES (?1, ?2)
+                 ON CONFLICT(grupo_id) DO UPDATE SET cuenta_id = excluded.cuenta_id",
+                params![cuenta.grupo_id, cuenta.cuenta_id],
+            )
+            .map_err(ErrorAlmacen::Insercion)?;
+        }
+
         tx.execute(
-            "UPDATE estado_sincronizacion SET cursor = ?1, ultima_sincronizacion = ?2 WHERE id = 1",
+            "UPDATE estado_sincronizacion
+             SET cursor = ?1, ultima_sincronizacion = COALESCE(?2, ultima_sincronizacion)
+             WHERE id = 1",
             params![nuevo_cursor, sincronizado_en],
         )
         .map_err(ErrorAlmacen::Insercion)?;
@@ -815,8 +842,9 @@ mod tests {
                 &[evento_de_prueba("ev-1", "GastoDeGrupoAplicado")],
                 &[pendiente_de_prueba("origen-2", "g-1")],
                 &[],
+                &[],
                 5,
-                "2026-11-16T12:00:00Z",
+                Some("2026-11-16T12:00:00Z"),
             )
             .expect("no se pudo aplicar el lote");
 
@@ -840,7 +868,14 @@ mod tests {
 
         for _ in 0..2 {
             almacen
-                .aplicar_lote(&eventos, &pendientes, &[], 5, "2026-11-16T12:00:00Z")
+                .aplicar_lote(
+                    &eventos,
+                    &pendientes,
+                    &[],
+                    &[],
+                    5,
+                    Some("2026-11-16T12:00:00Z"),
+                )
                 .expect("no se pudo aplicar el lote");
         }
 
@@ -864,8 +899,9 @@ mod tests {
                 &[],
                 &[pendiente_de_prueba("origen-1", "g-1")],
                 &[],
+                &[],
                 1,
-                "2026-11-16T12:00:00Z",
+                Some("2026-11-16T12:00:00Z"),
             )
             .expect("no se pudo aplicar el primer lote");
 
@@ -875,8 +911,9 @@ mod tests {
                 &[evento_de_prueba("ev-1", "GastoDeGrupoAplicado")],
                 &[],
                 &["origen-1".to_string()],
+                &[],
                 1,
-                "2026-11-16T12:05:00Z",
+                Some("2026-11-16T12:05:00Z"),
             )
             .expect("no se pudo aplicar el segundo lote");
 
@@ -890,13 +927,47 @@ mod tests {
     }
 
     #[test]
+    fn guarda_la_cuenta_elegida_por_grupo() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+        almacen
+            .aplicar_lote(
+                &[],
+                &[],
+                &[],
+                &[CuentaDeGrupo {
+                    grupo_id: "grupo-1".to_string(),
+                    cuenta_id: "cuenta-1".to_string(),
+                }],
+                0,
+                None,
+            )
+            .expect("no se pudo guardar la cuenta del grupo");
+
+        assert_eq!(
+            almacen
+                .cuenta_de_grupo("grupo-1")
+                .expect("no se pudo leer la cuenta"),
+            Some("cuenta-1".to_string())
+        );
+        let sincronizado_en: Option<String> = almacen
+            .conexion
+            .query_row(
+                "SELECT ultima_sincronizacion FROM estado_sincronizacion WHERE id = 1",
+                [],
+                |fila| fila.get(0),
+            )
+            .expect("no se pudo leer la última sincronización");
+        assert_eq!(sincronizado_en, None);
+    }
+
+    #[test]
     fn reiniciar_el_cursor_y_reaplicar_el_mismo_lote_no_duplica() {
         let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
 
         let eventos = [evento_de_prueba("ev-1", "GastoDeGrupoAplicado")];
 
         almacen
-            .aplicar_lote(&eventos, &[], &[], 5, "2026-11-16T12:00:00Z")
+            .aplicar_lote(&eventos, &[], &[], &[], 5, Some("2026-11-16T12:00:00Z"))
             .expect("no se pudo aplicar el lote");
 
         // "reiniciar_cursor" (comando de Angel): solo afecta el cursor, los
@@ -913,7 +984,7 @@ mod tests {
         // Reaplicar el mismo lote (mismo `id` de evento) no debe duplicar
         // nada, gracias a INSERT OR IGNORE (INV-13).
         almacen
-            .aplicar_lote(&eventos, &[], &[], 5, "2026-11-16T12:10:00Z")
+            .aplicar_lote(&eventos, &[], &[], &[], 5, Some("2026-11-16T12:10:00Z"))
             .expect("no se pudo reaplicar el lote");
 
         assert_eq!(almacen.listar().expect("no se pudo listar").len(), 1);
@@ -924,25 +995,47 @@ mod tests {
     fn si_falla_a_mitad_del_lote_no_queda_nada_a_medias() {
         let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
 
-        // Forzamos que el último paso del lote (actualizar
-        // estado_sincronizacion) falle, para comprobar que los eventos y
-        // pendientes de la misma llamada tampoco quedan guardados: todo
-        // pasa por la misma transacción.
+        // La elección de cuenta falla después de insertar eventos,
+        // guardar pendientes y resolver un pendiente. La transacción debe
+        // revertir también todo lo que ya se había escrito.
         almacen
             .conexion
-            .execute("DROP TABLE estado_sincronizacion", [])
+            .execute_batch(
+                "CREATE TRIGGER fallo_al_guardar_cuenta
+                 BEFORE INSERT ON cuenta_por_grupo
+                 BEGIN
+                     SELECT RAISE(ABORT, 'falla de prueba');
+                 END;",
+            )
             .expect("no se pudo preparar la falla");
 
         let resultado = almacen.aplicar_lote(
             &[evento_de_prueba("ev-1", "GastoDeGrupoAplicado")],
             &[pendiente_de_prueba("origen-1", "g-1")],
             &[],
+            &[CuentaDeGrupo {
+                grupo_id: "g-1".to_string(),
+                cuenta_id: "c-1".to_string(),
+            }],
             5,
-            "2026-11-16T12:00:00Z",
+            Some("2026-11-16T12:00:00Z"),
         );
 
         assert!(resultado.is_err());
         assert_eq!(almacen.listar().expect("no se pudo listar").len(), 0);
+        assert!(
+            almacen
+                .listar_pendientes()
+                .expect("no se pudo listar pendientes")
+                .is_empty()
+        );
+        assert_eq!(almacen.cursor().expect("no se pudo leer el cursor"), 0);
+        assert_eq!(
+            almacen
+                .cuenta_de_grupo("g-1")
+                .expect("no se pudo leer la cuenta"),
+            None
+        );
     }
 
     /// Simula abrir una base de la Entrega 6 (esquema versión 2, con

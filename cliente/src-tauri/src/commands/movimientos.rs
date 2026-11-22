@@ -272,6 +272,9 @@ fn corregir(
             ErrorCorregirMovimiento::MovimientoNoExiste { .. } => {
                 "Este movimiento no existe o es un ajuste, que no se puede corregir.".to_string()
             }
+            ErrorCorregirMovimiento::MovimientoDeGrupo { .. } => {
+                "Los gastos de grupo no se pueden corregir desde aquí.".to_string()
+            }
             ErrorCorregirMovimiento::CuentaNoExiste { .. } => {
                 "La cuenta de este movimiento ya no existe.".to_string()
             }

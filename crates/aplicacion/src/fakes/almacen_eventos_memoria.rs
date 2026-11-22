@@ -1,4 +1,4 @@
-use std::convert::Infallible;
+use std::{collections::HashMap, convert::Infallible};
 
 use crate::puertos::{AlmacenEventos, EventoLibro, LoteDeCambios, PendienteDeAplicar};
 
@@ -10,6 +10,7 @@ use crate::puertos::{AlmacenEventos, EventoLibro, LoteDeCambios, PendienteDeApli
 pub struct AlmacenEventosMemoria {
     eventos: Vec<EventoLibro>,
     pendientes: Vec<PendienteDeAplicar>,
+    cuentas_por_grupo: HashMap<String, String>,
     cursor: i64,
 }
 
@@ -61,6 +62,11 @@ impl AlmacenEventos for AlmacenEventosMemoria {
             }
         }
 
+        for cuenta in lote.cuentas_por_grupo_actualizadas {
+            self.cuentas_por_grupo
+                .insert(cuenta.grupo_id, cuenta.cuenta_id);
+        }
+
         self.pendientes
             .retain(|pendiente| !lote.ids_pendientes_resueltos.contains(&pendiente.origen_id));
 
@@ -75,6 +81,10 @@ impl AlmacenEventos for AlmacenEventosMemoria {
 
     fn listar_pendientes(&self) -> Result<Vec<PendienteDeAplicar>, Self::Error> {
         Ok(self.pendientes.clone())
+    }
+
+    fn cuenta_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error> {
+        Ok(self.cuentas_por_grupo.get(grupo_id).cloned())
     }
 }
 

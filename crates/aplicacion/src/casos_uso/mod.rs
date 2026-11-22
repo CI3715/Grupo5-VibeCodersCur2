@@ -1,4 +1,5 @@
 mod cambiar_moneda_base;
+mod cambios_grupo;
 mod categorias;
 mod consultar_patrimonio;
 mod corregir_movimiento;
@@ -20,6 +21,12 @@ mod sesion;
 pub use categorias::categorias_de_fabrica;
 
 pub use crear_cuenta::{CrearCuenta, ErrorCrearCuenta, SolicitudCrearCuenta};
+
+pub use cambios_grupo::{
+    AplicarCambios, CambioSincronizado, ElegirCuentaDeGrupo, ErrorAplicarCambios,
+    ErrorElegirCuentaGrupo, ErrorObtenerCuentaGrupo, ObtenerCuentaDeGrupo,
+    ResultadoElegirCuentaGrupo, ResumenCambios,
+};
 
 pub use listar_cuentas::{
     CuentaListada, ErrorListarCuentas, ListarCuentas, ResultadoListarCuentas, SubtotalMoneda,

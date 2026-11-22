@@ -53,6 +53,8 @@ pub fn run() {
         commands::sincronizacion::sincronizar,
         commands::sincronizacion::estado_sincronizacion,
         commands::sincronizacion::listar_pendientes,
+        commands::sincronizacion::elegir_cuenta_grupo,
+        commands::sincronizacion::obtener_cuenta_grupo,
         commands::sincronizacion::listar_cola,
         commands::sincronizacion::reiniciar_cursor,
     ]);

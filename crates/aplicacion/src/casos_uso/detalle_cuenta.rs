@@ -101,14 +101,14 @@ where
             .iter()
             .filter_map(|evento| match &evento.datos {
                 DatosEvento::MovimientoRegistrado(datos) if datos.cuenta_id == cuenta_id => {
-                    Some(datos)
+                    Some(Movimiento::desde_evento(datos, &cuenta))
                 }
-
+                DatosEvento::GastoDeGrupoAplicado(datos) if datos.cuenta_id == cuenta_id => {
+                    Some(Movimiento::desde_gasto_de_grupo(datos, &cuenta))
+                }
                 _ => None,
             })
-            .map(|datos| {
-                Movimiento::desde_evento(datos, &cuenta).map_err(ErrorDetalleCuenta::Movimiento)
-            })
+            .map(|resultado| resultado.map_err(ErrorDetalleCuenta::Movimiento))
             .collect::<Result<Vec<_>, _>>()?;
 
         // Reconstruye todos los ajustes de esta cuenta.
@@ -200,6 +200,26 @@ where
                             corregido: false,
                             es_ajuste: true,
                             movimiento_original_id: Some(ajuste.original_id().valor().to_string()),
+                        },
+                    ));
+                }
+
+                DatosEvento::GastoDeGrupoAplicado(datos) if datos.cuenta_id == cuenta_id => {
+                    let movimiento = Movimiento::desde_gasto_de_grupo(datos, &cuenta)
+                        .map_err(ErrorDetalleCuenta::Movimiento)?;
+                    detalle.push((
+                        datos.fecha.clone(),
+                        evento.momento.clone(),
+                        MovimientoDetalle {
+                            id: movimiento.id().valor().to_string(),
+                            fecha: movimiento.fecha().to_string(),
+                            tipo: "gasto".to_string(),
+                            categoria: format!("{} · {}", datos.grupo_nombre, datos.concepto),
+                            nota: None,
+                            monto: monto_movimiento(&movimiento),
+                            corregido: false,
+                            es_ajuste: false,
+                            movimiento_original_id: None,
                         },
                     ));
                 }

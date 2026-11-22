@@ -9,7 +9,7 @@
 //! - [`contrato`]: forma de `GET /cambios`.
 //! - [`servidor`]: las dos llamadas HTTP, con `Idempotency-Key`.
 //! - [`base_sqlite`]: tablas `cola_gastos` y `estado_sincronizacion`.
-//! - [`aplicador`]: punto de entrega a `AplicarCambios` (Jose).
+//! - [`aplicador`]: adapta la respuesta HTTP al caso de uso `AplicarCambios`.
 //! - [`orquestador`]: el bucle de `GET /cambios` y el envío de la cola.
 //!
 //! Este archivo arma las piezas reales y los disparadores automáticos.
@@ -34,7 +34,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::adaptadores::AlmacenSesionKeyring;
 use crate::commands::sincronizacion::{ErrorSincronizacionDto, ResultadoSincronizacionDto};
 use crate::composicion::{Servicios, ServiciosSesion};
-use aplicador::PuenteProvisional;
+use aplicador::AplicadorLibro;
 use base_sqlite::BaseSincronizacion;
 use orquestador::{Fallo, ResultadoSincronizacion, Sincronizador};
 use servidor::ServidorSincronizacionHttp;
@@ -92,7 +92,11 @@ pub type SincronizadorApp<'a> = Sincronizador<
     AlmacenSesionKeyring,
     RelojSistema,
     AlmacenEventosSqlite,
-    PuenteProvisional,
+    AplicadorLibro<
+        'a,
+        infraestructura::GeneradorIdsUuid,
+        infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo,
+    >,
 >;
 
 /// Arma el sincronizador con las piezas reales de la app.
@@ -107,8 +111,10 @@ pub fn sincronizador<'a>(
         reloj: &sesion.reloj,
         libro: &servicios.almacen,
         base: &sincronizacion.base,
-        // PROVISIONAL: cambiar por AplicarCambios de Jose (ver aplicador.rs).
-        aplicador: &PuenteProvisional,
+        aplicador: AplicadorLibro {
+            generador_ids: &servicios.generador_ids,
+            dispositivo: &servicios.dispositivo,
+        },
     }
 }
 

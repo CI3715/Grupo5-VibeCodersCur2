@@ -171,15 +171,16 @@ where
                 DatosEvento::MovimientoRegistrado(datos)
                     if datos.cuenta_id == solicitud.cuenta_id =>
                 {
-                    Some(datos)
+                    Some(Movimiento::desde_evento(datos, &cuenta))
                 }
-
+                DatosEvento::GastoDeGrupoAplicado(datos)
+                    if datos.cuenta_id == solicitud.cuenta_id =>
+                {
+                    Some(Movimiento::desde_gasto_de_grupo(datos, &cuenta))
+                }
                 _ => None,
             })
-            .map(|datos| {
-                Movimiento::desde_evento(datos, &cuenta)
-                    .map_err(ErrorRegistrarMovimiento::Movimiento)
-            })
+            .map(|resultado| resultado.map_err(ErrorRegistrarMovimiento::Movimiento))
             .collect::<Result<Vec<_>, _>>()?;
         movimientos.push(movimiento.clone());
 
