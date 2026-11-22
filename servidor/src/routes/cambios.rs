@@ -28,7 +28,6 @@ pub struct RespuestaEventoCambio {
     pub posicion: i64,
     pub tipo: String,
     pub datos: serde_json::Value,
-    pub creado_en: String,
 }
 
 /// Respuesta paginada de GET /cambios.
@@ -69,7 +68,6 @@ pub async fn obtener_cambios(
                 posicion: evento.posicion,
                 tipo: evento.tipo,
                 datos: evento.datos,
-                creado_en: evento.creado_en,
             })
             .collect(),
 
@@ -232,5 +230,50 @@ mod tests {
         let respuesta = error.into_response();
 
         assert_eq!(respuesta.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn respuesta_cambios_respeta_contrato_http() {
+        let respuesta = RespuestaCambios {
+            eventos: vec![RespuestaEventoCambio {
+                id: "evento-1".to_string(),
+                posicion: 1,
+                tipo: "ParteDeGastoDeGrupo".to_string(),
+
+                datos: serde_json::json!({
+                    "grupo_id": "grupo-1",
+                    "grupo_nombre": "Viaje",
+                    "gasto_id": "gasto-1",
+                    "concepto": "Hotel",
+                    "fecha": "2026-11-22",
+                    "moneda": "USD",
+                    "monto": "50.00",
+                    "con_residuo": false
+                }),
+            }],
+
+            cursor: 1,
+            hay_mas: false,
+        };
+
+        let json = serde_json::to_value(respuesta).unwrap();
+
+        assert_eq!(json["cursor"], 1);
+
+        assert_eq!(json["hay_mas"], false);
+
+        assert_eq!(json["eventos"][0]["id"], "evento-1");
+
+        assert_eq!(json["eventos"][0]["posicion"], 1);
+
+        assert_eq!(json["eventos"][0]["tipo"], "ParteDeGastoDeGrupo");
+
+        assert_eq!(json["eventos"][0]["datos"]["grupo_id"], "grupo-1");
+
+        assert_eq!(json["eventos"][0]["datos"]["gasto_id"], "gasto-1");
+
+        // Este campo no pertenece al contrato
+        // público de GET /cambios.
+        assert!(json["eventos"][0].get("creado_en").is_none());
     }
 }
