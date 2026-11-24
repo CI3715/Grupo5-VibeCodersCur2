@@ -27,11 +27,13 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use aplicacion::puertos::CuentaDeGrupo;
+use aplicacion::puertos::{
+    CuentaDeGrupo, DestinoLibro, EventoRechazado, InformeImportacion, TipoDestinoLibro,
+};
 use thiserror::Error;
 
 const NOMBRE_ARCHIVO_BD: &str = "cuentas-claras.db";
-const VERSION_ESQUEMA: i64 = 3;
+const VERSION_ESQUEMA: i64 = 4;
 
 const ESQUEMA_V1_SQL: &str = "
     CREATE TABLE IF NOT EXISTS eventos (
@@ -140,6 +142,7 @@ impl AlmacenEventosSqlite {
 
         migrar_a_v2(&conexion)?;
         migrar_a_v3(&conexion)?;
+        migrar_a_v4(&conexion)?;
 
         Ok(Self { conexion })
     }
@@ -168,14 +171,20 @@ impl AlmacenEventosSqlite {
         Ok(filas_afectadas > 0)
     }
 
-    /// Lista todos los eventos en el orden en que se insertaron.
+    /// Lista todos los eventos en orden determinista: momento de registro,
+    /// luego dispositivo de origen, luego id (Entrega 8). `secuencia` (el
+    /// orden de inserción local) ya no sirve como orden de lectura: cada
+    /// dispositivo tiene su propia numeración, así que dos dispositivos con
+    /// los mismos eventos deben obtener siempre el mismo orden sin importar
+    /// cómo ni cuándo los recibieron. El índice `idx_eventos_orden`
+    /// (ver `migrar_a_v4`) existe para que este `ORDER BY` sea rápido.
     pub fn listar(&self) -> Result<Vec<EventoAlmacenado>, ErrorAlmacen> {
         let mut consulta = self
             .conexion
             .prepare(
                 "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
                  FROM eventos
-                 ORDER BY secuencia ASC",
+                 ORDER BY registrado_en ASC, dispositivo ASC, id ASC",
             )
             .map_err(ErrorAlmacen::Lectura)?;
 
@@ -380,6 +389,218 @@ impl AlmacenEventosSqlite {
 
         Ok(())
     }
+
+    /// Entrega 8 — importa un lote de eventos de otro dispositivo en una
+    /// sola transacción. Por cada evento: si el id no existía, lo inserta
+    /// (nuevo); si existía con el mismo tipo, momento, dispositivo y datos
+    /// (comparando el JSON interpretado, no el texto: el orden de las
+    /// claves puede variar entre dispositivos), lo reconoce sin duplicar
+    /// (existente); si existía con otro contenido, lo rechaza sin afectar
+    /// al resto del lote.
+    pub fn importar(
+        &mut self,
+        eventos: &[EventoAlmacenado],
+    ) -> Result<InformeImportacion, ErrorAlmacen> {
+        let tx = self
+            .conexion
+            .transaction()
+            .map_err(ErrorAlmacen::Insercion)?;
+        let mut informe = InformeImportacion::default();
+
+        for evento in eventos {
+            let existente: Option<(String, String, String, String)> = tx
+                .query_row(
+                    "SELECT tipo, registrado_en, dispositivo, datos FROM eventos WHERE id = ?1",
+                    params![evento.id],
+                    |fila| Ok((fila.get(0)?, fila.get(1)?, fila.get(2)?, fila.get(3)?)),
+                )
+                .optional()
+                .map_err(ErrorAlmacen::Lectura)?;
+
+            match existente {
+                None => {
+                    tx.execute(
+                        "INSERT INTO eventos
+                            (id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![
+                            evento.id,
+                            evento.tipo,
+                            evento.registrado_en,
+                            evento.dispositivo,
+                            evento.datos,
+                            evento.cuenta_id,
+                            evento.origen_id,
+                        ],
+                    )
+                    .map_err(ErrorAlmacen::Insercion)?;
+                    informe.nuevos += 1;
+                }
+                Some((tipo, registrado_en, dispositivo, datos)) => {
+                    let mismo_contenido = tipo == evento.tipo
+                        && registrado_en == evento.registrado_en
+                        && dispositivo == evento.dispositivo
+                        && contenido_json_igual(&datos, &evento.datos);
+
+                    if mismo_contenido {
+                        informe.existentes += 1;
+                    } else {
+                        informe.rechazados.push(EventoRechazado {
+                            id: evento.id.clone(),
+                            motivo: "ya existe un evento con este id y otro contenido".to_string(),
+                        });
+                    }
+                }
+            }
+        }
+
+        tx.commit().map_err(ErrorAlmacen::Insercion)?;
+
+        Ok(informe)
+    }
+
+    // --- Sincronización del libro (Entrega 8) -----------------------------
+
+    /// `true` si ya se aplicó un lote con este id.
+    pub fn lote_ya_leido(&self, lote_id: &str) -> Result<bool, ErrorAlmacen> {
+        self.conexion
+            .query_row(
+                "SELECT 1 FROM sync_libro_lotes_leidos WHERE lote_id = ?1",
+                params![lote_id],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|fila| fila.is_some())
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Marca un lote como leído.
+    pub fn marcar_lote_leido(&self, lote_id: &str, leido_en: &str) -> Result<(), ErrorAlmacen> {
+        self.conexion
+            .execute(
+                "INSERT OR IGNORE INTO sync_libro_lotes_leidos (lote_id, leido_en)
+                 VALUES (?1, ?2)",
+                params![lote_id, leido_en],
+            )
+            .map_err(ErrorAlmacen::Insercion)?;
+        Ok(())
+    }
+
+    /// Ids de eventos de este dispositivo que ya se publicaron.
+    pub fn eventos_ya_enviados(&self) -> Result<Vec<String>, ErrorAlmacen> {
+        let mut consulta = self
+            .conexion
+            .prepare("SELECT evento_id FROM sync_libro_eventos_enviados")
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        let filas = consulta
+            .query_map([], |fila| fila.get(0))
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        filas
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Marca eventos como enviados tras publicar un lote.
+    pub fn marcar_eventos_enviados(
+        &mut self,
+        ids: &[String],
+        enviado_en: &str,
+    ) -> Result<(), ErrorAlmacen> {
+        let tx = self
+            .conexion
+            .transaction()
+            .map_err(ErrorAlmacen::Insercion)?;
+
+        for id in ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO sync_libro_eventos_enviados (evento_id, enviado_en)
+                 VALUES (?1, ?2)",
+                params![id, enviado_en],
+            )
+            .map_err(ErrorAlmacen::Insercion)?;
+        }
+
+        tx.commit().map_err(ErrorAlmacen::Insercion)?;
+        Ok(())
+    }
+
+    /// Destino configurado para sincronizar el libro, sin credenciales.
+    pub fn destino_libro(&self) -> Result<Option<DestinoLibro>, ErrorAlmacen> {
+        self.conexion
+            .query_row(
+                "SELECT tipo, destino FROM sync_libro_destino WHERE id = 1",
+                [],
+                |fila| {
+                    let tipo: String = fila.get(0)?;
+                    let destino: String = fila.get(1)?;
+                    Ok((tipo, destino))
+                },
+            )
+            .optional()
+            .map_err(ErrorAlmacen::Lectura)?
+            .map(|(tipo, destino)| {
+                let tipo = match tipo.as_str() {
+                    "git" => TipoDestinoLibro::Git,
+                    _ => TipoDestinoLibro::Carpeta,
+                };
+                Ok(DestinoLibro { tipo, destino })
+            })
+            .transpose()
+    }
+
+    /// Guarda (o reemplaza) el destino configurado.
+    pub fn configurar_destino_libro(&self, destino: &DestinoLibro) -> Result<(), ErrorAlmacen> {
+        let tipo = match destino.tipo {
+            TipoDestinoLibro::Git => "git",
+            TipoDestinoLibro::Carpeta => "carpeta",
+        };
+        self.conexion
+            .execute(
+                "INSERT INTO sync_libro_destino (id, tipo, destino) VALUES (1, ?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET tipo = excluded.tipo, destino = excluded.destino",
+                params![tipo, destino.destino],
+            )
+            .map_err(ErrorAlmacen::Insercion)?;
+        Ok(())
+    }
+
+    /// Fecha de la última sincronización del libro exitosa, si hubo alguna.
+    pub fn ultima_sincronizacion_libro(&self) -> Result<Option<String>, ErrorAlmacen> {
+        self.conexion
+            .query_row(
+                "SELECT ultima_sincronizacion FROM sync_libro_estado WHERE id = 1",
+                [],
+                |fila| fila.get(0),
+            )
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Registra el momento de una sincronización del libro exitosa.
+    pub fn marcar_sincronizado_libro(&self, momento: &str) -> Result<(), ErrorAlmacen> {
+        self.conexion
+            .execute(
+                "UPDATE sync_libro_estado SET ultima_sincronizacion = ?1 WHERE id = 1",
+                params![momento],
+            )
+            .map_err(ErrorAlmacen::Insercion)?;
+        Ok(())
+    }
+}
+
+/// Compara dos textos JSON por contenido interpretado, no por texto: el
+/// orden de las claves puede variar entre dispositivos y no debe importar.
+fn contenido_json_igual(a: &str, b: &str) -> bool {
+    match (
+        serde_json::from_str::<serde_json::Value>(a),
+        serde_json::from_str::<serde_json::Value>(b),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        // Si alguno no es JSON válido (no debería pasar: `datos` siempre
+        // se guarda como JSON), se cae a comparar el texto tal cual.
+        _ => a == b,
+    }
 }
 
 /// Migra el esquema de la versión 1 (Entrega 2, sin `cuenta_id`) a la
@@ -458,11 +679,13 @@ fn migrar_a_v2(conexion: &Connection) -> Result<(), ErrorAlmacen> {
 /// `pendientes_de_aplicar`, `cola_gastos`). No pierde ninguna fila de
 /// `eventos`; no hace nada si el esquema ya está en la versión 3 o más.
 fn migrar_a_v3(conexion: &Connection) -> Result<(), ErrorAlmacen> {
+    const VERSION_V3: i64 = 3;
+
     let version: i64 = conexion
         .query_row("PRAGMA user_version", [], |fila| fila.get(0))
         .map_err(ErrorAlmacen::Esquema)?;
 
-    if version >= VERSION_ESQUEMA {
+    if version >= VERSION_V3 {
         return Ok(());
     }
 
@@ -543,6 +766,73 @@ fn migrar_a_v3(conexion: &Connection) -> Result<(), ErrorAlmacen> {
                 creado_en            TEXT NOT NULL,
                 actualizado_en       TEXT NOT NULL
             );
+            ",
+        )
+        .map_err(ErrorAlmacen::Esquema)?;
+
+    conexion
+        .pragma_update(None, "user_version", 3_i64)
+        .map_err(ErrorAlmacen::Esquema)?;
+
+    Ok(())
+}
+
+/// Migra el esquema de la versión 3 a la 4 (Entrega 8): agrega el índice
+/// que hace rápido el nuevo orden determinista de `listar`
+/// (`registrado_en, dispositivo, id`, ver `AlmacenEventosSqlite::listar`) y
+/// las tablas de sincronización del libro entre dispositivos por Git o
+/// carpeta compartida (`sync_libro_*`). No tocan ninguna fila de `eventos`
+/// (solo agrega un índice, no una columna, así que no hace falta
+/// reconstruir la tabla); no hace nada si el esquema ya está en la versión
+/// 4 o más.
+///
+/// Los nombres `sync_libro_*` evitan chocar con `estado_sincronizacion`
+/// (Entrega 7): esa tabla es el cursor de `GET /cambios` del servidor para
+/// gastos de grupo, una sincronización completamente distinta.
+fn migrar_a_v4(conexion: &Connection) -> Result<(), ErrorAlmacen> {
+    let version: i64 = conexion
+        .query_row("PRAGMA user_version", [], |fila| fila.get(0))
+        .map_err(ErrorAlmacen::Esquema)?;
+
+    if version >= VERSION_ESQUEMA {
+        return Ok(());
+    }
+
+    conexion
+        .execute_batch(
+            "
+            CREATE INDEX IF NOT EXISTS idx_eventos_orden
+                ON eventos(registrado_en, dispositivo, id);
+
+            -- Lotes de otros dispositivos ya fusionados: no se vuelven a
+            -- aplicar.
+            CREATE TABLE IF NOT EXISTS sync_libro_lotes_leidos (
+                lote_id   TEXT PRIMARY KEY,
+                leido_en  TEXT NOT NULL
+            );
+
+            -- Eventos de este dispositivo ya publicados: el próximo lote
+            -- que se envíe no los repite.
+            CREATE TABLE IF NOT EXISTS sync_libro_eventos_enviados (
+                evento_id   TEXT PRIMARY KEY,
+                enviado_en  TEXT NOT NULL
+            );
+
+            -- Destino configurado, sin credenciales ni frase de cifrado
+            -- (esas viven en el almacén de secretos, no en SQLite).
+            CREATE TABLE IF NOT EXISTS sync_libro_destino (
+                id       INTEGER PRIMARY KEY CHECK (id = 1),
+                tipo     TEXT NOT NULL CHECK (tipo IN ('git', 'carpeta')),
+                destino  TEXT NOT NULL
+            );
+
+            -- Última sincronización del libro exitosa (fila única).
+            CREATE TABLE IF NOT EXISTS sync_libro_estado (
+                id                     INTEGER PRIMARY KEY CHECK (id = 1),
+                ultima_sincronizacion  TEXT
+            );
+            INSERT OR IGNORE INTO sync_libro_estado (id, ultima_sincronizacion)
+                VALUES (1, NULL);
             ",
         )
         .map_err(ErrorAlmacen::Esquema)?;
@@ -1101,5 +1391,232 @@ mod tests {
                 .expect("no se pudo listar pendientes")
                 .is_empty()
         );
+    }
+
+    // ------------------------------------------------------------------
+    // Entrega 8: orden determinista, importación y sync_libro_*.
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn listar_ordena_por_momento_dispositivo_e_id_no_por_insercion() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        let mut tarde = evento_de_prueba("evento-b", "CuentaCreada");
+        tarde.registrado_en = "2026-11-20T09:00:00Z".to_string();
+        tarde.dispositivo = "dispositivo-z".to_string();
+
+        let mut temprano = evento_de_prueba("evento-a", "CuentaCreada");
+        temprano.registrado_en = "2026-11-20T08:00:00Z".to_string();
+        temprano.dispositivo = "dispositivo-a".to_string();
+
+        // Se insertan en el orden contrario al esperado: si `listar` usara
+        // el orden de inserción, "evento-b" quedaría primero.
+        almacen
+            .insertar(&tarde)
+            .expect("no se pudo insertar 'tarde'");
+        almacen
+            .insertar(&temprano)
+            .expect("no se pudo insertar 'temprano'");
+
+        let leidos = almacen.listar().expect("no se pudo listar");
+        let ids: Vec<&str> = leidos.iter().map(|e| e.id.as_str()).collect();
+
+        assert_eq!(ids, vec!["evento-a", "evento-b"]);
+    }
+
+    #[test]
+    fn importar_reconoce_lo_existente_sin_duplicar() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+        let original = evento_de_prueba("ev-1", "CuentaCreada");
+        almacen
+            .insertar(&original)
+            .expect("no se pudo insertar el original");
+
+        let informe = almacen.importar(&[original]).expect("no se pudo importar");
+
+        assert_eq!(informe.nuevos, 0);
+        assert_eq!(informe.existentes, 1);
+        assert!(informe.rechazados.is_empty());
+        assert_eq!(almacen.listar().expect("no se pudo listar").len(), 1);
+    }
+
+    #[test]
+    fn importar_guarda_lo_nuevo_y_rechaza_el_mismo_id_con_otro_contenido() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+        let original = evento_de_prueba("ev-1", "CuentaCreada");
+        almacen
+            .insertar(&original)
+            .expect("no se pudo insertar el original");
+
+        let mut en_conflicto = evento_de_prueba("ev-1", "CuentaCreada");
+        en_conflicto.datos = r#"{"clave":"otro-valor"}"#.to_string();
+        let nuevo = evento_de_prueba("ev-2", "CuentaCreada");
+
+        let informe = almacen
+            .importar(&[en_conflicto, nuevo])
+            .expect("no se pudo importar");
+
+        assert_eq!(informe.nuevos, 1);
+        assert_eq!(informe.existentes, 0);
+        assert_eq!(informe.rechazados.len(), 1);
+        assert_eq!(informe.rechazados[0].id, "ev-1");
+
+        // El original no cambió, y el rechazo no impidió guardar "ev-2".
+        let eventos = almacen.listar().expect("no se pudo listar");
+        assert_eq!(eventos.len(), 2);
+        assert_eq!(eventos[0], original);
+    }
+
+    #[test]
+    fn importar_distingue_contenido_por_json_interpretado_no_por_texto() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+        let mut original = evento_de_prueba("ev-1", "CuentaCreada");
+        original.datos = r#"{"a":"1","b":"2"}"#.to_string();
+        almacen
+            .insertar(&original)
+            .expect("no se pudo insertar el original");
+
+        // Mismas claves, otro orden en el texto: debe reconocerse como el
+        // mismo contenido (no se compara el texto, sino el JSON).
+        let mut mismo_contenido_otro_orden = evento_de_prueba("ev-1", "CuentaCreada");
+        mismo_contenido_otro_orden.datos = r#"{"b":"2","a":"1"}"#.to_string();
+
+        let informe = almacen
+            .importar(&[mismo_contenido_otro_orden])
+            .expect("no se pudo importar");
+
+        assert_eq!(informe.existentes, 1);
+        assert!(informe.rechazados.is_empty());
+    }
+
+    #[test]
+    fn sync_libro_tiene_valores_por_defecto_vacios() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        assert!(!almacen.lote_ya_leido("lote-x").expect("no se pudo leer"));
+        assert!(
+            almacen
+                .eventos_ya_enviados()
+                .expect("no se pudo leer")
+                .is_empty()
+        );
+        assert_eq!(almacen.destino_libro().expect("no se pudo leer"), None);
+        assert_eq!(
+            almacen
+                .ultima_sincronizacion_libro()
+                .expect("no se pudo leer"),
+            None
+        );
+    }
+
+    /// Simula abrir una base de la Entrega 7 (esquema versión 3, con
+    /// `origen_id`, `estado_sincronizacion`, `cuenta_por_grupo`,
+    /// `pendientes_de_aplicar` y `cola_gastos`, pero sin nada de la
+    /// Entrega 8) con el código actual: la migración a v4 debe agregar el
+    /// índice y las tablas `sync_libro_*` sin perder ningún dato de la
+    /// Entrega 7.
+    #[test]
+    fn migra_una_base_de_entrega_7_sin_perder_sus_datos() {
+        let directorio = tempdir().expect("no se pudo crear directorio temporal");
+        let ruta = directorio.path().join("entrega7.db");
+
+        {
+            let conexion = Connection::open(&ruta).expect("no se pudo crear la base vieja");
+            conexion
+                .execute_batch(
+                    "
+                    CREATE TABLE eventos (
+                        secuencia      INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id             TEXT NOT NULL UNIQUE,
+                        tipo           TEXT NOT NULL,
+                        registrado_en  TEXT NOT NULL,
+                        dispositivo    TEXT NOT NULL,
+                        datos          TEXT NOT NULL,
+                        cuenta_id      TEXT,
+                        origen_id      TEXT
+                    );
+                    CREATE INDEX idx_eventos_cuenta_id ON eventos(cuenta_id);
+                    CREATE UNIQUE INDEX idx_eventos_origen_id ON eventos(origen_id);
+
+                    CREATE TABLE estado_sincronizacion (
+                        id                     INTEGER PRIMARY KEY CHECK (id = 1),
+                        cursor                 INTEGER NOT NULL DEFAULT 0,
+                        ultima_sincronizacion  TEXT
+                    );
+                    INSERT INTO estado_sincronizacion (id, cursor, ultima_sincronizacion)
+                        VALUES (1, 9, '2026-11-20T08:00:00Z');
+
+                    CREATE TABLE cuenta_por_grupo (
+                        grupo_id   TEXT PRIMARY KEY,
+                        cuenta_id  TEXT NOT NULL
+                    );
+                    INSERT INTO cuenta_por_grupo (grupo_id, cuenta_id)
+                        VALUES ('g-1', 'c-1');
+
+                    CREATE TABLE pendientes_de_aplicar (
+                        origen_id  TEXT PRIMARY KEY,
+                        grupo_id   TEXT NOT NULL,
+                        datos      TEXT NOT NULL,
+                        llegada    TEXT NOT NULL
+                    );
+                    ",
+                )
+                .expect("no se pudo crear el esquema v3");
+            conexion
+                .execute(
+                    "INSERT INTO eventos (id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        "evento-e7",
+                        "GastoDeGrupoAplicado",
+                        "2026-11-20T08:00:00Z",
+                        "dispositivo-viejo",
+                        r#"{"monto":"33.33"}"#,
+                        "c-1",
+                        "origen-servidor-1",
+                    ],
+                )
+                .expect("no se pudo insertar el evento viejo");
+            conexion
+                .pragma_update(None, "user_version", 3_i64)
+                .expect("no se pudo fijar user_version");
+        }
+
+        let almacen = AlmacenEventosSqlite::abrir(&ruta).expect("no se pudo abrir y migrar");
+
+        // Nada de la Entrega 7 se perdió.
+        let todos = almacen.listar().expect("no se pudo listar");
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0].id, "evento-e7");
+        assert_eq!(todos[0].origen_id.as_deref(), Some("origen-servidor-1"));
+        assert_eq!(almacen.cursor().expect("no se pudo leer el cursor"), 9);
+        assert_eq!(
+            almacen
+                .cuenta_de_grupo("g-1")
+                .expect("no se pudo leer la cuenta"),
+            Some("c-1".to_string())
+        );
+
+        // Las tablas y el índice de la Entrega 8 ya existen y funcionan.
+        assert!(!almacen.lote_ya_leido("lote-1").expect("no se pudo leer"));
+        almacen
+            .marcar_lote_leido("lote-1", "2026-11-24T10:00:00Z")
+            .expect("no se pudo marcar el lote");
+        assert!(almacen.lote_ya_leido("lote-1").expect("no se pudo leer"));
+    }
+
+    #[test]
+    fn migrar_a_v4_dos_veces_no_falla_ni_duplica_tablas() {
+        let directorio = tempdir().expect("no se pudo crear directorio temporal");
+        let ruta = directorio.path().join("eventos.db");
+
+        let primero = AlmacenEventosSqlite::abrir(&ruta).expect("primera apertura falló");
+        primero
+            .insertar(&evento_de_prueba("1", "CuentaCreada"))
+            .expect("no se pudo insertar");
+        drop(primero);
+
+        let segundo = AlmacenEventosSqlite::abrir(&ruta).expect("segunda apertura falló");
+        assert_eq!(segundo.listar().expect("no se pudo listar").len(), 1);
     }
 }

@@ -6,7 +6,7 @@
 //! (la fila genérica de SQLite, con `datos` como texto JSON).
 
 use aplicacion::puertos::{
-    AlmacenEventos, DatosEvento, EventoLibro, LoteDeCambios, PendienteDeAplicar,
+    AlmacenEventos, DatosEvento, EventoLibro, InformeImportacion, LoteDeCambios, PendienteDeAplicar,
 };
 
 use dominio::cambio::MonedaCreada;
@@ -178,6 +178,18 @@ impl AlmacenEventos for AlmacenEventosSqlite {
 
     fn cuenta_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error> {
         AlmacenEventosSqlite::cuenta_de_grupo(self, grupo_id)
+    }
+
+    fn importar_eventos(
+        &mut self,
+        eventos: Vec<EventoLibro>,
+    ) -> Result<InformeImportacion, Self::Error> {
+        let filas = eventos
+            .into_iter()
+            .map(evento_libro_a_fila)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        AlmacenEventosSqlite::importar(self, &filas)
     }
 }
 
