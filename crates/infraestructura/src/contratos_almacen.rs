@@ -354,6 +354,157 @@ fn almacen_eventos_sqlite_cumple_el_contrato_de_sincronizacion() {
     });
 }
 
+/// Entrega 8 — `listar` debe devolver el orden determinista (momento,
+/// dispositivo, id), no el orden en que cada implementación recibió los
+/// eventos. Se guardan deliberadamente en el orden contrario al esperado.
+fn verificar_contrato_orden_determinista<T>(mut crear_almacen: impl FnMut() -> T)
+where
+    T: AlmacenEventos,
+    T::Error: Debug,
+{
+    let mut almacen = crear_almacen();
+
+    // Se guarda primero el más tardío, luego el más temprano: si el orden
+    // fuera el de inserción, "tarde" quedaría antes que "temprano".
+    let tarde = evento_gasto_de_grupo_con(
+        "evento-b",
+        "origen-b",
+        "2026-11-20T09:00:00Z",
+        "dispositivo-z",
+    );
+    let temprano = evento_gasto_de_grupo_con(
+        "evento-a",
+        "origen-a",
+        "2026-11-20T08:00:00Z",
+        "dispositivo-a",
+    );
+    // Mismo momento que `temprano`, pero otro dispositivo: debe desempatar
+    // por dispositivo.
+    let mismo_momento_otro_dispositivo = evento_gasto_de_grupo_con(
+        "evento-c",
+        "origen-c",
+        "2026-11-20T08:00:00Z",
+        "dispositivo-b",
+    );
+
+    AlmacenEventos::guardar(&mut almacen, tarde.clone()).expect("no se pudo guardar 'tarde'");
+    AlmacenEventos::guardar(&mut almacen, temprano.clone()).expect("no se pudo guardar 'temprano'");
+    AlmacenEventos::guardar(&mut almacen, mismo_momento_otro_dispositivo.clone())
+        .expect("no se pudo guardar el tercero");
+
+    let ids: Vec<String> = AlmacenEventos::listar(&almacen)
+        .expect("listar debe funcionar")
+        .into_iter()
+        .map(|evento| evento.id)
+        .collect();
+
+    assert_eq!(
+        ids,
+        vec![temprano.id, mismo_momento_otro_dispositivo.id, tarde.id]
+    );
+}
+
+#[test]
+fn almacen_eventos_memoria_respeta_el_orden_determinista() {
+    verificar_contrato_orden_determinista(AlmacenEventosMemoria::nuevo);
+}
+
+#[test]
+fn almacen_eventos_sqlite_respeta_el_orden_determinista() {
+    verificar_contrato_orden_determinista(|| {
+        AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir SQLite en memoria")
+    });
+}
+
+fn evento_gasto_de_grupo_con(
+    id: &str,
+    origen_id: &str,
+    momento: &str,
+    dispositivo: &str,
+) -> EventoLibro {
+    EventoLibro {
+        id: id.to_string(),
+        momento: momento.to_string(),
+        dispositivo_origen: dispositivo.to_string(),
+        datos: DatosEvento::GastoDeGrupoAplicado(GastoDeGrupoAplicado {
+            origen_id: origen_id.to_string(),
+            cuenta_id: "cuenta-1".to_string(),
+            grupo_id: "g-1".to_string(),
+            grupo_nombre: "Viaje".to_string(),
+            gasto_id: "gasto-1".to_string(),
+            concepto: "Cena".to_string(),
+            monto: "10.00".to_string(),
+            fecha: "2026-11-20".to_string(),
+            con_residuo: false,
+        }),
+    }
+}
+
+/// Entrega 8 — `importar_eventos` debe comportarse igual en memoria y en
+/// SQLite: lo nuevo se guarda, lo idéntico ya guardado se reconoce sin
+/// duplicar, y lo que choca de id con otro contenido se rechaza sin tocar
+/// lo que ya había ni afectar al resto del lote.
+fn verificar_contrato_importacion<T>(mut crear_almacen: impl FnMut() -> T)
+where
+    T: AlmacenEventos,
+    T::Error: Debug,
+{
+    let mut almacen = crear_almacen();
+    let original = evento_gasto_de_grupo("ev-1", "origen-1");
+    AlmacenEventos::guardar(&mut almacen, original.clone())
+        .expect("no se pudo guardar el evento original");
+
+    let nuevo = evento_gasto_de_grupo("ev-2", "origen-2");
+    let informe = almacen
+        .importar_eventos(vec![original.clone(), nuevo.clone()])
+        .expect("importar debe funcionar");
+
+    assert_eq!(informe.nuevos, 1);
+    assert_eq!(informe.existentes, 1);
+    assert!(informe.rechazados.is_empty());
+    let eventos = AlmacenEventos::listar(&almacen).expect("listar debe funcionar");
+    assert_eq!(eventos.len(), 2);
+
+    // El mismo id "ev-1" con otro contenido (otro monto): se rechaza, y el
+    // evento original guardado no cambia.
+    let mut en_conflicto = evento_gasto_de_grupo("ev-1", "origen-1");
+    en_conflicto.datos = DatosEvento::GastoDeGrupoAplicado(GastoDeGrupoAplicado {
+        monto: "99.99".to_string(),
+        ..match en_conflicto.datos {
+            DatosEvento::GastoDeGrupoAplicado(datos) => datos,
+            _ => unreachable!(),
+        }
+    });
+
+    let informe = almacen
+        .importar_eventos(vec![en_conflicto])
+        .expect("importar debe funcionar aunque rechace algo");
+
+    assert_eq!(informe.nuevos, 0);
+    assert_eq!(informe.existentes, 0);
+    assert_eq!(informe.rechazados.len(), 1);
+    assert_eq!(informe.rechazados[0].id, "ev-1");
+
+    let eventos = AlmacenEventos::listar(&almacen).expect("listar debe funcionar");
+    assert_eq!(eventos.len(), 2, "no se duplicó ni se perdió nada");
+    assert!(
+        eventos.contains(&original),
+        "el evento original no debe haber cambiado"
+    );
+}
+
+#[test]
+fn almacen_eventos_memoria_cumple_el_contrato_de_importacion() {
+    verificar_contrato_importacion(AlmacenEventosMemoria::nuevo);
+}
+
+#[test]
+fn almacen_eventos_sqlite_cumple_el_contrato_de_importacion() {
+    verificar_contrato_importacion(|| {
+        AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir SQLite en memoria")
+    });
+}
+
 #[test]
 fn almacen_eventos_sqlite_persiste_eventos_tras_cerrar_y_reabrir() {
     let directorio = tempdir().expect("no se pudo crear directorio temporal");

@@ -132,6 +132,45 @@ La aplicación de escritorio crea el archivo `cuentas-claras.db` en el directori
 
 La carpeta se crea automáticamente al iniciar la aplicación. En desarrollo, la ruta completa también aparece en el log con el prefijo `Base de datos:`.
 
+## Dos instancias para probar la sincronización del libro (Entrega 8)
+
+Para probar la sincronización por Git o por carpeta compartida (ver
+[docs/guia-sincronizar-libro.md](docs/guia-sincronizar-libro.md)) hace falta
+simular dos dispositivos del mismo usuario en la misma máquina. Cada
+instancia necesita su propio directorio de datos (para no compartir el
+mismo `cuentas-claras.db`) y su propio nombre de dispositivo (para que el
+orden determinista del libro pueda distinguirlos).
+
+> Los nombres exactos de estas variables los fija Angel al conectar los
+> comandos de sincronización; los siguientes son los acordados para esta
+> entrega. Si cambian, actualiza esta sección.
+
+```bash
+# Terminal 1 — "dispositivo-laptop"
+CUENTAS_CLARAS_DATOS=/tmp/cuentas-claras-dispositivo-1 \
+CUENTAS_CLARAS_DISPOSITIVO=dispositivo-laptop \
+npm run tauri dev
+
+# Terminal 2 — "dispositivo-escritorio"
+CUENTAS_CLARAS_DATOS=/tmp/cuentas-claras-dispositivo-2 \
+CUENTAS_CLARAS_DISPOSITIVO=dispositivo-escritorio \
+npm run tauri dev
+```
+
+Cada instancia también debe usar un **servicio de keyring distinto** (lo
+hace Angel al guardar credenciales y frase), para que no se pisen las
+credenciales ni la frase de cifrado de una instancia con las de la otra.
+
+En WSL, el keyring del sistema suele no estar disponible sin un servicio de
+secretos activo. Si no lo tienes, usa Windows directamente para esta
+prueba, o el mismo plan de respaldo de la Entrega 5 (archivo local, ver
+`docs/deuda-tecnica.md`).
+
+Con las dos instancias abiertas, registra movimientos en una sin
+conexión, configura el mismo destino (Git o carpeta) en ambas con la misma
+frase, y sincroniza cada una por separado — en cualquier orden. Al final,
+ambas deben terminar con los mismos eventos y los mismos saldos.
+
 ## Ejercicio 2.3: patrimonio consolidado
 
 El ejemplo se implementó como una prueba de integración en memoria y también puede reproducirse desde la aplicación. Se usan estas cuentas: efectivo de **88.700,00 VES**, banco de **200,00 USD** y billetera de **50,00 USDT**; junto con las tasas **USD → VES = 887,00** (BCV) y **USDT → VES = 1.000,00** (casa de cambio).

@@ -129,6 +129,28 @@ pub struct CuentaDeGrupo {
     pub cuenta_id: String,
 }
 
+/// Resultado de importar un lote de eventos de otro dispositivo
+/// (Entrega 8 — ver `AlmacenEventos::importar_eventos`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InformeImportacion {
+    /// Eventos que no existían localmente y se guardaron.
+    pub nuevos: u32,
+    /// Eventos con el mismo id y el mismo contenido que uno ya guardado:
+    /// no se duplican, pero no es un error (INV-13).
+    pub existentes: u32,
+    /// Eventos con el mismo id que uno ya guardado, pero con contenido
+    /// distinto: no se guardan. El resto del lote sí se aplica.
+    pub rechazados: Vec<EventoRechazado>,
+}
+
+/// Un evento que no se pudo importar porque su id ya existía con otro
+/// contenido.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventoRechazado {
+    pub id: String,
+    pub motivo: String,
+}
+
 /// Puerto utilizado por la capa de aplicación para
 /// almacenar y consultar los eventos del libro.
 ///
@@ -143,9 +165,28 @@ pub trait AlmacenEventos {
     /// Guarda un evento en el libro.
     fn guardar(&mut self, evento: EventoLibro) -> Result<(), Self::Error>;
 
-    /// Recupera los eventos almacenados para que los casos
-    /// de uso puedan reconstruir el estado actual.
+    /// Recupera los eventos almacenados, en un orden determinista: momento
+    /// de registro, luego dispositivo de origen, luego id (Entrega 8 —
+    /// `secuencia`/orden de inserción local ya no sirve porque cada
+    /// dispositivo tiene la suya). Dos dispositivos con los mismos eventos
+    /// obtienen siempre el mismo orden, sin importar en qué orden
+    /// sincronizaron o insertaron. Los casos de uso que reconstruyen el
+    /// estado actual (saldos, tasa vigente, moneda base, ajustes) dependen
+    /// de este orden para dar el mismo resultado en cualquier dispositivo.
     fn listar(&self) -> Result<Vec<EventoLibro>, Self::Error>;
+
+    /// Importa un lote de eventos de otro dispositivo en una sola
+    /// operación: lo que ya existe con el mismo contenido se reconoce sin
+    /// duplicar (INV-13), lo que no existía se guarda, y lo que tiene el
+    /// mismo id con otro contenido se rechaza sin afectar al resto del
+    /// lote. Quien llama (`ImportarLibro`) ya validó el archivo completo
+    /// antes de llegar aquí; esta operación no decide si el archivo en su
+    /// conjunto es válido, solo cómo fusionar sus eventos con el libro
+    /// local.
+    fn importar_eventos(
+        &mut self,
+        eventos: Vec<EventoLibro>,
+    ) -> Result<InformeImportacion, Self::Error>;
 
     /// Aplica todo el lote en una sola operación atómica: si algo falla,
     /// no se guarda ningún evento ni pendiente de este lote, y el cursor
