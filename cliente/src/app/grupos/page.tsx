@@ -40,6 +40,8 @@ export default function GruposPage() {
   // Navegación y sesión
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
+  const [subnivelRespaldoAbierto, setSubnivelRespaldoAbierto] = useState(false);
+  
   const [sesionActiva, setSesionActiva] = useState(false);
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
 
@@ -386,11 +388,14 @@ export default function GruposPage() {
         {/* Encabezado Principal */}
         <div className="flex flex-wrap justify-between items-center gap-3 mb-2 shrink-0">
           <div className="flex items-center gap-3 relative">
+            {/* Menú Hamburguesa */}
             <div>
               <button
                 onClick={() => {
                   setMenuAbierto(!menuAbierto);
-                  if (menuAbierto) setSubnivelSocialAbierto(false);
+                  if (menuAbierto) 
+                  setSubnivelSocialAbierto(false);
+                  setSubnivelRespaldoAbierto(false);
                 }}
                 aria-label="Menú de navegación"
                 className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
@@ -399,17 +404,30 @@ export default function GruposPage() {
               </button>
 
               {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
-                  <Link href="/" onClick={() => setMenuAbierto(false)} className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+                <div className="absolute left-0 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                  <Link
+                    href="/"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
                     Mis Cuentas
                   </Link>
-                  <Link href="/patrimonio" onClick={() => setMenuAbierto(false)} className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+                  <Link
+                    href="/patrimonio"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
                     Patrimonio
                   </Link>
-                  <Link href="/tasas" onClick={() => setMenuAbierto(false)} className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+                  <Link
+                    href="/tasas"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
                     Tasas
                   </Link>
 
+                  {/* Sección Social (Entrega 6) */}
                   <button
                     onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
                     className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
@@ -428,7 +446,7 @@ export default function GruposPage() {
                           setMenuAbierto(false);
                           setSubnivelSocialAbierto(false);
                         }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 transition"
+                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
                       >
                         Amigos
                       </Link>
@@ -437,7 +455,54 @@ export default function GruposPage() {
                       </div>
                     </div>
                   )}
+                  
+                  {/* Sección Sincronización y copia de seguridad personal */}
+                 <button
+                   onClick={() => setSubnivelRespaldoAbierto(!subnivelRespaldoAbierto)}
+                   className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center gap-2"
+                 >
+                   <span className="leading-snug">Sincronización y copia de seguridad personal</span>
+                   <span className={`text-xs text-slate-400 shrink-0 transform transition-transform ${subnivelRespaldoAbierto ? 'rotate-90' : ''}`}>
+                                   ▶
+                   </span>
+                 </button>
 
+                 {subnivelRespaldoAbierto && (
+                    <div className="bg-white border-y border-slate-100 py-1">
+                       <Link
+                          href="/exportar"
+                          onClick={() => {
+                            setMenuAbierto(false);
+                            setSubnivelRespaldoAbierto(false);
+                          }}
+                          className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                       >
+                          Exportar libro
+                       </Link>
+                       <Link
+                           href="/importar"
+                           onClick={() => {
+                             setMenuAbierto(false);
+                             setSubnivelRespaldoAbierto(false);
+                           }}
+                           className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                         >
+                           Importar una copia
+                      </Link>
+                      <Link
+                         href="/sincronizacion"
+                         onClick={() => {
+                           setMenuAbierto(false);
+                           setSubnivelRespaldoAbierto(false);
+                         }}
+                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                       >
+                         Sincronización entre dispositivos
+                       </Link>
+                     </div>
+                    )}
+
+                  {/* Opciones de Autenticación Condicionales */}
                   {!sesionActiva ? (
                     <Link
                       href="/login"
@@ -455,6 +520,7 @@ export default function GruposPage() {
                       >
                         {usuario?.nombre_visible}
                       </Link>
+
                       <button
                         onClick={handleCerrarSesionManual}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
@@ -466,6 +532,7 @@ export default function GruposPage() {
                 </div>
               )}
             </div>
+
 
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Grupos</h1>
           </div>
@@ -664,22 +731,22 @@ export default function GruposPage() {
             {/* Columna Derecha: Detalle del Grupo Activo */}
             <div className="md:col-span-7 flex flex-col space-y-4">
               {detalleGrupo ? (
-                <div className="bg-blue-900 border border-blue-800 text-white rounded-2xl p-5 shadow-md space-y-5">
+                <div className="bg-white border border-slate-200 text-slate-900 rounded-2xl p-5 shadow-sm space-y-5">
                   
                 {/* Cabecera del Grupo */}
-		<div className="flex flex-wrap justify-between items-start gap-3 border-b border-blue-800/80 pb-3">
+		<div className="flex flex-wrap justify-between items-start gap-3 border-b border-slate-100 pb-4">
 		  <div>
 		    <div className="flex items-center gap-2">
-		      <h2 className="text-xl font-bold text-blue-300">{detalleGrupo.grupo.nombre}</h2>
-		      <span className="text-[10px] font-bold bg-blue-950/50 border border-blue-800/40 text-blue-300 px-2 py-0.5 rounded-md uppercase">
+		      <h2 className="text-xl font-bold text-slate-900">{detalleGrupo.grupo.nombre}</h2>
+		      <span className="text-[10px] font-bold bg-slate-100 border border-slate-200 text-slate-700 px-2 py-0.5 rounded-md uppercase">
 			{detalleGrupo.grupo.moneda}
 		      </span>
 		    </div>
-		    <p className="text-xs text-blue-300 mt-0.5">
+		    <p className="text-xs text-slate-500 mt-0.5">
 		      {detalleGrupo.grupo.actividad_fecha}
 		    </p>
 		    {detalleGrupo.grupo.descripcion && (
-		      <p className="text-xs text-blue-100/80 italic mt-1">{detalleGrupo.grupo.descripcion}</p>
+		      <p className="text-xs text-slate-600 italic mt-1">{detalleGrupo.grupo.descripcion}</p>
 		    )}
 		  </div>
 
@@ -726,49 +793,47 @@ export default function GruposPage() {
                   {/* Entrega 7: Selector "Cuenta para este grupo" (solo activas en la moneda del grupo) */}
 
                   {pendientesGrupoActual.length > 0 && (
-                    <div className="bg-blue-950/50 border border-blue-800/40 rounded-xl p-3.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-bold text-amber-300">
-                          Aviso: tienes {pendientesGrupoActual.length} parte(s) pendiente(s) de aplicar
-                        </p>
-                        <span className="text-[10px] bg-amber-200 text-amber-900 font-semibold px-2 py-0.5 rounded-full">
-                          Elige cuenta para aplicar
-                        </span>
-                      </div>
-                      <div className="space-y-1.5">
-                        {pendientesGrupoActual.map((pend) => (
-                          <div
-                            key={pend.origen_id}
-                            className="bg-white/80 border border-blue-200/80 rounded-lg px-3 py-2 flex justify-between items-center text-xs text-slate-800"
-                          >
-                            <div>
-                              <span className="font-semibold">{pend.datos.concepto}</span>
-                              <span className="text-slate-500 ml-2">{pend.datos.fecha}</span>
-                            </div>
-                            <span className="font-bold">
-                              {obtenerSimboloMoneda(pend.datos.moneda)}{pend.datos.monto}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+  <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3.5 space-y-2 text-xs">
+    <p className="font-bold">
+      Aviso: tienes {pendientesGrupoActual.length} parte(s) pendiente(s) de aplicar
+    </p>
+    <div className="space-y-1.5">
+      {pendientesGrupoActual.map((pend) => (
+        <div
+          key={pend.origen_id}
+          className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex justify-between items-center text-slate-800"
+        >
+          <div>
+            <span className="font-semibold text-amber-900">{pend.datos.concepto}</span>
+            <span className="text-amber-900 ml-2">{pend.datos.fecha}</span>
+          </div>
+          <span className="font-bold text-amber-900">
+            {obtenerSimboloMoneda(pend.datos.moneda)}{pend.datos.monto}
+          </span>
+        </div>
+      ))}
+    </div>
+    <p className="leading-relaxed pt-0.5">
+      Elige cuenta para aplicar.
+    </p>
+  </div>
+)}
 
                   {/* Miembros & Formulario de Invitación */}
-                  <div className="bg-blue-950/50 border border-blue-800/40 rounded-xl p-3.5">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300 mb-2.5">
+                  <div className="bg-slate-50 border border-slate-100 rounded-xl p-3.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2.5">
                       Miembros ({detalleGrupo.miembros.length})
                     </h3>
                     <div className="flex flex-wrap gap-1.5 mb-3">
                       {detalleGrupo.miembros.map((m) => (
-                        <span key={m} className="bg-blue-950/80 border border-blue-800/60 text-blue-100 text-xs px-2 py-0.5 rounded-lg font-medium shadow-2xs">
-                          @{m} {m === detalleGrupo.grupo.creador && <span className="text-[10px] text-amber-300 font-bold">(Admin)</span>}
+                        <span key={m} className="bg-white border border-slate-200 text-slate-700 text-xs px-2.5 py-1 rounded-lg font-medium shadow-2xs">
+                          @{m} {m === detalleGrupo.grupo.creador && <span className="text-[10px] text-blue-900 font-bold">(Admin)</span>}
                         </span>
                       ))}
                     </div>
 
                     {usuario?.nombre_usuario === detalleGrupo.grupo.creador ? (
-                      <form onSubmit={handleInvitarAmigo} className="flex gap-2 pt-2 border-t border-blue-800/60">
+                      <form onSubmit={handleInvitarAmigo} className="flex gap-2 pt-2.5 border-t border-slate-200/80">
                         <select
                           value={amigoAInvitar}
                           onChange={(e) => setAmigoAInvitar(e.target.value)}
@@ -786,13 +851,13 @@ export default function GruposPage() {
                         <button
                           type="submit"
                           disabled={invitando || !amigoAInvitar}
-                          className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50"
+                          className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50 transition"
                         >
                           Invitar
                         </button>
                       </form>
                     ) : (
-                      <p className="text-xs text-blue-300/70">
+                      <p className="text-xs text-slate-500">
                         No puedes invitar a otros al grupo por no ser administrador.
                       </p>
                     )}
@@ -800,7 +865,7 @@ export default function GruposPage() {
 
                   {/* Balances */}
                   <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300 mb-2.5">Balances del Grupo</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2.5">Balances del Grupo</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {detalleGrupo.balances.map((b) => {
                         const num = parseFloat(b.balance);
@@ -830,7 +895,7 @@ export default function GruposPage() {
 
                   {/* Historial de Gastos */}
                   <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-blue-300 mb-2.5">Gastos Registrados</h3>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2.5">Gastos Registrados</h3>
                     {detalleGrupo.gastos.length === 0 ? (
                       <p className="text-xs text-blue-300/70 py-4 text-center">No hay gastos registrados en este grupo aún.</p>
                     ) : (
@@ -838,21 +903,21 @@ export default function GruposPage() {
                         {detalleGrupo.gastos.map((gst) => {
                           const simboloMoneda = obtenerSimboloMoneda(detalleGrupo.grupo.moneda);
                           return (
-                            <div key={gst.id} className="bg-blue-950/50 border border-blue-800/40 rounded-xl p-3.5">
+                            <div key={gst.id} className="bg-slate-50 border border-slate-100 rounded-xl p-3.5">
                               <div className="flex justify-between items-start mb-1.5">
                                 <div>
                                   <h4 className="font-bold text-white text-sm">{gst.concepto}</h4>
-                                  <p className="text-xs text-blue-300">
+                                  <p className="text-xs text-slate-500">
                                     Pagado por <span className="font-semibold text-white">@{gst.pagador}</span> el {gst.fecha}
                                   </p>
                                 </div>
                                 <span className="font-extrabold text-sm text-white">{simboloMoneda}{gst.monto}</span>
                               </div>
 
-                              <div className="mt-2 pt-2 border-t border-blue-800/60 space-y-1">
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-blue-300">División:</p>
+                              <div className="mt-2 pt-2 border-t border-slate-200/80 space-y-1">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">División:</p>
                                 {gst.partes?.map((p) => (
-                                  <div key={p.usuario} className="flex justify-between items-center text-xs text-blue-100">
+                                  <div key={p.usuario} className="flex justify-between items-center text-xs text-slate-700">
                                     <span>@{p.usuario}</span>
                                     <span className="font-medium flex items-center gap-1.5">
                                       {simboloMoneda}{p.monto} 
