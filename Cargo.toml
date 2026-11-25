@@ -14,6 +14,7 @@ members = [
     "crates/aplicacion",
     "crates/infraestructura",
     "crates/division",
+    "crates/cifrado",
     "cliente/src-tauri",
     "servidor",
 ]
