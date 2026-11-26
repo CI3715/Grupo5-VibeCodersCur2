@@ -5,6 +5,7 @@ mod cliente_social;
 mod generador_ids;
 mod identificador_dispositivo;
 mod reloj;
+mod transporte_sincronizacion;
 
 pub use almacen_eventos::{
     AlmacenEventos, CuentaDeGrupo, DatosEvento, EventoLibro, EventoRechazado, InformeImportacion,
@@ -21,3 +22,7 @@ pub use cliente_social::{
 pub use generador_ids::GeneradorIds;
 pub use identificador_dispositivo::IdentificadorDispositivo;
 pub use reloj::Reloj;
+
+pub use transporte_sincronizacion::{
+    ErrorTransporteSincronizacion, LoteSincronizacion, TransporteSincronizacion,
+};
