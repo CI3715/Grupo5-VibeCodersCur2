@@ -577,12 +577,11 @@ mod nucleo {
         if entera.is_empty() || !entera.bytes().all(|byte| byte.is_ascii_digit()) {
             return false;
         }
-        if let Some(fraccion) = fraccion {
-            if !fraccion.bytes().all(|byte| byte.is_ascii_digit())
-                || max_decimales.is_some_and(|maximo| fraccion.len() > maximo)
-            {
-                return false;
-            }
+        if let Some(fraccion) = fraccion
+            && (!fraccion.bytes().all(|byte| byte.is_ascii_digit())
+                || max_decimales.is_some_and(|maximo| fraccion.len() > maximo))
+        {
+            return false;
         }
         texto.parse::<rust_decimal::Decimal>().is_ok()
     }
@@ -642,12 +641,11 @@ fn escribir_archivo(ruta: &Path, contenido: &[u8]) -> Result<(), ErrorLibroDto> 
 /// `cifrado`.
 fn esta_cifrado(contenido: &[u8]) -> bool {
     let primera = contenido.split(|b| *b == b'\n').next().unwrap_or_default();
-    if let Ok(valor) = serde_json::from_slice::<serde_json::Value>(primera) {
-        if valor.get("formato").and_then(|formato| formato.as_str()) == Some(FORMATO_CIFRADO)
-            || (valor.get("kdf").is_some() && valor.get("nonce").is_some())
-        {
-            return true;
-        }
+    if let Ok(valor) = serde_json::from_slice::<serde_json::Value>(primera)
+        && (valor.get("formato").and_then(|formato| formato.as_str()) == Some(FORMATO_CIFRADO)
+            || (valor.get("kdf").is_some() && valor.get("nonce").is_some()))
+    {
+        return true;
     }
     primera
         .windows(b"nonce".len())
