@@ -486,7 +486,8 @@ mod tests {
     use crate::puertos::{AlmacenEventos, EventoLibro};
 
     use dominio::libro::{
-        CuentaCreada, MovimientoRegistrado, TasaRegistrada, TipoCuenta, TipoMovimiento,
+        CuentaCreada, MovimientoCorregido, MovimientoRegistrado, TasaRegistrada, TipoCuenta,
+        TipoMovimiento,
     };
 
     /// Evento sencillo para crear una cuenta
@@ -699,5 +700,97 @@ mod tests {
         assert_eq!(resultado.cuentas.len(), 1);
         assert_eq!(resultado.cuentas[0].nombre, "Cuenta nocturna");
         assert_eq!(resultado.cuentas[0].saldo, "125.00");
+    }
+
+    #[test]
+    fn el_desempate_de_tasas_usa_el_orden_determinista_del_libro() {
+        let construir = |orden_inverso: bool| {
+            let mut almacen = AlmacenEventosMemoria::nuevo();
+            almacen
+                .guardar(cuenta("cuenta-evento", "c-eur", "Euro", "EUR", "100.00"))
+                .unwrap();
+            let mut tasa_laptop = tasa("tasa-a", "tasa-laptop", "EUR", "USD", "1.10", "2026-10-23");
+            tasa_laptop.momento = "2026-10-23T10:00:00Z".into();
+            tasa_laptop.dispositivo_origen = "laptop".into();
+            let mut tasa_telefono = tasa(
+                "tasa-b",
+                "tasa-telefono",
+                "EUR",
+                "USD",
+                "1.20",
+                "2026-10-23",
+            );
+            tasa_telefono.momento = "2026-10-23T10:00:00Z".into();
+            tasa_telefono.dispositivo_origen = "telefono".into();
+            let tasas = if orden_inverso {
+                [tasa_telefono, tasa_laptop]
+            } else {
+                [tasa_laptop, tasa_telefono]
+            };
+            for evento in tasas {
+                almacen.guardar(evento).unwrap();
+            }
+            let reloj = RelojFalso::nuevo("2026-10-28T10:00:00Z");
+            ConsultarPatrimonio::nuevo(&almacen, &reloj)
+                .ejecutar("2026-10-23")
+                .unwrap()
+        };
+
+        let laptop_primero = construir(false);
+        let telefono_primero = construir(true);
+
+        assert_eq!(laptop_primero, telefono_primero);
+        assert_eq!(laptop_primero.consolidado.total, "120.00");
+        assert_eq!(laptop_primero.consolidado.tasas_usadas[0].valor, "1.20");
+    }
+
+    #[test]
+    fn la_proyeccion_acepta_un_ajuste_que_llega_antes_del_original() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        almacen
+            .guardar(cuenta("ev-cuenta", "c-1", "Efectivo", "USD", "1000.00"))
+            .unwrap();
+        almacen
+            .guardar(EventoLibro {
+                id: "ev-ajuste".into(),
+                momento: "2026-10-20T09:00:00Z".into(),
+                dispositivo_origen: "telefono".into(),
+                datos: DatosEvento::MovimientoCorregido(MovimientoCorregido {
+                    ajuste_id: "ajuste-1".into(),
+                    cuenta_id: "c-1".into(),
+                    movimiento_id: "mov-1".into(),
+                    monto_correcto: "80.00".into(),
+                    diferencia: "20.00".into(),
+                    fecha: "2026-10-20".into(),
+                }),
+            })
+            .unwrap();
+        almacen
+            .guardar(EventoLibro {
+                id: "ev-original".into(),
+                momento: "2026-10-20T10:00:00Z".into(),
+                dispositivo_origen: "laptop".into(),
+                datos: DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+                    movimiento_id: "mov-1".into(),
+                    cuenta_id: "c-1".into(),
+                    tipo: TipoMovimiento::Gasto,
+                    monto: "100.00".into(),
+                    fecha: "2026-10-20".into(),
+                    categoria_id: "cat-comida".into(),
+                    nota: None,
+                }),
+            })
+            .unwrap();
+
+        let cuentas = crate::casos_uso::ListarCuentas::nuevo(&almacen)
+            .ejecutar()
+            .unwrap();
+        assert_eq!(cuentas.cuentas[0].saldo, "920.00");
+
+        let reloj = RelojFalso::nuevo("2026-10-28T10:00:00Z");
+        let patrimonio = ConsultarPatrimonio::nuevo(&almacen, &reloj)
+            .ejecutar("2026-10-20")
+            .unwrap();
+        assert_eq!(patrimonio.cuentas[0].saldo, "920.00");
     }
 }

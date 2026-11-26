@@ -21,14 +21,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
 use aplicacion::puertos::{
     AlmacenSincronizacionLibro, DestinoLibro, EventoRechazado, IdentificadorDispositivo,
     InformeImportacion, TipoDestinoLibro,
 };
+use chrono::{DateTime, NaiveDate, Utc};
 use cifrado::{ErrorCifrado, ParametrosKdf};
+use dominio::cambio::MonedaCreada;
+use dominio::libro::{
+    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
+    MovimientoRegistrado, TasaEliminada, TasaRegistrada,
+};
 use infraestructura::sqlite_eventos::AlmacenEventosSqlite;
 use infraestructura::transporte_git::{CredencialesGit, ErrorTransporteGit, TransporteGit};
-use serde::Serialize;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::adaptadores::{
@@ -241,36 +249,341 @@ fn error_del_libro(error: impl std::fmt::Debug) -> ErrorLibroDto {
 
 // --- Punto de integración con el núcleo -------------------------------------
 
-/// Lo que falta de otros integrantes de la Entrega 8. Los comandos ya hacen
-/// todo lo demás (archivos, cifrado, secretos, transporte y errores) y solo
-/// pasan por aquí para lo que es del núcleo.
+/// Núcleo de respaldo e integración de sincronización de la Entrega 8.
+/// Los comandos exteriores gestionan archivos, cifrado, secretos,
+/// transporte y errores; esta sección opera sobre el libro y el formato.
 ///
-/// - `texto_de_exportacion` e `importar_texto`: `ExportarLibro` e
-///   `ImportarLibro` de Jose, con el formato de `docs/formato-exportacion.md`.
 /// - `sincronizar`: `SincronizarLibro` de Daniela sobre el puerto
 ///   `TransporteSincronizacion`, con el adaptador de Git de este archivo
 ///   (`TransporteGit`) o el de carpeta.
 mod nucleo {
     use super::*;
 
-    fn sin_conectar(que: &str, de: &str) -> ErrorLibroDto {
-        log::warn!("{que} todavía no está conectado (falta {de}).");
-        archivo_invalido(format!("{que} todavía no está disponible en esta versión."))
+    const FORMATO_LIBRO: &str = "cuentas-claras-libro";
+    const VERSION_FORMATO: u32 = 1;
+
+    #[derive(Debug, Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct EncabezadoExportacion {
+        formato: &'static str,
+        version: u32,
+        exportado_en: String,
+        eventos: u32,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct EncabezadoImportacion {
+        formato: String,
+        version: u32,
+        exportado_en: String,
+        eventos: u32,
+    }
+
+    #[derive(Debug, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RegistroExportacion {
+        id: String,
+        tipo: String,
+        registrado_en: String,
+        dispositivo: String,
+        datos: Value,
     }
 
     /// Texto en claro de la exportación y cantidad de eventos.
     pub fn texto_de_exportacion(
-        _almacen: &AlmacenEventosSqlite,
+        almacen: &AlmacenEventosSqlite,
     ) -> Result<(String, u32), ErrorLibroDto> {
-        Err(sin_conectar("Exportar copia de seguridad", "ExportarLibro"))
+        let eventos = AlmacenEventos::listar(almacen).map_err(error_del_libro)?;
+        let cantidad = u32::try_from(eventos.len()).map_err(|_| {
+            archivo_invalido("El libro contiene demasiados eventos para exportarse.")
+        })?;
+        let encabezado = EncabezadoExportacion {
+            formato: FORMATO_LIBRO,
+            version: VERSION_FORMATO,
+            exportado_en: Utc::now().to_rfc3339(),
+            eventos: cantidad,
+        };
+        let mut lineas = Vec::with_capacity(eventos.len() + 1);
+        lineas.push(serde_json::to_string(&encabezado).map_err(|error| {
+            log::error!("No se pudo serializar el encabezado del libro: {error}");
+            archivo_invalido("No se pudo preparar el archivo de respaldo.")
+        })?);
+        for evento in eventos {
+            let registro = registro_de_evento(evento)?;
+            lineas.push(serde_json::to_string(&registro).map_err(|error| {
+                log::error!("No se pudo serializar un evento del libro: {error}");
+                archivo_invalido("No se pudo preparar el archivo de respaldo.")
+            })?);
+        }
+        Ok((format!("{}\n", lineas.join("\n")), cantidad))
     }
 
     /// Valida el texto completo y lo fusiona en una sola transacción.
     pub fn importar_texto(
-        _almacen: &mut AlmacenEventosSqlite,
-        _texto: &str,
+        almacen: &mut AlmacenEventosSqlite,
+        texto: &str,
     ) -> Result<InformeImportacion, ErrorLibroDto> {
-        Err(sin_conectar("Importar copia de seguridad", "ImportarLibro"))
+        let eventos = parsear_exportacion(texto)?;
+        AlmacenEventos::importar_eventos(almacen, eventos).map_err(error_del_libro)
+    }
+
+    fn registro_de_evento(evento: EventoLibro) -> Result<RegistroExportacion, ErrorLibroDto> {
+        let (tipo, datos) = match evento.datos {
+            DatosEvento::CuentaCreada(datos) => (CuentaCreada::TIPO, a_valor(&datos)?),
+            DatosEvento::CategoriaCreada(datos) => (CategoriaCreada::TIPO, a_valor(&datos)?),
+            DatosEvento::MovimientoRegistrado(datos) => {
+                (MovimientoRegistrado::TIPO, a_valor(&datos)?)
+            }
+            DatosEvento::MovimientoCorregido(datos) => {
+                (MovimientoCorregido::TIPO, a_valor(&datos)?)
+            }
+            DatosEvento::TasaRegistrada(datos) => (TasaRegistrada::TIPO, a_valor(&datos)?),
+            DatosEvento::TasaEliminada(datos) => (TasaEliminada::TIPO, a_valor(&datos)?),
+            DatosEvento::MonedaBaseCambiada(datos) => (MonedaBaseCambiada::TIPO, a_valor(&datos)?),
+            DatosEvento::MonedaCreada(datos) => (MonedaCreada::TIPO, a_valor(&datos)?),
+            DatosEvento::GastoDeGrupoAplicado(datos) => {
+                (GastoDeGrupoAplicado::TIPO, a_valor(&datos)?)
+            }
+        };
+        Ok(RegistroExportacion {
+            id: evento.id,
+            tipo: tipo.to_string(),
+            registrado_en: evento.momento,
+            dispositivo: evento.dispositivo_origen,
+            datos,
+        })
+    }
+
+    fn a_valor<T: Serialize>(datos: &T) -> Result<Value, ErrorLibroDto> {
+        serde_json::to_value(datos).map_err(|error| {
+            log::error!("No se pudo serializar un evento del libro: {error}");
+            archivo_invalido("No se pudo preparar el archivo de respaldo.")
+        })
+    }
+
+    fn parsear_exportacion(texto: &str) -> Result<Vec<EventoLibro>, ErrorLibroDto> {
+        let mut lineas = texto.split_terminator('\n');
+        let primera = lineas.next().ok_or_else(|| {
+            archivo_invalido("El archivo de respaldo está vacío o no tiene encabezado.")
+        })?;
+        let encabezado: EncabezadoImportacion =
+            serde_json::from_str(primera.trim_end_matches('\r')).map_err(|_| {
+                archivo_invalido("El encabezado del archivo de respaldo no es válido.")
+            })?;
+
+        if encabezado.formato != FORMATO_LIBRO {
+            return Err(archivo_invalido(
+                "El archivo no es una copia de Cuentas Claras.",
+            ));
+        }
+        if encabezado.version != VERSION_FORMATO {
+            return Err(ErrorLibroDto::nuevo(
+                TipoErrorLibro::VersionNoSoportada,
+                format!(
+                    "El archivo usa la versión {} del formato y la aplicación soporta la versión {}.",
+                    encabezado.version, VERSION_FORMATO
+                ),
+            ));
+        }
+        if DateTime::parse_from_rfc3339(&encabezado.exportado_en).is_err() {
+            return Err(archivo_invalido(
+                "La fecha de exportación del encabezado no es válida.",
+            ));
+        }
+
+        let mut eventos = Vec::new();
+        let mut ids = std::collections::HashSet::new();
+        for (indice, linea) in lineas.enumerate() {
+            let numero_linea = indice + 2;
+            if linea.trim().is_empty() {
+                return Err(archivo_invalido(format!(
+                    "La línea {numero_linea} está vacía; el archivo está mal formado."
+                )));
+            }
+            let registro: RegistroExportacion = serde_json::from_str(linea.trim_end_matches('\r'))
+                .map_err(|_| {
+                    archivo_invalido(format!(
+                        "El evento de la línea {numero_linea} no tiene un formato válido."
+                    ))
+                })?;
+            if registro.id.trim().is_empty() || registro.dispositivo.trim().is_empty() {
+                return Err(archivo_invalido(format!(
+                    "El evento de la línea {numero_linea} no tiene id o dispositivo de origen."
+                )));
+            }
+            if DateTime::parse_from_rfc3339(&registro.registrado_en).is_err() {
+                return Err(archivo_invalido(format!(
+                    "El momento de registro del evento de la línea {numero_linea} no es válido."
+                )));
+            }
+            if !ids.insert(registro.id.clone()) {
+                return Err(archivo_invalido(format!(
+                    "El identificador {} aparece más de una vez en el archivo.",
+                    registro.id
+                )));
+            }
+            eventos.push(evento_desde_registro(registro, numero_linea)?);
+        }
+        if eventos.len() != encabezado.eventos as usize {
+            return Err(archivo_invalido(format!(
+                "El encabezado indica {} eventos, pero el archivo contiene {}.",
+                encabezado.eventos,
+                eventos.len()
+            )));
+        }
+        Ok(eventos)
+    }
+
+    fn evento_desde_registro(
+        registro: RegistroExportacion,
+        numero_linea: usize,
+    ) -> Result<EventoLibro, ErrorLibroDto> {
+        let datos = match registro.tipo.as_str() {
+            CuentaCreada::TIPO => DatosEvento::CuentaCreada(desde_valor(registro.datos)?),
+            CategoriaCreada::TIPO => DatosEvento::CategoriaCreada(desde_valor(registro.datos)?),
+            MovimientoRegistrado::TIPO => {
+                DatosEvento::MovimientoRegistrado(desde_valor(registro.datos)?)
+            }
+            MovimientoCorregido::TIPO => {
+                DatosEvento::MovimientoCorregido(desde_valor(registro.datos)?)
+            }
+            TasaRegistrada::TIPO => DatosEvento::TasaRegistrada(desde_valor(registro.datos)?),
+            TasaEliminada::TIPO => DatosEvento::TasaEliminada(desde_valor(registro.datos)?),
+            MonedaBaseCambiada::TIPO => {
+                DatosEvento::MonedaBaseCambiada(desde_valor(registro.datos)?)
+            }
+            MonedaCreada::TIPO => DatosEvento::MonedaCreada(desde_valor(registro.datos)?),
+            GastoDeGrupoAplicado::TIPO => {
+                DatosEvento::GastoDeGrupoAplicado(desde_valor(registro.datos)?)
+            }
+            _ => {
+                return Err(archivo_invalido(format!(
+                    "El evento de la línea {numero_linea} tiene un tipo desconocido."
+                )));
+            }
+        };
+        validar_datos_evento(&datos, numero_linea)?;
+        Ok(EventoLibro {
+            id: registro.id,
+            momento: registro.registrado_en,
+            dispositivo_origen: registro.dispositivo,
+            datos,
+        })
+    }
+
+    fn desde_valor<T: DeserializeOwned>(valor: Value) -> Result<T, ErrorLibroDto> {
+        serde_json::from_value(valor)
+            .map_err(|_| archivo_invalido("Los datos de un evento no coinciden con su tipo."))
+    }
+
+    fn validar_datos_evento(datos: &DatosEvento, linea: usize) -> Result<(), ErrorLibroDto> {
+        let no_vacio = |valor: &str| !valor.trim().is_empty();
+        let decimal_valido = |valor: &str| decimal_texto_valido(valor, true, None);
+        let fecha_valida = |valor: &str| NaiveDate::parse_from_str(valor, "%Y-%m-%d").is_ok();
+        let valido = match datos {
+            DatosEvento::CuentaCreada(d) => {
+                no_vacio(&d.cuenta_id)
+                    && no_vacio(&d.nombre)
+                    && no_vacio(&d.moneda)
+                    && decimal_valido(&d.saldo_inicial)
+            }
+            DatosEvento::CategoriaCreada(d) => no_vacio(&d.categoria_id) && no_vacio(&d.nombre),
+            DatosEvento::MovimientoRegistrado(d) => {
+                no_vacio(&d.movimiento_id)
+                    && no_vacio(&d.cuenta_id)
+                    && no_vacio(&d.categoria_id)
+                    && decimal_texto_valido(&d.monto, false, None)
+                    && d.monto
+                        .parse::<rust_decimal::Decimal>()
+                        .is_ok_and(|m| m > 0.into())
+                    && fecha_valida(&d.fecha)
+            }
+            DatosEvento::MovimientoCorregido(d) => {
+                no_vacio(&d.ajuste_id)
+                    && no_vacio(&d.cuenta_id)
+                    && no_vacio(&d.movimiento_id)
+                    && decimal_texto_valido(&d.monto_correcto, false, None)
+                    && d.monto_correcto
+                        .parse::<rust_decimal::Decimal>()
+                        .is_ok_and(|monto| monto >= 0.into())
+                    && decimal_valido(&d.diferencia)
+                    && fecha_valida(&d.fecha)
+            }
+            DatosEvento::TasaRegistrada(d) => {
+                no_vacio(&d.tasa_id)
+                    && no_vacio(&d.origen)
+                    && no_vacio(&d.destino)
+                    && d.origen != d.destino
+                    && no_vacio(&d.fuente)
+                    && decimal_texto_valido(&d.valor, false, Some(8))
+                    && d.valor
+                        .parse::<rust_decimal::Decimal>()
+                        .is_ok_and(|valor| valor > 0.into())
+                    && fecha_valida(&d.fecha)
+            }
+            DatosEvento::TasaEliminada(d) => no_vacio(&d.tasa_id),
+            DatosEvento::MonedaBaseCambiada(d) => no_vacio(&d.codigo),
+            DatosEvento::MonedaCreada(d) => {
+                no_vacio(&d.codigo)
+                    && no_vacio(&d.nombre)
+                    && no_vacio(&d.simbolo)
+                    && d.decimales <= dominio::cambio::MAXIMO_DECIMALES
+                    && d.codigo.len() >= 3
+                    && d.codigo.len() <= 5
+                    && d.codigo
+                        .chars()
+                        .all(|caracter| caracter.is_ascii_uppercase())
+            }
+            DatosEvento::GastoDeGrupoAplicado(d) => {
+                no_vacio(&d.origen_id)
+                    && no_vacio(&d.cuenta_id)
+                    && no_vacio(&d.grupo_id)
+                    && no_vacio(&d.grupo_nombre)
+                    && no_vacio(&d.gasto_id)
+                    && no_vacio(&d.concepto)
+                    && decimal_texto_valido(&d.monto, false, None)
+                    && d.monto
+                        .parse::<rust_decimal::Decimal>()
+                        .is_ok_and(|monto| monto > 0.into())
+                    && fecha_valida(&d.fecha)
+            }
+        };
+        if valido {
+            Ok(())
+        } else {
+            Err(archivo_invalido(format!(
+                "Los datos del evento de la línea {linea} no son válidos."
+            )))
+        }
+    }
+
+    fn decimal_texto_valido(
+        texto: &str,
+        permitir_negativo: bool,
+        max_decimales: Option<usize>,
+    ) -> bool {
+        let texto = texto.trim();
+        let unsigned = if permitir_negativo {
+            texto.strip_prefix('-').unwrap_or(texto)
+        } else {
+            texto
+        };
+        let (entera, fraccion) = match unsigned.split_once('.') {
+            Some((entera, fraccion)) if !fraccion.is_empty() => (entera, Some(fraccion)),
+            Some(_) => return false,
+            None => (unsigned, None),
+        };
+        if entera.is_empty() || !entera.bytes().all(|byte| byte.is_ascii_digit()) {
+            return false;
+        }
+        if let Some(fraccion) = fraccion
+            && (!fraccion.bytes().all(|byte| byte.is_ascii_digit())
+                || max_decimales.is_some_and(|maximo| fraccion.len() > maximo))
+        {
+            return false;
+        }
+        texto.parse::<rust_decimal::Decimal>().is_ok()
     }
 
     // Los campos se leen al conectar `SincronizarLibro`.
@@ -328,15 +641,15 @@ fn escribir_archivo(ruta: &Path, contenido: &[u8]) -> Result<(), ErrorLibroDto> 
 /// `cifrado`.
 fn esta_cifrado(contenido: &[u8]) -> bool {
     let primera = contenido.split(|b| *b == b'\n').next().unwrap_or_default();
-    serde_json::from_slice::<serde_json::Value>(primera)
-        .ok()
-        .and_then(|v| {
-            v.get("formato")
-                .and_then(|f| f.as_str())
-                .map(str::to_string)
-        })
-        .as_deref()
-        == Some(FORMATO_CIFRADO)
+    if let Ok(valor) = serde_json::from_slice::<serde_json::Value>(primera)
+        && (valor.get("formato").and_then(|formato| formato.as_str()) == Some(FORMATO_CIFRADO)
+            || (valor.get("kdf").is_some() && valor.get("nonce").is_some()))
+    {
+        return true;
+    }
+    primera
+        .windows(b"nonce".len())
+        .any(|ventana| ventana == b"nonce")
 }
 
 pub fn exportar(
@@ -371,7 +684,13 @@ fn texto_de_importacion(ruta: &Path, frase: Option<&str>) -> Result<String, Erro
         let frase = frase.filter(|f| !f.is_empty()).ok_or_else(|| {
             frase_incorrecta("El archivo está cifrado: escribe su frase de paso.")
         })?;
-        cifrado::descifrar(&contenido, frase)?
+        match cifrado::descifrar(&contenido, frase) {
+            Ok(claro) => claro,
+            Err(ErrorCifrado::ArchivoInvalido | ErrorCifrado::FraseIncorrectaOArchivoDanado) => {
+                return Err(frase_incorrecta(MENSAJE_FRASE));
+            }
+            Err(error) => return Err(error.into()),
+        }
     } else {
         contenido
     };
@@ -610,6 +929,8 @@ pub fn sincronizar_al_abrir<R: Runtime>(app: AppHandle<R>) {
 mod tests {
     use super::*;
     use crate::adaptadores::SecretosEnMemoria;
+    use aplicacion::puertos::AlmacenEventos;
+    use dominio::libro::{TipoCuenta, TipoMovimiento};
     use tempfile::TempDir;
 
     const FRASE: &str = "una frase de paso larga";
@@ -622,8 +943,302 @@ mod tests {
         ParametrosKdf::nuevos(8, 1, 1).unwrap()
     }
 
+    fn evento_cuenta(id: &str, cuenta_id: &str, saldo: &str) -> EventoLibro {
+        EventoLibro {
+            id: id.to_string(),
+            momento: "2026-11-20T09:00:00Z".to_string(),
+            dispositivo_origen: "dispositivo-prueba".to_string(),
+            datos: DatosEvento::CuentaCreada(CuentaCreada {
+                cuenta_id: cuenta_id.to_string(),
+                nombre: "Efectivo".to_string(),
+                tipo: TipoCuenta::Efectivo,
+                moneda: "USD".to_string(),
+                saldo_inicial: saldo.to_string(),
+            }),
+        }
+    }
+
+    fn libro_con_todos_los_eventos() -> AlmacenEventosSqlite {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().unwrap();
+        let eventos = [
+            evento_cuenta("ev-1", "c-1", "100.00"),
+            EventoLibro {
+                id: "ev-2".into(),
+                momento: "2026-11-20T09:01:00Z".into(),
+                dispositivo_origen: "laptop".into(),
+                datos: DatosEvento::CategoriaCreada(CategoriaCreada {
+                    categoria_id: "cat-1".into(),
+                    nombre: "Comida".into(),
+                    tipo: TipoMovimiento::Gasto,
+                }),
+            },
+            EventoLibro {
+                id: "ev-3".into(),
+                momento: "2026-11-20T09:02:00Z".into(),
+                dispositivo_origen: "laptop".into(),
+                datos: DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+                    movimiento_id: "mov-1".into(),
+                    cuenta_id: "c-1".into(),
+                    tipo: TipoMovimiento::Gasto,
+                    monto: "10.00".into(),
+                    fecha: "2026-11-20".into(),
+                    categoria_id: "cat-1".into(),
+                    nota: Some("Almuerzo".into()),
+                }),
+            },
+            EventoLibro {
+                id: "ev-4".into(),
+                momento: "2026-11-20T09:03:00Z".into(),
+                dispositivo_origen: "laptop".into(),
+                datos: DatosEvento::MovimientoCorregido(MovimientoCorregido {
+                    ajuste_id: "aj-1".into(),
+                    cuenta_id: "c-1".into(),
+                    movimiento_id: "mov-1".into(),
+                    monto_correcto: "8.00".into(),
+                    diferencia: "2.00".into(),
+                    fecha: "2026-11-20".into(),
+                }),
+            },
+            EventoLibro {
+                id: "ev-5".into(),
+                momento: "2026-11-20T09:04:00Z".into(),
+                dispositivo_origen: "laptop".into(),
+                datos: DatosEvento::TasaRegistrada(TasaRegistrada {
+                    tasa_id: "t-1".into(),
+                    origen: "USD".into(),
+                    destino: "VES".into(),
+                    valor: "36.50".into(),
+                    fecha: "2026-11-20".into(),
+                    fuente: "BCV".into(),
+                }),
+            },
+            EventoLibro {
+                id: "ev-6".into(),
+                momento: "2026-11-20T09:05:00Z".into(),
+                dispositivo_origen: "laptop".into(),
+                datos: DatosEvento::TasaEliminada(TasaEliminada {
+                    tasa_id: "t-1".into(),
+                }),
+            },
+            EventoLibro {
+                id: "ev-7".into(),
+                momento: "2026-11-20T09:06:00Z".into(),
+                dispositivo_origen: "laptop".into(),
+                datos: DatosEvento::MonedaBaseCambiada(MonedaBaseCambiada {
+                    codigo: "USD".into(),
+                }),
+            },
+            EventoLibro {
+                id: "ev-8".into(),
+                momento: "2026-11-20T09:07:00Z".into(),
+                dispositivo_origen: "laptop".into(),
+                datos: DatosEvento::MonedaCreada(MonedaCreada {
+                    codigo: "ORO".into(),
+                    nombre: "Gramos de oro".into(),
+                    simbolo: "g".into(),
+                    decimales: 3,
+                }),
+            },
+            EventoLibro {
+                id: "ev-9".into(),
+                momento: "2026-11-20T09:08:00Z".into(),
+                dispositivo_origen: "servidor".into(),
+                datos: DatosEvento::GastoDeGrupoAplicado(GastoDeGrupoAplicado {
+                    origen_id: "cambio-1".into(),
+                    cuenta_id: "c-1".into(),
+                    grupo_id: "g-1".into(),
+                    grupo_nombre: "Viaje".into(),
+                    gasto_id: "gasto-1".into(),
+                    concepto: "Cena".into(),
+                    monto: "5.00".into(),
+                    fecha: "2026-11-20".into(),
+                    con_residuo: false,
+                }),
+            },
+        ];
+        for evento in eventos {
+            AlmacenEventos::guardar(&mut almacen, evento).unwrap();
+        }
+        almacen
+    }
+
     fn tipo(r: Result<impl std::fmt::Debug, ErrorLibroDto>) -> TipoErrorLibro {
         r.unwrap_err().tipo
+    }
+
+    #[test]
+    fn exportar_libro_incluye_todos_los_eventos_y_no_modifica_el_libro() {
+        let almacen = libro_con_todos_los_eventos();
+        let antes = AlmacenEventos::listar(&almacen).unwrap();
+
+        let (texto, cantidad) = nucleo::texto_de_exportacion(&almacen).unwrap();
+        let despues = AlmacenEventos::listar(&almacen).unwrap();
+        let lineas: Vec<&str> = texto.lines().collect();
+        let encabezado: serde_json::Value = serde_json::from_str(lineas[0]).unwrap();
+
+        assert_eq!(cantidad, 9);
+        assert_eq!(encabezado["formato"], "cuentas-claras-libro");
+        assert_eq!(encabezado["version"], 1);
+        assert_eq!(encabezado["eventos"], 9);
+        assert_eq!(lineas.len(), 10);
+        assert_eq!(antes, despues);
+        assert!(!texto.contains("token"));
+        assert!(!texto.contains("frase"));
+    }
+
+    #[test]
+    fn importar_y_reimportar_el_archivo_es_idempotente() {
+        let fuente = libro_con_todos_los_eventos();
+        let (texto, _) = nucleo::texto_de_exportacion(&fuente).unwrap();
+        let mut destino = AlmacenEventosSqlite::en_memoria().unwrap();
+
+        let primero = nucleo::importar_texto(&mut destino, &texto).unwrap();
+        let segundo = nucleo::importar_texto(&mut destino, &texto).unwrap();
+
+        assert_eq!(primero.nuevos, 9);
+        assert_eq!(primero.existentes, 0);
+        assert!(primero.rechazados.is_empty());
+        assert_eq!(segundo.nuevos, 0);
+        assert_eq!(segundo.existentes, 9);
+        assert!(segundo.rechazados.is_empty());
+        assert_eq!(
+            AlmacenEventos::listar(&destino).unwrap(),
+            AlmacenEventos::listar(&fuente).unwrap()
+        );
+    }
+
+    #[test]
+    fn importar_archivo_parcial_no_elimina_eventos_locales() {
+        let fuente = libro_con_todos_los_eventos();
+        let (texto, _) = nucleo::texto_de_exportacion(&fuente).unwrap();
+        let lineas: Vec<&str> = texto.lines().collect();
+        let mut encabezado: serde_json::Value = serde_json::from_str(lineas[0]).unwrap();
+        encabezado["eventos"] = serde_json::json!(1);
+        let parcial = format!("{}\n{}\n", encabezado, lineas[2]);
+
+        let mut destino = AlmacenEventosSqlite::en_memoria().unwrap();
+        AlmacenEventos::guardar(&mut destino, evento_cuenta("local", "c-local", "50.00")).unwrap();
+        let informe = nucleo::importar_texto(&mut destino, &parcial).unwrap();
+
+        let eventos = AlmacenEventos::listar(&destino).unwrap();
+        assert_eq!(informe.nuevos, 1);
+        assert!(eventos.iter().any(|evento| evento.id == "local"));
+        assert!(eventos.iter().any(|evento| evento.id == "ev-2"));
+        assert_eq!(eventos.len(), 2);
+    }
+
+    #[test]
+    fn archivo_invalido_se_rechaza_completo_antes_de_importar() {
+        let mut destino = AlmacenEventosSqlite::en_memoria().unwrap();
+        let texto = concat!(
+            "{\"formato\":\"cuentas-claras-libro\",\"version\":1,",
+            "\"exportado_en\":\"2026-11-26T12:00:00Z\",\"eventos\":2}\n",
+            "{\"id\":\"ev-1\",\"tipo\":\"CuentaCreada\",",
+            "\"registrado_en\":\"2026-11-20T09:00:00Z\",",
+            "\"dispositivo\":\"laptop\",\"datos\":{\"cuenta_id\":\"c-1\",",
+            "\"nombre\":\"Efectivo\",\"tipo\":\"efectivo\",",
+            "\"moneda\":\"USD\",\"saldo_inicial\":\"100.00\"}}\n",
+            "{\"id\":\"ev-2\",\"tipo\":\"TipoDesconocido\",",
+            "\"registrado_en\":\"2026-11-20T09:01:00Z\",",
+            "\"dispositivo\":\"laptop\",\"datos\":{}}\n"
+        );
+
+        assert_eq!(
+            tipo(nucleo::importar_texto(&mut destino, texto)),
+            TipoErrorLibro::ArchivoInvalido
+        );
+        assert!(AlmacenEventos::listar(&destino).unwrap().is_empty());
+    }
+
+    #[test]
+    fn importar_rechaza_id_conflictivo_y_aplica_el_resto() {
+        let mut destino = AlmacenEventosSqlite::en_memoria().unwrap();
+        AlmacenEventos::guardar(&mut destino, evento_cuenta("ev-1", "c-local", "100.00")).unwrap();
+        let fuente = libro_con_todos_los_eventos();
+        let (texto, _) = nucleo::texto_de_exportacion(&fuente).unwrap();
+
+        let informe = nucleo::importar_texto(&mut destino, &texto).unwrap();
+
+        assert_eq!(informe.rechazados.len(), 1);
+        assert_eq!(informe.rechazados[0].id, "ev-1");
+        assert_eq!(informe.nuevos, 8);
+        assert_eq!(AlmacenEventos::listar(&destino).unwrap().len(), 9);
+        assert_eq!(
+            AlmacenEventos::listar(&destino).unwrap()[0],
+            evento_cuenta("ev-1", "c-local", "100.00")
+        );
+    }
+
+    #[test]
+    fn importar_identifica_una_version_de_formato_no_soportada() {
+        let mut destino = AlmacenEventosSqlite::en_memoria().unwrap();
+        let texto = "{\"formato\":\"cuentas-claras-libro\",\"version\":2,\
+            \"exportado_en\":\"2026-11-26T12:00:00Z\",\"eventos\":0}\n";
+        let error = nucleo::importar_texto(&mut destino, texto).unwrap_err();
+        assert_eq!(error.tipo, TipoErrorLibro::VersionNoSoportada);
+        assert!(error.mensaje.contains('2') && error.mensaje.contains('1'));
+        assert!(AlmacenEventos::listar(&destino).unwrap().is_empty());
+    }
+
+    #[test]
+    fn importar_rechaza_un_conteo_que_no_coincide_con_el_archivo() {
+        let fuente = libro_con_todos_los_eventos();
+        let (texto, _) = nucleo::texto_de_exportacion(&fuente).unwrap();
+        let lineas: Vec<&str> = texto.lines().collect();
+        let mut encabezado: serde_json::Value = serde_json::from_str(lineas[0]).unwrap();
+        encabezado["eventos"] = serde_json::json!(10);
+        let texto = format!(
+            "{}\n{}\n",
+            encabezado,
+            lineas
+                .iter()
+                .skip(1)
+                .copied()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let mut destino = AlmacenEventosSqlite::en_memoria().unwrap();
+
+        assert_eq!(
+            tipo(nucleo::importar_texto(&mut destino, &texto)),
+            TipoErrorLibro::ArchivoInvalido
+        );
+        assert!(AlmacenEventos::listar(&destino).unwrap().is_empty());
+    }
+
+    #[test]
+    fn exportar_sin_cifrar_escribe_jsonl_legible_sin_frase() {
+        let fuente = libro_con_todos_los_eventos();
+        let tmp = TempDir::new().unwrap();
+        let ruta = tmp.path().join("libro.jsonl");
+
+        let resultado = exportar(&fuente, &ruta, false, None, &baratos()).unwrap();
+
+        let texto = fs::read_to_string(ruta).unwrap();
+        let encabezado: serde_json::Value =
+            serde_json::from_str(texto.lines().next().unwrap()).unwrap();
+        assert_eq!(resultado.eventos, 9);
+        assert_eq!(encabezado["eventos"], 9);
+        assert!(texto.lines().count() > 1);
+        assert!(!texto.contains(FRASE));
+    }
+
+    #[test]
+    fn exportacion_cifrada_se_importa_con_parametros_kdf_baratos_en_pruebas() {
+        let fuente = libro_con_todos_los_eventos();
+        let tmp = TempDir::new().unwrap();
+        let ruta = tmp.path().join("libro.ccl");
+        exportar(&fuente, &ruta, true, Some(FRASE), &baratos()).unwrap();
+
+        let texto = texto_de_importacion(&ruta, Some(FRASE)).unwrap();
+        let mut destino = AlmacenEventosSqlite::en_memoria().unwrap();
+        let informe = nucleo::importar_texto(&mut destino, &texto).unwrap();
+
+        assert_eq!(informe.nuevos, 9);
+        assert_eq!(
+            AlmacenEventos::listar(&destino).unwrap(),
+            AlmacenEventos::listar(&fuente).unwrap()
+        );
     }
 
     #[test]
@@ -738,6 +1353,22 @@ mod tests {
         let ultimo = cifrado.len() - 2;
         cifrado[ultimo] = if cifrado[ultimo] == b'A' { b'B' } else { b'A' };
         fs::write(&ruta, cifrado).unwrap();
+
+        assert_eq!(
+            texto_de_importacion(&ruta, Some(FRASE)),
+            Err(frase_incorrecta(MENSAJE_FRASE))
+        );
+    }
+
+    #[test]
+    fn importar_un_archivo_con_cabecera_cifrada_alterada_muestra_error_de_dano() {
+        let tmp = TempDir::new().unwrap();
+        let ruta = tmp.path().join("respaldo.cc");
+        let archivo = cifrado::cifrar(b"contenido", FRASE, &baratos()).unwrap();
+        let archivo = String::from_utf8(archivo).unwrap();
+        let (cabecera, cuerpo) = archivo.split_once('\n').unwrap();
+        let cabecera = cabecera.replace(FORMATO_CIFRADO, "formato-alterado");
+        fs::write(&ruta, format!("{cabecera}\n{cuerpo}")).unwrap();
 
         assert_eq!(
             texto_de_importacion(&ruta, Some(FRASE)),

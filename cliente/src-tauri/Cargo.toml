@@ -42,6 +42,7 @@ rust_decimal.workspace = true
 # Tablas de sincronización (cola_gastos, estado_sincronizacion) que no tienen
 # puerto en `aplicacion`. Misma versión que `infraestructura`: un solo SQLite.
 rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = "0.4.45"
 
 [dev-dependencies]
 tempfile = "3"
