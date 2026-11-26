@@ -5,6 +5,10 @@
 
 mod almacen_sesion_keyring;
 mod cliente_social_http;
+mod secretos_sincronizacion;
 
-pub use almacen_sesion_keyring::AlmacenSesionKeyring;
+pub use almacen_sesion_keyring::{AlmacenSesionKeyring, ErrorAlmacenKeyring};
 pub use cliente_social_http::ClienteSocialHttp;
+#[cfg(test)]
+pub use secretos_sincronizacion::SecretosEnMemoria;
+pub use secretos_sincronizacion::{SecretosSincronizacion, SecretosSincronizacionKeyring};

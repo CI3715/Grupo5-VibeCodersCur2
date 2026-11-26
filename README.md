@@ -141,9 +141,15 @@ instancia necesita su propio directorio de datos (para no compartir el
 mismo `cuentas-claras.db`) y su propio nombre de dispositivo (para que el
 orden determinista del libro pueda distinguirlos).
 
-> Los nombres exactos de estas variables los fija Angel al conectar los
-> comandos de sincronización; los siguientes son los acordados para esta
-> entrega. Si cambian, actualiza esta sección.
+La app lee dos variables de entorno al arrancar:
+
+- `CUENTAS_CLARAS_DATOS`: carpeta de datos de la instancia. Ahí quedan la
+  base, `device_id.txt` y la copia local del repositorio Git. Sin ella se
+  usa la carpeta de datos normal de Tauri.
+- `CUENTAS_CLARAS_DISPOSITIVO`: nombre del dispositivo. Solo admite letras,
+  números, `-`, `_` y `.`, porque es el nombre de su carpeta en el destino.
+  Se guarda en `device_id.txt`, así que la instancia sigue siendo el mismo
+  dispositivo aunque después se abra sin la variable.
 
 ```bash
 # Terminal 1 — "dispositivo-laptop"
@@ -157,9 +163,10 @@ CUENTAS_CLARAS_DISPOSITIVO=dispositivo-escritorio \
 npm run tauri dev
 ```
 
-Cada instancia también debe usar un **servicio de keyring distinto** (lo
-hace Angel al guardar credenciales y frase), para que no se pisen las
-credenciales ni la frase de cifrado de una instancia con las de la otra.
+La frase de paso y las credenciales de Git se guardan en el keyring del
+sistema, en un servicio por dispositivo
+(`com.vibecoders.cuentasclaras.sincronizacion-libro.<dispositivo>`): las dos
+instancias no se pisan la frase ni las credenciales.
 
 En WSL, el keyring del sistema suele no estar disponible sin un servicio de
 secretos activo. Si no lo tienes, usa Windows directamente para esta

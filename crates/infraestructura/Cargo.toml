@@ -14,6 +14,10 @@ thiserror.workspace = true
 rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = "0.4.45"
 uuid = { version = "1.27.0", features = ["v4"] }
+# Adaptador de Git para sincronizar el libro (Entrega 8). Sin SSH: solo HTTPS
+# con usuario y token, y rutas locales. libgit2 y OpenSSL se compilan con el
+# crate, así nadie necesita instalarlos aparte.
+git2 = { version = "0.21", default-features = false, features = ["https", "vendored-libgit2", "vendored-openssl"] }
 
 [dev-dependencies]
 tempfile = "3"

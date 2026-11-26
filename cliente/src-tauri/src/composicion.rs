@@ -12,6 +12,12 @@ use infraestructura::{GeneradorIdsUuid, RelojSistema};
 
 use crate::adaptadores::{AlmacenSesionKeyring, ClienteSocialHttp};
 
+/// Carpeta de datos de esta instancia, en vez del `app_data_dir` de Tauri.
+pub const VARIABLE_DATOS: &str = "CUENTAS_CLARAS_DATOS";
+/// Nombre legible del dispositivo (por ejemplo, `dispositivo-laptop`), en
+/// vez del UUID que se genera la primera vez.
+pub const VARIABLE_DISPOSITIVO: &str = "CUENTAS_CLARAS_DISPOSITIVO";
+
 pub struct Servicios {
     /// SQLite no admite escrituras simultáneas desde varios hilos con la misma
     /// conexión; el `Mutex` hace que los comandos la usen de a uno.
@@ -34,6 +40,12 @@ impl Servicios {
         // Creamos la ruta para el archivo del dispositivo dentro
         // del directorio de datos de la app
         let ruta_dispositivo = directorio_datos.join("device_id.txt");
+        if let Some(nombre) = nombre_de_dispositivo_del_entorno()? {
+            // Se guarda en el archivo: la instancia sigue siendo el mismo
+            // dispositivo aunque después se abra sin la variable.
+            std::fs::create_dir_all(directorio_datos)?;
+            std::fs::write(&ruta_dispositivo, &nombre)?;
+        }
         let dispositivo = IdentificadorDispositivoArchivo::new(ruta_dispositivo)?;
 
         Ok(Self {
@@ -64,6 +76,34 @@ impl Servicios {
     }
 }
 
+/// Lee [`VARIABLE_DISPOSITIVO`]. El nombre se usa como carpeta del
+/// dispositivo en el destino de sincronización, así que solo acepta letras,
+/// números, `-`, `_` y `.`.
+fn nombre_de_dispositivo_del_entorno() -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let Some(nombre) = std::env::var_os(VARIABLE_DISPOSITIVO) else {
+        return Ok(None);
+    };
+    let nombre = nombre.to_string_lossy().trim().to_string();
+    if nombre.is_empty() {
+        return Ok(None);
+    }
+    if !nombre_de_dispositivo_valido(&nombre) {
+        return Err(format!(
+            "{VARIABLE_DISPOSITIVO} solo admite letras, números, '-', '_' y '.': {nombre:?}"
+        )
+        .into());
+    }
+    Ok(Some(nombre))
+}
+
+fn nombre_de_dispositivo_valido(nombre: &str) -> bool {
+    nombre != "."
+        && nombre != ".."
+        && nombre
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 /// Piezas de la sesión con el servidor (Entrega 5). Van aparte de `Servicios`
 /// porque los comandos de sesión son asíncronos y no usan el libro local:
 /// nada personal depende de la sesión.
@@ -83,6 +123,21 @@ impl ServiciosSesion {
             cliente: ClienteSocialHttp::desde_entorno(),
             almacen: AlmacenSesionKeyring::nuevo(),
             reloj: RelojSistema,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nombre_de_dispositivo_valido;
+
+    #[test]
+    fn el_nombre_de_dispositivo_sirve_como_carpeta() {
+        for nombre in ["dispositivo-laptop", "telefono_2", "pc.casa"] {
+            assert!(nombre_de_dispositivo_valido(nombre), "{nombre}");
+        }
+        for nombre in ["..", "a/b", r"a\b", "con espacio", "ñandú"] {
+            assert!(!nombre_de_dispositivo_valido(nombre), "{nombre}");
         }
     }
 }
