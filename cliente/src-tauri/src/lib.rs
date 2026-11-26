@@ -3,10 +3,14 @@ mod commands;
 mod composicion;
 mod sincronizacion;
 
+use std::path::PathBuf;
+
+use aplicacion::puertos::IdentificadorDispositivo;
 use tauri::Manager;
 
+use commands::libro::ServiciosLibro;
 use commands::sincronizacion::{COMANDO_REGISTRAR_GASTO, manejador, manejar_registrar_gasto};
-use composicion::{Servicios, ServiciosSesion};
+use composicion::{Servicios, ServiciosSesion, VARIABLE_DATOS};
 use sincronizacion::ServiciosSincronizacion;
 
 /// Punto de entrada de la aplicación Tauri: configura y abre la ventana
@@ -57,6 +61,11 @@ pub fn run() {
         commands::sincronizacion::obtener_cuenta_grupo,
         commands::sincronizacion::listar_cola,
         commands::sincronizacion::reiniciar_cursor,
+        commands::libro::exportar_libro,
+        commands::libro::importar_libro,
+        commands::libro::configurar_sincronizacion,
+        commands::libro::sincronizar_libro,
+        commands::libro::estado_sincronizacion_libro,
     ]);
 
     tauri::Builder::default()
@@ -80,14 +89,26 @@ pub fn run() {
 
             // La base de datos vive en la carpeta de datos de la app, que Tauri
             // resuelve según el sistema operativo y el `identifier` de
-            // tauri.conf.json.
-            let directorio_datos = app.path().app_data_dir()?;
-            app.manage(Servicios::abrir(&directorio_datos)?);
+            // tauri.conf.json. `CUENTAS_CLARAS_DATOS` la cambia, para levantar
+            // dos instancias en la misma máquina (ver README).
+            let directorio_datos = match std::env::var_os(VARIABLE_DATOS) {
+                Some(ruta) if !ruta.is_empty() => PathBuf::from(ruta),
+                _ => app.path().app_data_dir()?,
+            };
+            let servicios = Servicios::abrir(&directorio_datos)?;
+            let dispositivo = servicios.dispositivo.obtener();
+            log::info!("Dispositivo: {dispositivo}");
+            app.manage(servicios);
+            // Frase y credenciales del libro: un servicio del keyring por
+            // dispositivo, así dos instancias no se pisan.
+            app.manage(ServiciosLibro::nuevo(&directorio_datos, &dispositivo));
             app.manage(ServiciosSesion::desde_entorno());
             // Después de Servicios: usa la base que este ya creó y migró.
             app.manage(ServiciosSincronizacion::abrir(&directorio_datos)?);
             // Al abrir con sesión, cada 5 minutos y al volver la conexión.
             sincronizacion::iniciar_disparadores(app.handle().clone());
+            // Entrega 8: el libro se sincroniza al abrir si hay un destino.
+            commands::libro::sincronizar_al_abrir(app.handle().clone());
 
             Ok(())
         })
