@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::Value;
 use thiserror::Error;
+use uuid::Uuid;
 
 use crate::puertos::{
     AlmacenEventos, CuentaDeGrupo, DatosEvento, EventoLibro, GeneradorIds,
@@ -16,6 +17,8 @@ use dominio::{
 };
 
 const TIPO_PARTE_GASTO: &str = "ParteDeGastoDeGrupo";
+const NAMESPACE_PARTES_GRUPO: Uuid = Uuid::from_u128(0x9e7d_5d43_9bb7_4a1f_8c3d_69d4_2860_0a71);
+const DISPOSITIVO_ORIGEN_PARTES_GRUPO: &str = "cuentas-claras-servidor";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CambioSincronizado {
@@ -115,8 +118,8 @@ impl AplicarCambios {
         cambios: &[CambioSincronizado],
         nuevo_cursor: i64,
         sincronizado_en: &str,
-        generador_ids: &G,
-        dispositivo: &D,
+        _generador_ids: &G,
+        _dispositivo: &D,
     ) -> Result<ResumenCambios, ErrorAplicarCambios<A::Error>>
     where
         A: AlmacenEventos,
@@ -124,14 +127,16 @@ impl AplicarCambios {
         D: IdentificadorDispositivo,
     {
         let eventos = almacen.listar().map_err(ErrorAplicarCambios::Almacen)?;
-        let mut vistos: HashSet<String> = eventos
+        let mut ids_eventos: HashSet<String> =
+            eventos.iter().map(|evento| evento.id.clone()).collect();
+        let mut origenes_vistos: HashSet<String> = eventos
             .iter()
             .filter_map(|evento| evento.datos.origen_id().map(str::to_string))
             .collect();
         let pendientes = almacen
             .listar_pendientes()
             .map_err(ErrorAplicarCambios::Almacen)?;
-        vistos.extend(
+        origenes_vistos.extend(
             pendientes
                 .iter()
                 .map(|pendiente| pendiente.origen_id.clone()),
@@ -150,7 +155,8 @@ impl AplicarCambios {
                 resumen.ignorados += 1;
                 continue;
             }
-            if !vistos.insert(cambio.id.clone()) {
+            let id_evento = id_evento_parte_grupo(&cambio.id);
+            if ids_eventos.contains(&id_evento) || origenes_vistos.contains(&cambio.id) {
                 resumen.ignorados += 1;
                 continue;
             }
@@ -179,18 +185,17 @@ impl AplicarCambios {
 
             match aplicable {
                 Some(datos_evento) => {
-                    lote.eventos_nuevos.push(evento_local(
-                        datos_evento,
-                        generador_ids,
-                        dispositivo,
-                        sincronizado_en,
-                    ));
+                    ids_eventos.insert(id_evento.clone());
+                    origenes_vistos.insert(cambio.id.clone());
+                    lote.eventos_nuevos
+                        .push(evento_local(id_evento, datos_evento));
                     resumen.aplicados += 1;
                 }
                 // Sin cuenta elegida, o la cuenta no puede recibirlo (moneda
                 // que este dispositivo no conoce, cuenta de otra moneda o que
                 // ya no existe): queda pendiente y se ve en la app.
                 None => {
+                    origenes_vistos.insert(cambio.id.clone());
                     lote.pendientes_nuevos.push(PendienteDeAplicar {
                         origen_id: cambio.id.clone(),
                         grupo_id: parte.grupo_id,
@@ -219,9 +224,9 @@ impl ElegirCuentaDeGrupo {
         grupo_id: &str,
         moneda_grupo: &str,
         cuenta_id: &str,
-        ahora: &str,
-        generador_ids: &G,
-        dispositivo: &D,
+        _ahora: &str,
+        _generador_ids: &G,
+        _dispositivo: &D,
     ) -> Result<ResultadoElegirCuentaGrupo, ErrorElegirCuentaGrupo<A::Error>>
     where
         A: AlmacenEventos,
@@ -248,10 +253,15 @@ impl ElegirCuentaDeGrupo {
             .listar_pendientes()
             .map_err(ErrorElegirCuentaGrupo::Almacen)?;
         let eventos_existentes = almacen.listar().map_err(ErrorElegirCuentaGrupo::Almacen)?;
-        let ya_aplicados: HashSet<String> = eventos_existentes
+        let mut ya_aplicados: HashSet<String> = eventos_existentes
             .iter()
-            .filter_map(|evento| evento.datos.origen_id().map(str::to_string))
+            .map(|evento| evento.id.clone())
             .collect();
+        ya_aplicados.extend(
+            eventos_existentes
+                .iter()
+                .filter_map(|evento| evento.datos.origen_id().map(str::to_string)),
+        );
         let mut lote = LoteDeCambios {
             nuevo_cursor: almacen
                 .cursor_sincronizacion()
@@ -269,7 +279,8 @@ impl ElegirCuentaDeGrupo {
             .iter()
             .filter(|pendiente| pendiente.grupo_id == grupo_id)
         {
-            if ya_aplicados.contains(&pendiente.origen_id) {
+            let id_evento = id_evento_parte_grupo(&pendiente.origen_id);
+            if ya_aplicados.contains(&id_evento) || ya_aplicados.contains(&pendiente.origen_id) {
                 lote.ids_pendientes_resueltos
                     .push(pendiente.origen_id.clone());
                 continue;
@@ -289,12 +300,10 @@ impl ElegirCuentaDeGrupo {
             let datos_evento = parte.evento(&pendiente.origen_id, cuenta_id);
             Movimiento::desde_gasto_de_grupo(&datos_evento, &cuenta)
                 .map_err(ErrorElegirCuentaGrupo::Movimiento)?;
-            lote.eventos_nuevos.push(evento_local(
-                datos_evento,
-                generador_ids,
-                dispositivo,
-                ahora,
-            ));
+            lote.eventos_nuevos
+                .push(evento_local(id_evento.clone(), datos_evento));
+            ya_aplicados.insert(id_evento);
+            ya_aplicados.insert(pendiente.origen_id.clone());
             lote.ids_pendientes_resueltos
                 .push(pendiente.origen_id.clone());
             aplicados += 1;
@@ -355,22 +364,20 @@ fn reconstruir_cuenta(
         .transpose()
 }
 
-fn evento_local<G, D>(
-    datos: GastoDeGrupoAplicado,
-    generador_ids: &G,
-    dispositivo: &D,
-    momento: &str,
-) -> EventoLibro
-where
-    G: GeneradorIds,
-    D: IdentificadorDispositivo,
-{
+fn evento_local(id: String, datos: GastoDeGrupoAplicado) -> EventoLibro {
     EventoLibro {
-        id: generador_ids.generar(),
-        momento: momento.to_string(),
-        dispositivo_origen: dispositivo.obtener(),
+        // El servidor no envía un timestamp de registro con la parte. La
+        // fecha del gasto y un origen fijo producen los mismos metadatos en
+        // todos los dispositivos, además del mismo id derivado.
+        id,
+        momento: format!("{}T00:00:00Z", datos.fecha),
+        dispositivo_origen: DISPOSITIVO_ORIGEN_PARTES_GRUPO.to_string(),
         datos: DatosEvento::GastoDeGrupoAplicado(datos),
     }
+}
+
+fn id_evento_parte_grupo(origen_id: &str) -> String {
+    Uuid::new_v5(&NAMESPACE_PARTES_GRUPO, origen_id.as_bytes()).to_string()
 }
 
 fn monedas_disponibles(eventos: &[EventoLibro]) -> Vec<dominio::cambio::Moneda> {
@@ -469,6 +476,89 @@ mod tests {
                 .map(|n| format!("evento-generado-{n}"))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn la_misma_parte_crea_el_mismo_evento_en_dispositivos_distintos() {
+        let mut laptop = AlmacenEventosMemoria::nuevo();
+        let mut telefono = AlmacenEventosMemoria::nuevo();
+        cuenta(&mut laptop, "200.00");
+        cuenta(&mut telefono, "200.00");
+        let dispositivo_laptop = IdentificadorDispositivoFalso::nuevo("laptop");
+        let dispositivo_telefono = IdentificadorDispositivoFalso::nuevo("telefono");
+        let ids_laptop = ids(0);
+        let ids_telefono = ids(0);
+
+        ElegirCuentaDeGrupo::ejecutar(
+            &mut laptop,
+            "grupo-1",
+            "USD",
+            "cuenta-1",
+            AHORA,
+            &ids_laptop,
+            &dispositivo_laptop,
+        )
+        .unwrap();
+        ElegirCuentaDeGrupo::ejecutar(
+            &mut telefono,
+            "grupo-1",
+            "USD",
+            "cuenta-1",
+            AHORA,
+            &ids_telefono,
+            &dispositivo_telefono,
+        )
+        .unwrap();
+
+        let cambio = parte("cambio-compartido", "grupo-1", "25.00");
+        AplicarCambios::ejecutar(
+            &mut laptop,
+            std::slice::from_ref(&cambio),
+            1,
+            AHORA,
+            &ids_laptop,
+            &dispositivo_laptop,
+        )
+        .unwrap();
+        AplicarCambios::ejecutar(
+            &mut telefono,
+            &[cambio],
+            1,
+            AHORA,
+            &ids_telefono,
+            &dispositivo_telefono,
+        )
+        .unwrap();
+
+        let evento_laptop = laptop
+            .listar()
+            .unwrap()
+            .into_iter()
+            .find(|evento| matches!(evento.datos, DatosEvento::GastoDeGrupoAplicado(_)))
+            .unwrap();
+        let evento_telefono = telefono
+            .listar()
+            .unwrap()
+            .into_iter()
+            .find(|evento| matches!(evento.datos, DatosEvento::GastoDeGrupoAplicado(_)))
+            .unwrap();
+        assert_eq!(evento_laptop, evento_telefono);
+        assert_ne!(evento_laptop.id, "cambio-compartido");
+        assert!(uuid::Uuid::parse_str(&evento_laptop.id).is_ok());
+
+        let informe = laptop.importar_eventos(vec![evento_telefono]).unwrap();
+        assert_eq!(informe.nuevos, 0);
+        assert_eq!(informe.existentes, 1);
+        assert!(informe.rechazados.is_empty());
+        assert_eq!(
+            laptop
+                .listar()
+                .unwrap()
+                .iter()
+                .filter(|evento| matches!(evento.datos, DatosEvento::GastoDeGrupoAplicado(_)))
+                .count(),
+            1
+        );
     }
 
     #[test]

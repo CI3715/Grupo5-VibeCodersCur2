@@ -268,12 +268,13 @@ impl Tasa {
 
 /// Selecciona la tasa aplicable para una fecha de consulta.
 ///
-/// `tasas` debe conservar el orden en que fueron registradas.
+/// `tasas` debe conservar el orden determinista del libro: momento de
+/// registro, dispositivo de origen e identificador.
 ///
 /// Primero se consideran únicamente las tasas cuya fecha sea menor
 /// o igual a la fecha consultada. Entre ellas se selecciona la fecha
 /// más reciente. Si existen varias tasas en esa misma fecha, gana
-/// la última registrada.
+/// la última según el orden determinista del libro.
 pub fn seleccionar_tasa_vigente(tasas: &[Tasa], fecha_consulta: Fecha) -> Option<&Tasa> {
     let mut seleccionada: Option<&Tasa> = None;
 
@@ -284,8 +285,8 @@ pub fn seleccionar_tasa_vigente(tasas: &[Tasa], fecha_consulta: Fecha) -> Option
             }
 
             // El >= es intencional:
-            // si tienen la misma fecha, la que aparece después
-            // en el vector fue registrada más recientemente.
+            // si tienen la misma fecha, gana la última según el orden
+            // determinista de los eventos.
             Some(actual) if tasa.fecha() >= actual.fecha() => {
                 seleccionada = Some(tasa);
             }

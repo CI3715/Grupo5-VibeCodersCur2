@@ -135,7 +135,7 @@ fn reproduce_el_ejemplo_23_de_patrimonio_consolidado() {
             .iter()
             .map(|subtotal| (subtotal.moneda.as_str(), subtotal.total.as_str()))
             .collect::<Vec<_>>(),
-        vec![("VES", "88700.00"), ("USD", "200.00"), ("USDT", "50.00"),]
+        vec![("USD", "200.00"), ("USDT", "50.00"), ("VES", "88700.00"),]
     );
     let consolidado_ves = &patrimonio_ves.consolidado;
     assert!(
@@ -153,7 +153,8 @@ fn reproduce_el_ejemplo_23_de_patrimonio_consolidado() {
     assert_eq!(consolidado_ves.tasas_usadas[1].fuente, "casa de cambio");
     assert!(!consolidado_ves.tasas_usadas[1].inversa);
 
-    cambiar_moneda_base(&mut almacen, &reloj, "USD", "evento-base-usd");
+    let reloj_despues = RelojFalso::nuevo("2026-10-23T12:01:00Z");
+    cambiar_moneda_base(&mut almacen, &reloj_despues, "USD", "evento-base-usd");
 
     let patrimonio_usd_sin_tasa = ConsultarPatrimonio::nuevo(&almacen, &reloj)
         .ejecutar("2026-10-23")
@@ -202,12 +203,12 @@ fn reproduce_el_ejemplo_23_de_patrimonio_consolidado() {
     assert_eq!(consolidado_usd.total, "350.00");
     assert!(patrimonio_usd_completo.faltantes.is_empty());
     assert_eq!(consolidado_usd.tasas_usadas.len(), 2);
-    assert_eq!(consolidado_usd.tasas_usadas[0].origen, "USD");
-    assert_eq!(consolidado_usd.tasas_usadas[0].destino, "VES");
-    assert_eq!(consolidado_usd.tasas_usadas[0].valor, "887.00");
-    assert!(consolidado_usd.tasas_usadas[0].inversa);
-    assert_eq!(consolidado_usd.tasas_usadas[1].origen, "USDT");
-    assert_eq!(consolidado_usd.tasas_usadas[1].destino, "USD");
-    assert_eq!(consolidado_usd.tasas_usadas[1].valor, "1.00");
-    assert!(!consolidado_usd.tasas_usadas[1].inversa);
+    assert_eq!(consolidado_usd.tasas_usadas[0].origen, "USDT");
+    assert_eq!(consolidado_usd.tasas_usadas[0].destino, "USD");
+    assert_eq!(consolidado_usd.tasas_usadas[0].valor, "1.00");
+    assert!(!consolidado_usd.tasas_usadas[0].inversa);
+    assert_eq!(consolidado_usd.tasas_usadas[1].origen, "USD");
+    assert_eq!(consolidado_usd.tasas_usadas[1].destino, "VES");
+    assert_eq!(consolidado_usd.tasas_usadas[1].valor, "887.00");
+    assert!(consolidado_usd.tasas_usadas[1].inversa);
 }

@@ -27,8 +27,8 @@ pub(crate) fn monedas_disponibles(eventos: &[EventoLibro]) -> Vec<Moneda> {
 
 /// Reconstruye la moneda base vigente a partir del libro.
 ///
-/// Los eventos se reciben en orden de inserción, por lo que
-/// el último MonedaBaseCambiada representa la selección actual.
+/// Los eventos se reciben en orden determinista, por lo que el último
+/// MonedaBaseCambiada representa la selección actual en todos los dispositivos.
 ///
 /// Si nunca hubo un cambio, la moneda base es USD.
 pub(crate) fn moneda_base_vigente(eventos: &[EventoLibro]) -> String {
