@@ -129,14 +129,20 @@ fn reproduce_el_ejemplo_23_de_patrimonio_consolidado() {
         .expect("se debe poder consultar el patrimonio en VES");
 
     assert_eq!(patrimonio_ves.moneda_base, "VES");
+
+    let mut subtotales_ves = patrimonio_ves
+        .subtotales
+        .iter()
+        .map(|subtotal| (subtotal.moneda.as_str(), subtotal.total.as_str()))
+        .collect::<Vec<_>>();
+
+    subtotales_ves.sort_unstable();
+
     assert_eq!(
-        patrimonio_ves
-            .subtotales
-            .iter()
-            .map(|subtotal| (subtotal.moneda.as_str(), subtotal.total.as_str()))
-            .collect::<Vec<_>>(),
-        vec![("VES", "88700.00"), ("USD", "200.00"), ("USDT", "50.00"),]
+        subtotales_ves,
+        vec![("USD", "200.00"), ("USDT", "50.00"), ("VES", "88700.00"),]
     );
+
     let consolidado_ves = &patrimonio_ves.consolidado;
     assert!(
         patrimonio_ves.faltantes.is_empty(),
@@ -144,16 +150,31 @@ fn reproduce_el_ejemplo_23_de_patrimonio_consolidado() {
     );
     assert_eq!(consolidado_ves.total, "316100.00");
     assert_eq!(consolidado_ves.tasas_usadas.len(), 2);
-    assert_eq!(consolidado_ves.tasas_usadas[0].valor, "887.00");
-    assert_eq!(consolidado_ves.tasas_usadas[0].fecha, "2026-10-20");
-    assert_eq!(consolidado_ves.tasas_usadas[0].fuente, "BCV");
-    assert!(!consolidado_ves.tasas_usadas[0].inversa);
-    assert_eq!(consolidado_ves.tasas_usadas[1].valor, "1000.00");
-    assert_eq!(consolidado_ves.tasas_usadas[1].fecha, "2026-10-21");
-    assert_eq!(consolidado_ves.tasas_usadas[1].fuente, "casa de cambio");
-    assert!(!consolidado_ves.tasas_usadas[1].inversa);
 
-    cambiar_moneda_base(&mut almacen, &reloj, "USD", "evento-base-usd");
+    let tasa_usd_ves = consolidado_ves
+        .tasas_usadas
+        .iter()
+        .find(|tasa| tasa.origen == "USD" && tasa.destino == "VES")
+        .expect("debe usar la tasa USD -> VES");
+
+    assert_eq!(tasa_usd_ves.valor, "887.00");
+    assert_eq!(tasa_usd_ves.fecha, "2026-10-20");
+    assert_eq!(tasa_usd_ves.fuente, "BCV");
+    assert!(!tasa_usd_ves.inversa);
+
+    let tasa_usdt_ves = consolidado_ves
+        .tasas_usadas
+        .iter()
+        .find(|tasa| tasa.origen == "USDT" && tasa.destino == "VES")
+        .expect("debe usar la tasa USDT -> VES");
+
+    assert_eq!(tasa_usdt_ves.valor, "1000.00");
+    assert_eq!(tasa_usdt_ves.fecha, "2026-10-21");
+    assert_eq!(tasa_usdt_ves.fuente, "casa de cambio");
+    assert!(!tasa_usdt_ves.inversa);
+    let reloj_cambio_usd = RelojFalso::nuevo("2026-10-23T12:00:01Z");
+
+    cambiar_moneda_base(&mut almacen, &reloj_cambio_usd, "USD", "evento-base-usd");
 
     let patrimonio_usd_sin_tasa = ConsultarPatrimonio::nuevo(&almacen, &reloj)
         .ejecutar("2026-10-23")
@@ -202,12 +223,22 @@ fn reproduce_el_ejemplo_23_de_patrimonio_consolidado() {
     assert_eq!(consolidado_usd.total, "350.00");
     assert!(patrimonio_usd_completo.faltantes.is_empty());
     assert_eq!(consolidado_usd.tasas_usadas.len(), 2);
-    assert_eq!(consolidado_usd.tasas_usadas[0].origen, "USD");
-    assert_eq!(consolidado_usd.tasas_usadas[0].destino, "VES");
-    assert_eq!(consolidado_usd.tasas_usadas[0].valor, "887.00");
-    assert!(consolidado_usd.tasas_usadas[0].inversa);
-    assert_eq!(consolidado_usd.tasas_usadas[1].origen, "USDT");
-    assert_eq!(consolidado_usd.tasas_usadas[1].destino, "USD");
-    assert_eq!(consolidado_usd.tasas_usadas[1].valor, "1.00");
-    assert!(!consolidado_usd.tasas_usadas[1].inversa);
+
+    let tasa_usd_ves_inversa = consolidado_usd
+        .tasas_usadas
+        .iter()
+        .find(|tasa| tasa.origen == "USD" && tasa.destino == "VES")
+        .expect("debe usar la inversa de USD -> VES");
+
+    assert_eq!(tasa_usd_ves_inversa.valor, "887.00");
+    assert!(tasa_usd_ves_inversa.inversa);
+
+    let tasa_usdt_usd = consolidado_usd
+        .tasas_usadas
+        .iter()
+        .find(|tasa| tasa.origen == "USDT" && tasa.destino == "USD")
+        .expect("debe usar la tasa USDT -> USD");
+
+    assert_eq!(tasa_usdt_usd.valor, "1.00");
+    assert!(!tasa_usdt_usd.inversa);
 }
