@@ -27,6 +27,7 @@ export default function AmigosPage() {
   // Estados de navegación y menú hamburguesa
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
+  const [subnivelRespaldoAbierto, setSubnivelRespaldoAbierto] = useState(false);
 
   // Estados de sesión
   const [sesionActiva, setSesionActiva] = useState(false);
@@ -231,7 +232,9 @@ export default function AmigosPage() {
               <button
                 onClick={() => {
                   setMenuAbierto(!menuAbierto);
-                  if (menuAbierto) setSubnivelSocialAbierto(false);
+                  if (menuAbierto) 
+                  setSubnivelSocialAbierto(false);
+                  setSubnivelRespaldoAbierto(false);
                 }}
                 aria-label="Menú de navegación"
                 className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
@@ -240,8 +243,8 @@ export default function AmigosPage() {
               </button>
 
               {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
-                  <Link 
+                <div className="absolute left-0 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                  <Link
                     href="/"
                     onClick={() => setMenuAbierto(false)}
                     className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
@@ -263,7 +266,7 @@ export default function AmigosPage() {
                     Tasas
                   </Link>
 
-                  {/* Sección Social */}
+                  {/* Sección Social (Entrega 6) */}
                   <button
                     onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
                     className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
@@ -291,7 +294,54 @@ export default function AmigosPage() {
                       </Link>
                     </div>
                   )}
+                  
+                  {/* Sección Sincronización y copia de seguridad personal */}
+                 <button
+                   onClick={() => setSubnivelRespaldoAbierto(!subnivelRespaldoAbierto)}
+                   className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center gap-2"
+                 >
+                   <span className="leading-snug">Sincronización y copia de seguridad personal</span>
+                   <span className={`text-xs text-slate-400 shrink-0 transform transition-transform ${subnivelRespaldoAbierto ? 'rotate-90' : ''}`}>
+                                   ▶
+                   </span>
+                 </button>
 
+                 {subnivelRespaldoAbierto && (
+                    <div className="bg-white border-y border-slate-100 py-1">
+                       <Link
+                          href="/exportar"
+                          onClick={() => {
+                            setMenuAbierto(false);
+                            setSubnivelRespaldoAbierto(false);
+                          }}
+                          className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                       >
+                          Exportar libro
+                       </Link>
+                       <Link
+                           href="/importar"
+                           onClick={() => {
+                             setMenuAbierto(false);
+                             setSubnivelRespaldoAbierto(false);
+                           }}
+                           className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                         >
+                           Importar una copia
+                      </Link>
+                      <Link
+                         href="/sincronizacion"
+                         onClick={() => {
+                           setMenuAbierto(false);
+                           setSubnivelRespaldoAbierto(false);
+                         }}
+                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                       >
+                         Sincronización entre dispositivos
+                       </Link>
+                     </div>
+                    )}
+
+                  {/* Opciones de Autenticación Condicionales */}
                   {!sesionActiva ? (
                     <Link
                       href="/login"
@@ -309,6 +359,7 @@ export default function AmigosPage() {
                       >
                         {usuario?.nombre_visible}
                       </Link>
+
                       <button
                         onClick={handleCerrarSesionManual}
                         className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
@@ -482,27 +533,29 @@ export default function AmigosPage() {
 
             {/* Columna Derecha: Tarjeta de Mis Amigos */}
             <div className="md:col-span-6 flex flex-col">
-              <div className="bg-blue-900 text-white rounded-2xl p-6 shadow-md flex flex-col h-full">
+              <div className="bg-white border border-slate-200 text-slate-900 rounded-2xl p-5 shadow-sm flex flex-col h-full">
                 
-                <h2 className="text-xs font-bold uppercase tracking-wider text-blue-300 mb-4">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-3">
                   Mis Amigos ({amigos.length})
                 </h2>
 
                 {amigos.length === 0 ? (
-                  <p className="text-xs text-blue-200">Aún no tienes amigos agregados.</p>
+                  <p className="text-xs text-slate-400">Aún no tienes amigos agregados.</p>
                 ) : (
                   <div className="max-h-[380px] overflow-y-auto pr-2 space-y-3">
                     {amigos.map((amigo) => (
-                      <div key={amigo.id} className="flex justify-between items-center p-3 bg-blue-950/60 rounded-xl border border-blue-800/60">
+                      <div key={amigo.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-xl border border-slate-100">
                         <div>
-                          <p className="font-semibold text-sm text-white">
-                            {amigo?.nombre_visible} <span className="text-xs text-blue-300">(@{amigo?.nombre_usuario})</span>
+                          <p className="font-semibold text-sm text-slate-900">
+                            {amigo?.nombre_visible} <span className="text-slate-600 font-medium">(@{amigo?.nombre_usuario})</span>
                           </p>
                         </div>
                         <button
                           onClick={() => handleEliminarAmigo(amigo.id)}
-                          className="text-rose-300 hover:text-white text-xs font-medium px-3 py-1.5 bg-rose-900/40 hover:bg-rose-900/80 rounded-lg transition cursor-pointer border border-rose-800/50"
+                          className="bg-rose-100 hover:bg-rose-200 text-rose-700 text-xs font-medium px-3 py-1.5 rounded-lg transition cursor-pointer"
                         >
+                        
+                        
                           Eliminar
                         </button>
                       </div>

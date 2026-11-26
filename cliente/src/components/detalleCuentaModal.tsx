@@ -40,7 +40,7 @@ export default function DetalleCuentaModal({
   const [error, setError] = useState<string | null>(null);
 
   // Funciones de color según el tipo de cuenta
-  const obtenerFondoGeneralPorTipo = (tipo: string) => {
+  /*const obtenerFondoGeneralPorTipo = (tipo: string) => {
     switch (tipo) {
       case 'efectivo': return 'bg-emerald-50 border-emerald-200';
       case 'banco': return 'bg-blue-50 border-blue-200';
@@ -48,12 +48,12 @@ export default function DetalleCuentaModal({
       case 'tarjeta': return 'bg-purple-50 border-purple-200';
       default: return 'bg-slate-50 border-slate-200';
     }
-  };
+  };*/
 
   const obtenerColorBarraPorTipo = (tipo: string) => {
     switch (tipo) {
       case 'efectivo': return 'bg-emerald-500';
-      case 'banco': return 'bg-blue-600';
+      case 'banco': return 'bg-blue-800';
       case 'billetera': return 'bg-amber-500';
       case 'tarjeta': return 'bg-purple-600';
       default: return 'bg-slate-500';
@@ -69,7 +69,7 @@ export default function DetalleCuentaModal({
       default: return 'bg-slate-100 border-slate-300 text-slate-900';
     }
   };
-
+{/*
   const obtenerColorBotonPorTipo = (tipo: string) => {
     switch (tipo) {
       case 'efectivo': return 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20';
@@ -78,7 +78,7 @@ export default function DetalleCuentaModal({
       case 'tarjeta': return 'bg-purple-600 hover:bg-purple-700 shadow-purple-600/20';
       default: return 'bg-slate-800 hover:bg-slate-900 shadow-slate-800/20';
     }
-  };
+  };*/}
 
   /** Monto sin signo: "$ 1.750,00" (el saldo puede ser negativo: "$ -10,00"). */
   const mostrar = (valor: string) => `${moneda.simbolo} ${formatearMonto(valor, moneda.decimales)}`;
@@ -102,10 +102,10 @@ export default function DetalleCuentaModal({
     };
   }, [cuenta.id]);
 
-  const fondoGeneralClase = obtenerFondoGeneralPorTipo(cuenta.tipo);
+  {/*const fondoGeneralClase = obtenerFondoGeneralPorTipo(cuenta.tipo);*/}
   const barraClase = obtenerColorBarraPorTipo(cuenta.tipo);
   const cajaSaldoClase = obtenerCajaSaldoPorTipo(cuenta.tipo);
-  const botonMovimientoClase = obtenerColorBotonPorTipo(cuenta.tipo);
+  //const botonMovimientoClase = obtenerColorBotonPorTipo(cuenta.tipo);
 
   const movimientos = detalle?.movimientos ?? [];
   const buscar = (id: string | null) => movimientos.find((m) => m.id === id);
@@ -132,7 +132,8 @@ export default function DetalleCuentaModal({
 
   return (
     <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-      <div className={`border rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative ${fondoGeneralClase}`}>
+      {/*<div className={`border rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative ${fondoGeneralClase}`}>*/}
+      <div className="bg-white border border-slate-200 rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative">
 
         {/* Franja superior indicadora */}
         <div className={`h-2 w-full ${barraClase}`} />
@@ -161,9 +162,14 @@ export default function DetalleCuentaModal({
         ) : detalle ? (
           <div className="p-6 overflow-y-auto space-y-6">
 
-            {/* Saldo Actual */}
+            {/* Saldo Actual 
             <div className={`p-5 rounded-2xl border shadow-xs flex flex-col justify-center items-center text-center ${cajaSaldoClase}`}>
               <span className="text-xs font-semibold uppercase tracking-wider mb-1 opacity-80">Saldo Actual</span>
+              <span className="text-3xl font-extrabold tracking-tight">{mostrar(detalle.saldo_actual)}</span>
+            </div>*/}
+            
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-center items-center text-center text-slate-900">
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Saldo Actual</span>
               <span className="text-3xl font-extrabold tracking-tight">{mostrar(detalle.saldo_actual)}</span>
             </div>
 
@@ -197,7 +203,7 @@ export default function DetalleCuentaModal({
 
                 <button
                   onClick={() => onAbrirModalCrearMovimiento?.(cuenta)}
-                  className={`text-xs font-semibold text-white px-3 py-1.5 rounded-xl transition cursor-pointer shadow-xs flex items-center gap-1 ${botonMovimientoClase}`}
+                  className={`shrink-0 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-3 py-1.5 rounded-xl transition shadow-sm shadow-blue-500/20 cursor-pointer flex items-center gap-1`}
                 >
                   <span className="text-sm font-bold leading-none">+</span> Añadir movimiento
                 </button>

@@ -40,6 +40,7 @@ export default function PantallaPatrimonio() {
   // Menú hamburguesa
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
+  const [subnivelRespaldoAbierto, setSubnivelRespaldoAbierto] = useState(false);
 
   useEffect(() => {
     async function init() {
@@ -141,7 +142,9 @@ export default function PantallaPatrimonio() {
               <button
                 onClick={() => {
                   setMenuAbierto(!menuAbierto);
-                  if (menuAbierto) setSubnivelSocialAbierto(false);
+                  if (menuAbierto) 
+                  setSubnivelSocialAbierto(false);
+                  setSubnivelRespaldoAbierto(false);
                 }}
                 aria-label="Menú de navegación"
                 className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
@@ -150,8 +153,8 @@ export default function PantallaPatrimonio() {
               </button>
 
               {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-52 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
-                  <Link 
+                <div className="absolute left-0 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                  <Link
                     href="/"
                     onClick={() => setMenuAbierto(false)}
                     className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
@@ -161,7 +164,7 @@ export default function PantallaPatrimonio() {
                   <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
                     Patrimonio
                   </div>
-                  <Link 
+                  <Link
                     href="/tasas"
                     onClick={() => setMenuAbierto(false)}
                     className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
@@ -204,6 +207,52 @@ export default function PantallaPatrimonio() {
                       </Link>
                     </div>
                   )}
+                  
+                  {/* Sección Sincronización y copia de seguridad personal */}
+                 <button
+                   onClick={() => setSubnivelRespaldoAbierto(!subnivelRespaldoAbierto)}
+                   className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center gap-2"
+                 >
+                   <span className="leading-snug">Sincronización y copia de seguridad personal</span>
+                   <span className={`text-xs text-slate-400 shrink-0 transform transition-transform ${subnivelRespaldoAbierto ? 'rotate-90' : ''}`}>
+                                   ▶
+                   </span>
+                 </button>
+
+                 {subnivelRespaldoAbierto && (
+                    <div className="bg-white border-y border-slate-100 py-1">
+                       <Link
+                          href="/exportar"
+                          onClick={() => {
+                            setMenuAbierto(false);
+                            setSubnivelRespaldoAbierto(false);
+                          }}
+                          className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                       >
+                          Exportar libro
+                       </Link>
+                       <Link
+                           href="/importar"
+                           onClick={() => {
+                             setMenuAbierto(false);
+                             setSubnivelRespaldoAbierto(false);
+                           }}
+                           className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                         >
+                           Importar una copia
+                      </Link>
+                      <Link
+                         href="/sincronizacion"
+                         onClick={() => {
+                           setMenuAbierto(false);
+                           setSubnivelRespaldoAbierto(false);
+                         }}
+                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
+                       >
+                         Sincronización entre dispositivos
+                       </Link>
+                     </div>
+                    )}
 
                   {/* Opciones de Autenticación Condicionales */}
                   {!sesionActiva ? (
@@ -338,28 +387,32 @@ export default function PantallaPatrimonio() {
               </div>
             </div>
 
+             
             {/* Columna Derecha: Consolidado y/o Faltantes */}
             <div className="md:col-span-6 flex flex-col space-y-4">
               {datosPatrimonio.consolidado && (
-                <div className="bg-blue-900 text-white rounded-2xl p-6 shadow-md flex flex-col">
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-blue-300 block mb-1">
-                      Total Consolidado en {monedaBase}
-                    </span>
-                    <div className="text-3xl font-extrabold mb-4">
-                      {simboloMoneda(monedaBase)} {formatearConDecimalesMoneda(datosPatrimonio.consolidado.total, monedaBase)}
+                 <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex flex-col">
+                    <div>
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-3">
+          Total Consolidado en {monedaBase}
+                        </h3>
+                        <div className="text-3xl font-extrabold text-slate-900 mb-4">
+          {simboloMoneda(monedaBase)} {formatearConDecimalesMoneda(datosPatrimonio.consolidado.total, monedaBase)}
+                        </div>
                     </div>
-                  </div>
 
-                  {datosPatrimonio.consolidado.tasas_usadas.length > 0 && (
-                    <div className="border-t border-blue-800/80 pt-3 mt-1">
-                      <h4 className="text-xs font-semibold uppercase tracking-wider text-blue-300 mb-2">
-                        Tasas utilizadas:
-                      </h4>
-                      <div className="max-h-36 overflow-y-auto pr-1 space-y-1.5 text-xs text-blue-100">
-                        {datosPatrimonio.consolidado.tasas_usadas.map((t, idx) => (
-                          <div key={idx} className="bg-blue-950/50 p-2.5 rounded-lg border border-blue-800/40 w-full">
-                            1 {t.origen} = {t.valor} {t.destino} ({t.fecha ? t.fecha.split('-').reverse().join('/') : ''} - {t.fuente}) {t.inversa ? '[Inversa]' : ''}
+                    {datosPatrimonio.consolidado.tasas_usadas.length > 0 && (
+                       <div className="border-t border-slate-100 pt-3 mt-1">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">
+                              Tasas utilizadas
+                          </h4>
+                          <div className="max-h-36 overflow-y-auto pr-1 space-y-2 text-xs text-slate-700">
+                             {datosPatrimonio.consolidado.tasas_usadas.map((t, idx) => (
+                                <div
+                                  key={idx}
+                                  className="bg-slate-50 border border-slate-100 p-3 rounded-xl font-medium text-slate-700 w-full"
+                                >
+                                   1 {t.origen} = {t.valor} {t.destino} ({t.fecha ? t.fecha.split('-').reverse().join('/') : ''} - {t.fuente}) {t.inversa ? '[Inversa]' : ''}
                           </div>
                         ))}
                       </div>
@@ -368,25 +421,31 @@ export default function PantallaPatrimonio() {
                 </div>
               )}
 
-              {datosPatrimonio.faltantes && datosPatrimonio.faltantes.length > 0 && (
-                <div className="bg-blue-900 text-white border border-blue-800 p-6 rounded-2xl shadow-md flex flex-col">
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className="text-2xl">⚠️</span>
-                    <h4 className="font-bold text-blue-200">Atención: Falta información de tasas</h4>
-                  </div>
-                  <div className="space-y-1.5 text-sm text-blue-100">
-                    {datosPatrimonio.faltantes.map((f, i) => (
-                      <p key={i}>
-                        Falta una tasa de <b>{f.origen}</b> a <b>{f.destino}</b> con fecha igual o anterior al {f.hasta_fecha.split('-').reverse().join('/')}.
-                      </p>
-                    ))}
-                  </div>
-                </div>
-              )}
+             {datosPatrimonio.faltantes && datosPatrimonio.faltantes.length > 0 && (
+                <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex flex-col">
+                  <div className="flex items-center gap-2 mb-3">
+                     <span className="text-lg">⚠️</span>
+                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                         Atención: Falta información de tasas
+                     </h4>
+                 </div>
+                 <div className="space-y-2 text-sm text-slate-700">
+                    {datosPatrimonio.faltantes.map((f, idx) => (
+                 <div
+                    key={idx}
+                    className="bg-slate-50 border border-slate-100 p-3 rounded-xl text-xs font-medium text-slate-700"
+                 >
+                    Falta una tasa de <span className="font-bold text-slate-900">{f.origen}</span> a{' '}
+                    <span className="font-bold text-slate-900">{f.destino}</span> con fecha igual o anterior al{' '}
+                    {f.hasta_fecha.split('-').reverse().join('/')}.
+                 </div>
+              ))}
             </div>
-
-          </div>
-        ) : null}
+         </div>
+        )}
+       </div>
+     </div>
+    ) : null}
 
       </div>
     </main>

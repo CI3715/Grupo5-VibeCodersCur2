@@ -23,14 +23,29 @@ export default function CaracterContraseñaConRetraso({
   className = '',
   required = true,
 }: Props) {
-  const [textoVisible, setTextoVisible] = useState(valor ? '•'.repeat(valor.length) : '');
-  const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [indiceVisible, setIndiceVisible] = useState<number | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
+  // Limpiar el temporizador si el componente se desmonta o si se vacía el valor
   useEffect(() => {
     if (valor === '') {
-      setTextoVisible('');
+      setIndiceVisible(null);
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
     }
   }, [valor]);
+
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    };
+  }, []);
+
+  // Construimos lo que se ve en pantalla a partir de `valor` real y `indiceVisible`
+  const textoVisible = valor
+    .split('')
+    .map((char, idx) => (idx === indiceVisible ? char : '•'))
+    .join('');
 
   const dispararOnChange = (valorReal: string) => {
     const event = {
@@ -44,35 +59,80 @@ export default function CaracterContraseñaConRetraso({
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const entrada = e.target.value;
-    const longitudAnterior = valor.length;
-    const longitudNueva = entrada.length;
+    const cursorPos = e.target.selectionStart ?? entrada.length;
 
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
 
-    // 1. Si borró caracteres (al final o selección)
-    if (longitudNueva < longitudAnterior) {
-      const nuevoValorReal = valor.slice(0, longitudNueva);
-      setTextoVisible('•'.repeat(nuevoValorReal.length));
+    const diff = entrada.length - valor.length;
+
+    // 1. Se borró uno o más caracteres (en cualquier posición, incluso en medio o por selección)
+    if (diff < 0) {
+      const borrados = Math.abs(diff);
+      const nuevoValorReal =
+        valor.slice(0, cursorPos) + valor.slice(cursorPos + borrados);
+
+      setIndiceVisible(null);
       dispararOnChange(nuevoValorReal);
+
+      requestAnimationFrame(() => {
+        inputRef.current?.setSelectionRange(cursorPos, cursorPos);
+      });
       return;
     }
 
-    // 2. Si escribió o pegó uno o más caracteres nuevos
-    if (longitudNueva > longitudAnterior) {
-      const cantidadAgregada = longitudNueva - longitudAnterior;
-      const textoAgregado = entrada.slice(-cantidadAgregada);
-      const nuevoValorReal = valor + textoAgregado;
+    // 2. Se escribió o pegó uno o más caracteres (en cualquier posición)
+    if (diff > 0) {
+      const inicioInsercion = cursorPos - diff;
+      const textoAgregado = entrada.slice(inicioInsercion, cursorPos);
+      const nuevoValorReal =
+        valor.slice(0, inicioInsercion) +
+        textoAgregado +
+        valor.slice(inicioInsercion);
 
-      // Todo en puntos excepto el último carácter recién escrito
-      const puntosPrevios = '•'.repeat(Math.max(0, nuevoValorReal.length - 1));
-      const ultimoCaracter = nuevoValorReal.slice(-1);
-      setTextoVisible(puntosPrevios + ultimoCaracter);
+      // Si escribió 1 carácter, lo mostramos temporalmente en su posición exacta;
+      // si pegó varios caracteres de golpe, los ocultamos de inmediato.
+      const nuevoIndiceVisible = diff === 1 ? inicioInsercion : null;
+      setIndiceVisible(nuevoIndiceVisible);
       dispararOnChange(nuevoValorReal);
 
-      // Ocultar el último carácter tras 400ms
-      timeoutRef.current = setTimeout(() => {
-        setTextoVisible('•'.repeat(nuevoValorReal.length));
-      }, 400);
+      requestAnimationFrame(() => {
+        inputRef.current?.setSelectionRange(cursorPos, cursorPos);
+      });
+
+      if (nuevoIndiceVisible !== null) {
+        timeoutRef.current = setTimeout(() => {
+          setIndiceVisible(null);
+        }, 400);
+      }
+      return;
+    }
+
+    // 3. Se reemplazó una selección por la misma cantidad de caracteres (diff === 0)
+    if (diff === 0 && entrada !== textoVisible) {
+      let inicio = 0;
+      while (inicio < entrada.length && entrada[inicio] === textoVisible[inicio]) {
+        inicio++;
+      }
+      let fin = entrada.length - 1;
+      while (fin >= inicio && entrada[fin] === textoVisible[fin]) {
+        fin--;
+      }
+      const textoReemplazado = entrada.slice(inicio, fin + 1);
+      const nuevoValorReal =
+        valor.slice(0, inicio) + textoReemplazado + valor.slice(fin + 1);
+
+      setIndiceVisible(textoReemplazado.length === 1 ? inicio : null);
+      dispararOnChange(nuevoValorReal);
+
+      requestAnimationFrame(() => {
+        inputRef.current?.setSelectionRange(cursorPos, cursorPos);
+      });
+
+      if (textoReemplazado.length === 1) {
+        timeoutRef.current = setTimeout(() => {
+          setIndiceVisible(null);
+        }, 400);
+      }
     }
   };
 
@@ -84,6 +144,7 @@ export default function CaracterContraseñaConRetraso({
         </label>
       )}
       <input
+        ref={inputRef}
         id={id}
         type="text"
         required={required}
