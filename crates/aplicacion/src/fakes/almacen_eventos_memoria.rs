@@ -1,6 +1,9 @@
-use std::convert::Infallible;
+use std::{collections::HashMap, collections::HashSet, convert::Infallible};
 
-use crate::puertos::{AlmacenEventos, EventoLibro, LoteDeCambios, PendienteDeAplicar};
+use crate::puertos::{
+    AlmacenEventos, AlmacenSincronizacionLibro, DestinoLibro, EventoLibro, EventoRechazado,
+    InformeImportacion, LoteDeCambios, PendienteDeAplicar,
+};
 
 /// Implementación en memoria del puerto AlmacenEventos.
 ///
@@ -10,7 +13,13 @@ use crate::puertos::{AlmacenEventos, EventoLibro, LoteDeCambios, PendienteDeApli
 pub struct AlmacenEventosMemoria {
     eventos: Vec<EventoLibro>,
     pendientes: Vec<PendienteDeAplicar>,
+    cuentas_por_grupo: HashMap<String, String>,
     cursor: i64,
+    // Entrega 8: sincronización del libro.
+    lotes_leidos: HashSet<String>,
+    eventos_enviados: HashSet<String>,
+    destino_libro: Option<DestinoLibro>,
+    ultima_sincronizacion_libro: Option<String>,
 }
 
 /// Crea un almacén de eventos vacío.
@@ -38,9 +47,54 @@ impl AlmacenEventos for AlmacenEventosMemoria {
         Ok(())
     }
 
-    /// Devuelve una copia de los eventos almacenados.
+    /// Devuelve una copia de los eventos almacenados, en el orden
+    /// determinista (momento, dispositivo, id) — igual que la
+    /// implementación de SQLite, sin importar el orden en que se guardaron
+    /// aquí.
     fn listar(&self) -> Result<Vec<EventoLibro>, Self::Error> {
-        Ok(self.eventos.clone())
+        let mut eventos = self.eventos.clone();
+        eventos.sort_by(|a, b| {
+            (&a.momento, &a.dispositivo_origen, &a.id).cmp(&(
+                &b.momento,
+                &b.dispositivo_origen,
+                &b.id,
+            ))
+        });
+        Ok(eventos)
+    }
+
+    /// Importa eventos de otro dispositivo: ver
+    /// `AlmacenEventos::importar_eventos`. El mismo id con el mismo
+    /// contenido (comparando `EventoLibro` completo, que ya incluye tipo,
+    /// momento, dispositivo y datos tipados) se reconoce sin duplicar; con
+    /// otro contenido se rechaza sin afectar al resto del lote.
+    fn importar_eventos(
+        &mut self,
+        eventos: Vec<EventoLibro>,
+    ) -> Result<InformeImportacion, Self::Error> {
+        let mut informe = InformeImportacion::default();
+
+        for evento in eventos {
+            match self
+                .eventos
+                .iter()
+                .find(|existente| existente.id == evento.id)
+            {
+                None => {
+                    self.eventos.push(evento);
+                    informe.nuevos += 1;
+                }
+                Some(existente) if *existente == evento => {
+                    informe.existentes += 1;
+                }
+                Some(_) => informe.rechazados.push(EventoRechazado {
+                    id: evento.id,
+                    motivo: "ya existe un evento con este id y otro contenido".to_string(),
+                }),
+            }
+        }
+
+        Ok(informe)
     }
 
     /// En memoria no hay forma de que una escritura falle a medias, así
@@ -61,6 +115,11 @@ impl AlmacenEventos for AlmacenEventosMemoria {
             }
         }
 
+        for cuenta in lote.cuentas_por_grupo_actualizadas {
+            self.cuentas_por_grupo
+                .insert(cuenta.grupo_id, cuenta.cuenta_id);
+        }
+
         self.pendientes
             .retain(|pendiente| !lote.ids_pendientes_resueltos.contains(&pendiente.origen_id));
 
@@ -75,6 +134,54 @@ impl AlmacenEventos for AlmacenEventosMemoria {
 
     fn listar_pendientes(&self) -> Result<Vec<PendienteDeAplicar>, Self::Error> {
         Ok(self.pendientes.clone())
+    }
+
+    fn cuenta_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error> {
+        Ok(self.cuentas_por_grupo.get(grupo_id).cloned())
+    }
+}
+
+impl AlmacenSincronizacionLibro for AlmacenEventosMemoria {
+    type Error = Infallible;
+
+    fn lote_ya_leido(&self, lote_id: &str) -> Result<bool, Self::Error> {
+        Ok(self.lotes_leidos.contains(lote_id))
+    }
+
+    fn marcar_lote_leido(&mut self, lote_id: &str, _leido_en: &str) -> Result<(), Self::Error> {
+        self.lotes_leidos.insert(lote_id.to_string());
+        Ok(())
+    }
+
+    fn eventos_ya_enviados(&self) -> Result<Vec<String>, Self::Error> {
+        Ok(self.eventos_enviados.iter().cloned().collect())
+    }
+
+    fn marcar_eventos_enviados(
+        &mut self,
+        ids: &[String],
+        _enviado_en: &str,
+    ) -> Result<(), Self::Error> {
+        self.eventos_enviados.extend(ids.iter().cloned());
+        Ok(())
+    }
+
+    fn destino(&self) -> Result<Option<DestinoLibro>, Self::Error> {
+        Ok(self.destino_libro.clone())
+    }
+
+    fn configurar_destino(&mut self, destino: DestinoLibro) -> Result<(), Self::Error> {
+        self.destino_libro = Some(destino);
+        Ok(())
+    }
+
+    fn ultima_sincronizacion(&self) -> Result<Option<String>, Self::Error> {
+        Ok(self.ultima_sincronizacion_libro.clone())
+    }
+
+    fn marcar_sincronizado(&mut self, momento: &str) -> Result<(), Self::Error> {
+        self.ultima_sincronizacion_libro = Some(momento.to_string());
+        Ok(())
     }
 }
 

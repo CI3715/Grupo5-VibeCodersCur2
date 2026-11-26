@@ -1,0 +1,16 @@
+[package]
+name = "cifrado"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Cifrado de la exportacion y de los lotes de sincronizacion (RF-INT-06)
+[dependencies]
+argon2 = { version = "0.5", features = ["zeroize"] }
+base64 = "0.22"
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize = "1"

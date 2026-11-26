@@ -132,6 +132,52 @@ La aplicación de escritorio crea el archivo `cuentas-claras.db` en el directori
 
 La carpeta se crea automáticamente al iniciar la aplicación. En desarrollo, la ruta completa también aparece en el log con el prefijo `Base de datos:`.
 
+## Dos instancias para probar la sincronización del libro (Entrega 8)
+
+Para probar la sincronización por Git o por carpeta compartida (ver
+[docs/guia-sincronizar-libro.md](docs/guia-sincronizar-libro.md)) hace falta
+simular dos dispositivos del mismo usuario en la misma máquina. Cada
+instancia necesita su propio directorio de datos (para no compartir el
+mismo `cuentas-claras.db`) y su propio nombre de dispositivo (para que el
+orden determinista del libro pueda distinguirlos).
+
+La app lee dos variables de entorno al arrancar:
+
+- `CUENTAS_CLARAS_DATOS`: carpeta de datos de la instancia. Ahí quedan la
+  base, `device_id.txt` y la copia local del repositorio Git. Sin ella se
+  usa la carpeta de datos normal de Tauri.
+- `CUENTAS_CLARAS_DISPOSITIVO`: nombre del dispositivo. Solo admite letras,
+  números, `-`, `_` y `.`, porque es el nombre de su carpeta en el destino.
+  Se guarda en `device_id.txt`, así que la instancia sigue siendo el mismo
+  dispositivo aunque después se abra sin la variable.
+
+```bash
+# Terminal 1 — "dispositivo-laptop"
+CUENTAS_CLARAS_DATOS=/tmp/cuentas-claras-dispositivo-1 \
+CUENTAS_CLARAS_DISPOSITIVO=dispositivo-laptop \
+npm run tauri dev
+
+# Terminal 2 — "dispositivo-escritorio"
+CUENTAS_CLARAS_DATOS=/tmp/cuentas-claras-dispositivo-2 \
+CUENTAS_CLARAS_DISPOSITIVO=dispositivo-escritorio \
+npm run tauri dev
+```
+
+La frase de paso y las credenciales de Git se guardan en el keyring del
+sistema, en un servicio por dispositivo
+(`com.vibecoders.cuentasclaras.sincronizacion-libro.<dispositivo>`): las dos
+instancias no se pisan la frase ni las credenciales.
+
+En WSL, el keyring del sistema suele no estar disponible sin un servicio de
+secretos activo. Si no lo tienes, usa Windows directamente para esta
+prueba, o el mismo plan de respaldo de la Entrega 5 (archivo local, ver
+`docs/deuda-tecnica.md`).
+
+Con las dos instancias abiertas, registra movimientos en una sin
+conexión, configura el mismo destino (Git o carpeta) en ambas con la misma
+frase, y sincroniza cada una por separado — en cualquier orden. Al final,
+ambas deben terminar con los mismos eventos y los mismos saldos.
+
 ## Ejercicio 2.3: patrimonio consolidado
 
 El ejemplo se implementó como una prueba de integración en memoria y también puede reproducirse desde la aplicación. Se usan estas cuentas: efectivo de **88.700,00 VES**, banco de **200,00 USD** y billetera de **50,00 USDT**; junto con las tasas **USD → VES = 887,00** (BCV) y **USDT → VES = 1.000,00** (casa de cambio).

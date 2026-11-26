@@ -106,21 +106,19 @@ export async function obtenerCuentaGrupo(grupoId: string): Promise<string> {
     return cuentasGrupoMock[grupoId] ?? '';
   }
 
-  try {
-    const res = await invoke<string | { cuenta_id?: string | null } | null>('obtener_cuenta_grupo', {
-      grupo_id: grupoId,
-    });
-    if (typeof res === 'string') return res;
-    return res?.cuenta_id ?? cuentasGrupoMock[grupoId] ?? '';
-  } catch {
-    return cuentasGrupoMock[grupoId] ?? '';
-  }
+  const res = await invoke<string | null>('obtener_cuenta_grupo', {
+    grupo_id: grupoId,
+  });
+  return res ?? '';
 }
 
-export async function elegirCuentaDeGrupo(grupoId: string, cuentaId: string): Promise<void> {
-  cuentasGrupoMock[grupoId] = cuentaId;
-
+export async function elegirCuentaDeGrupo(
+  grupoId: string,
+  cuentaId: string,
+  monedaGrupo: string,
+): Promise<void> {
   if (!checkIsTauri()) {
+    cuentasGrupoMock[grupoId] = cuentaId;
     await new Promise((resolve) => setTimeout(resolve, 200));
     if (cuentaId) {
       pendientesMock = pendientesMock.filter((p) => p.grupo_id !== grupoId);
@@ -130,6 +128,7 @@ export async function elegirCuentaDeGrupo(grupoId: string, cuentaId: string): Pr
 
   await invoke('elegir_cuenta_grupo', {
     grupo_id: grupoId,
+    moneda_grupo: monedaGrupo,
     cuenta_id: cuentaId,
   });
 }

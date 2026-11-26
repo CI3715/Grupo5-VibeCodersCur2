@@ -1,10 +1,12 @@
 openapi: 3.1.0
 info:
   title: API de Cuentas Claras
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    API de identidad, amistades y grupos compartidos. Las cuentas,
-    movimientos, saldos y tasas personales permanecen en el dispositivo.
+    API de identidad, amistades, grupos compartidos y registro de cambios.
+    Las cuentas, movimientos, saldos y tasas personales permanecen en el
+    dispositivo: el servidor solo entrega a cada usuario sus partes de los
+    gastos de grupo, y nunca sabe en qué cuenta se aplicaron.
 servers:
   - url: http://127.0.0.1:8000
     description: Desarrollo local
@@ -559,8 +561,27 @@ paths:
         El servidor recalcula siempre la división usando aritmética decimal
         exacta. El pagador y todos los participantes deben ser miembros
         aceptados del grupo.
+
+        Al registrarse, cada participante recibe en su registro de cambios un
+        evento con su parte (ver `GET /cambios`); un miembro excluido de la
+        división no recibe nada.
+
+        `Idempotency-Key` es obligatoria. Reenviar la misma operación no crea
+        otro gasto: si la clave ya fue procesada con los mismos datos, responde
+        200 con el gasto ya registrado; con datos distintos, 409.
       security:
         - BearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: |
+            Clave única de la operación. La app la genera una sola vez al
+            encolar el gasto y la repite en cada reintento.
+          schema:
+            type: string
+            minLength: 1
+          example: 3f2b9c4e-8a1d-4c7e-9b5f-2d6e8a1c4b70
       requestBody:
         required: true
         content:
@@ -585,13 +606,27 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GastoRegistrado"
+        "200":
+          description: |
+            La `Idempotency-Key` ya fue procesada con los mismos datos: devuelve
+            el gasto ya registrado y no crea otro.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GastoRegistrado"
         "400":
-          description: Datos o regla de división inválidos.
+          description: |
+            Falta la `Idempotency-Key`, o los datos o la regla de división son
+            inválidos.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorApi"
               examples:
+                sinIdempotencyKey:
+                  value:
+                    codigo: idempotency_key_invalida
+                    mensaje: Se requiere el encabezado Idempotency-Key.
                 porcentajesNoSuman:
                   value:
                     codigo: porcentajes_no_suman
@@ -613,6 +648,96 @@ paths:
               example:
                 codigo: grupo_no_encontrado
                 mensaje: Grupo no encontrado.
+        "409":
+          description: La `Idempotency-Key` ya se usó con datos distintos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              example:
+                codigo: clave_con_datos_distintos
+                mensaje: La clave ya se usó con otros datos.
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /cambios:
+    get:
+      operationId: obtenerCambios
+      summary: Obtener los cambios del usuario posteriores a un cursor
+      description: |
+        Devuelve, en orden, los eventos del registro de cambios del usuario
+        autenticado con posición mayor que `desde`, en lotes de como máximo
+        100. Nunca incluye eventos de otros usuarios. El registro solo crece:
+        un evento no se modifica ni se borra.
+
+        La app vuelve a pedir con el `cursor` recibido mientras `hay_mas` sea
+        verdadero, aplica cada evento una sola vez según su `id` e ignora los
+        tipos de evento que no conoce.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: desde
+          in: query
+          required: false
+          description: Posición del último evento ya recibido; 0 pide desde el inicio.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+        - name: limite
+          in: query
+          required: false
+          description: Cuántos eventos devolver como máximo en el lote.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+      responses:
+        "200":
+          description: Lote de eventos, el nuevo cursor y si quedan más.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoteCambios"
+              example:
+                eventos:
+                  - id: 6d0f4a2b-1c3e-4f5a-8b7c-9d0e1f2a3b4c
+                    posicion: 1
+                    tipo: ParteDeGastoDeGrupo
+                    datos:
+                      grupo_id: 2a7e9c1d-4b6f-4e8a-9c0d-1e2f3a4b5c6d
+                      grupo_nombre: Viaje a Mérida
+                      gasto_id: 8c1b3d5f-7a9e-4c2b-8d6f-0a1b2c3d4e5f
+                      concepto: Hotel
+                      fecha: "2026-11-15"
+                      moneda: USD
+                      monto: "33.33"
+                      con_residuo: false
+                cursor: 1
+                hay_mas: false
+        "400":
+          description: |
+            El cursor no es un número entero mayor o igual que 0, o el límite
+            no está entre 1 y 100.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorApi"
+              examples:
+                cursorInvalido:
+                  value:
+                    codigo: cursor_invalido
+                    mensaje: El cursor no es válido.
+                    campo: desde
+                limiteInvalido:
+                  value:
+                    codigo: limite_invalido
+                    mensaje: El límite debe estar entre 1 y 100.
+                    campo: limite
+        "401":
+          $ref: "#/components/responses/NoAutenticado"
         "500":
           $ref: "#/components/responses/ErrorInterno"
 
@@ -1159,6 +1284,95 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BalanceGrupo"
+    LoteCambios:
+      type: object
+      required:
+        - eventos
+        - cursor
+        - hay_mas
+      properties:
+        eventos:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Cambio"
+        cursor:
+          type: integer
+          format: int64
+          description: |
+            Posición del último evento devuelto, o `desde` si no hubo ninguno.
+            Se envía como `desde` en la siguiente petición.
+        hay_mas:
+          type: boolean
+          description: Verdadero si quedan eventos después de este lote.
+
+    Cambio:
+      type: object
+      required:
+        - id
+        - posicion
+        - tipo
+        - datos
+      properties:
+        id:
+          type: string
+          description: |
+            Identificador único del evento; no cambia nunca. La app lo guarda
+            para aplicar cada evento una sola vez.
+        posicion:
+          type: integer
+          format: int64
+          description: Posición creciente dentro del registro del usuario.
+        tipo:
+          type: string
+          description: |
+            Tipo del evento. Hoy solo existe `ParteDeGastoDeGrupo`; la app
+            ignora los tipos que no conoce.
+        datos:
+          description: |
+            Datos del evento según su `tipo`. Para `ParteDeGastoDeGrupo`, ver
+            `DatosParteDeGastoDeGrupo`.
+          anyOf:
+            - $ref: "#/components/schemas/DatosParteDeGastoDeGrupo"
+            - type: object
+
+    DatosParteDeGastoDeGrupo:
+      type: object
+      description: |
+        La parte de un gasto de grupo que le corresponde al usuario. No trae
+        nada del libro personal: la app decide en qué cuenta aplicarla.
+      required:
+        - grupo_id
+        - grupo_nombre
+        - gasto_id
+        - concepto
+        - fecha
+        - moneda
+        - monto
+        - con_residuo
+      properties:
+        grupo_id:
+          type: string
+        grupo_nombre:
+          type: string
+        gasto_id:
+          type: string
+        concepto:
+          type: string
+        fecha:
+          type: string
+          description: Fecha del gasto.
+        moneda:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          description: Código ISO de la moneda del grupo.
+        monto:
+          type: string
+          description: Monto de la parte, decimal exacto con dos decimales.
+        con_residuo:
+          type: boolean
+          description: Verdadero si la parte incluye céntimos del residuo del redondeo.
+
     ErrorApi:
       type: object
       additionalProperties: false

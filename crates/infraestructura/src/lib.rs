@@ -6,6 +6,8 @@ pub mod generador_ids_uuid;
 pub mod identificador_dispositivo;
 pub mod reloj_sistema;
 pub mod sqlite_eventos;
+pub mod sync_libro;
+pub mod transporte_git;
 
 pub use generador_ids_uuid::GeneradorIdsUuid;
 pub use reloj_sistema::RelojSistema;

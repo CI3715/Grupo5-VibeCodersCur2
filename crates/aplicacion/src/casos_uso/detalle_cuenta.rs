@@ -23,6 +23,9 @@ pub struct MovimientoDetalle {
     pub monto: String,
     pub corregido: bool,
     pub es_ajuste: bool,
+    /// Verdadero si viene de la parte de un gasto de grupo. La interfaz lo
+    /// marca como gasto de grupo y no ofrece corregirlo (RF-COM-10).
+    pub es_gasto_grupo: bool,
     pub movimiento_original_id: Option<String>,
 }
 
@@ -101,14 +104,14 @@ where
             .iter()
             .filter_map(|evento| match &evento.datos {
                 DatosEvento::MovimientoRegistrado(datos) if datos.cuenta_id == cuenta_id => {
-                    Some(datos)
+                    Some(Movimiento::desde_evento(datos, &cuenta))
                 }
-
+                DatosEvento::GastoDeGrupoAplicado(datos) if datos.cuenta_id == cuenta_id => {
+                    Some(Movimiento::desde_gasto_de_grupo(datos, &cuenta))
+                }
                 _ => None,
             })
-            .map(|datos| {
-                Movimiento::desde_evento(datos, &cuenta).map_err(ErrorDetalleCuenta::Movimiento)
-            })
+            .map(|resultado| resultado.map_err(ErrorDetalleCuenta::Movimiento))
             .collect::<Result<Vec<_>, _>>()?;
 
         // Reconstruye todos los ajustes de esta cuenta.
@@ -166,6 +169,7 @@ where
                             monto: monto_movimiento(&movimiento),
                             corregido,
                             es_ajuste: false,
+                            es_gasto_grupo: false,
                             movimiento_original_id: None,
                         },
                     ));
@@ -199,7 +203,29 @@ where
                             monto: monto_ajuste(&ajuste),
                             corregido: false,
                             es_ajuste: true,
+                            es_gasto_grupo: false,
                             movimiento_original_id: Some(ajuste.original_id().valor().to_string()),
+                        },
+                    ));
+                }
+
+                DatosEvento::GastoDeGrupoAplicado(datos) if datos.cuenta_id == cuenta_id => {
+                    let movimiento = Movimiento::desde_gasto_de_grupo(datos, &cuenta)
+                        .map_err(ErrorDetalleCuenta::Movimiento)?;
+                    detalle.push((
+                        datos.fecha.clone(),
+                        evento.momento.clone(),
+                        MovimientoDetalle {
+                            id: movimiento.id().valor().to_string(),
+                            fecha: movimiento.fecha().to_string(),
+                            tipo: "gasto".to_string(),
+                            categoria: format!("{} · {}", datos.grupo_nombre, datos.concepto),
+                            nota: None,
+                            monto: monto_movimiento(&movimiento),
+                            corregido: false,
+                            es_ajuste: false,
+                            es_gasto_grupo: true,
+                            movimiento_original_id: None,
                         },
                     ));
                 }
@@ -264,7 +290,8 @@ mod tests {
     use crate::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
 
     use dominio::libro::{
-        CuentaCreada, MovimientoCorregido, MovimientoRegistrado, TipoCuenta, TipoMovimiento,
+        CuentaCreada, GastoDeGrupoAplicado, MovimientoCorregido, MovimientoRegistrado, TipoCuenta,
+        TipoMovimiento,
     };
 
     fn guardar_evento(
@@ -377,5 +404,50 @@ mod tests {
 
         assert!(ajuste.es_ajuste);
         assert_eq!(ajuste.movimiento_original_id.as_deref(), Some("gasto-1"));
+        assert!(!gasto.es_gasto_grupo);
+        assert!(!ajuste.es_gasto_grupo);
+    }
+
+    #[test]
+    fn la_parte_de_un_gasto_de_grupo_viene_marcada() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        guardar_evento(
+            &mut almacen,
+            "e-cuenta",
+            "2026-11-20T08:00:00Z",
+            DatosEvento::CuentaCreada(CuentaCreada {
+                cuenta_id: "efectivo-usd".to_string(),
+                nombre: "Efectivo USD".to_string(),
+                tipo: TipoCuenta::Billetera,
+                moneda: "USD".to_string(),
+                saldo_inicial: "200.00".to_string(),
+            }),
+        );
+        guardar_evento(
+            &mut almacen,
+            "e-hotel",
+            "2026-11-20T09:00:00Z",
+            DatosEvento::GastoDeGrupoAplicado(GastoDeGrupoAplicado {
+                origen_id: "evento-servidor-1".to_string(),
+                cuenta_id: "efectivo-usd".to_string(),
+                grupo_id: "grupo-1".to_string(),
+                grupo_nombre: "Viaje a Mérida".to_string(),
+                gasto_id: "gasto-hotel".to_string(),
+                concepto: "Hotel".to_string(),
+                monto: "33.33".to_string(),
+                fecha: "2026-11-20".to_string(),
+                con_residuo: false,
+            }),
+        );
+
+        let detalle = DetalleCuenta::nuevo(&almacen)
+            .ejecutar("efectivo-usd")
+            .unwrap();
+
+        assert_eq!(detalle.saldo_actual, "166.67");
+        let hotel = &detalle.movimientos[0];
+        assert!(hotel.es_gasto_grupo);
+        assert_eq!(hotel.categoria, "Viaje a Mérida · Hotel");
     }
 }

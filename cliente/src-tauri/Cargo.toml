@@ -33,7 +33,15 @@ keyring = "4.2"
 dominio = { path = "../../crates/dominio" }
 aplicacion = { path = "../../crates/aplicacion" }
 infraestructura = { path = "../../crates/infraestructura" }
+# Cifrado de la exportación y de los lotes del libro (Entrega 8).
+cifrado = { path = "../../crates/cifrado" }
 # Vista previa local de la división de gastos: el mismo crate que usa el
 # servidor, así los números nunca pueden diferir.
 division = { path = "../../crates/division" }
 rust_decimal.workspace = true
+# Tablas de sincronización (cola_gastos, estado_sincronizacion) que no tienen
+# puerto en `aplicacion`. Misma versión que `infraestructura`: un solo SQLite.
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

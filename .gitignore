@@ -10,6 +10,9 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+#Python
+__pycache__/
+
 #Rust / Cargo
 target/
 
@@ -32,3 +35,6 @@ coverage/
 .DS_Store
 Thumbs.db
 *:Zone.Identifier
+
+#Identificador de dispositivo generado al ejecutar
+device_id.txt

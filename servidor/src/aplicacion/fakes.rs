@@ -11,12 +11,13 @@ use chrono::{DateTime, Duration, Utc};
 use crate::dominio::Usuario;
 
 use super::puertos::{
-    Amistad, EmisorTokens, ErrorHasher, ErrorRegistrarGastoIdempotente, ErrorRepositorioAmistades,
-    ErrorRepositorioGastos, ErrorRepositorioGrupos, ErrorRepositorioMiembros,
-    ErrorRepositorioUsuarios, ErrorToken, GastoGrupo, GeneradorIds, Grupo, HasherContrasenas,
-    IdentidadToken, Miembro, ParteGasto, Reloj, RepositorioAmistades, RepositorioGastos,
-    RepositorioGrupos, RepositorioMiembros, RepositorioUsuarios, ResultadoRegistrarGasto,
-    RolMiembro, TokenEmitido,
+    Amistad, Cambio, EmisorTokens, ErrorHasher, ErrorRegistrarGastoIdempotente,
+    ErrorRepositorioAmistades, ErrorRepositorioGastos, ErrorRepositorioGrupos,
+    ErrorRepositorioMiembros, ErrorRepositorioRegistroCambios, ErrorRepositorioUsuarios,
+    ErrorToken, EstadoMiembro, GastoGrupo, GeneradorIds, Grupo, HasherContrasenas, IdentidadToken,
+    LoteCambios, Miembro, ParteGasto, Reloj, RepositorioAmistades, RepositorioGastos,
+    RepositorioGrupos, RepositorioMiembros, RepositorioRegistroCambios, RepositorioUsuarios,
+    ResultadoRegistrarGasto, RolMiembro, TokenEmitido,
 };
 
 /// Repositorio de usuarios completamente en memoria.
@@ -370,38 +371,68 @@ impl RepositorioAmistades for RepositorioAmistadesFalso {
 }
 
 #[derive(Debug, Default)]
-pub struct RepositorioGruposFalso;
+pub struct RepositorioGruposFalso {
+    grupos: Mutex<Vec<Grupo>>,
+}
 
 impl RepositorioGruposFalso {
     pub fn nuevo() -> Self {
-        Self
+        Self::default()
     }
 }
 
 #[async_trait]
 impl RepositorioGrupos for RepositorioGruposFalso {
-    async fn crear(&self, _grupo: &Grupo) -> Result<(), ErrorRepositorioGrupos> {
+    async fn crear(&self, grupo: &Grupo) -> Result<(), ErrorRepositorioGrupos> {
+        let mut grupos = self
+            .grupos
+            .lock()
+            .map_err(|_| ErrorRepositorioGrupos::Interno)?;
+
+        grupos.push(grupo.clone());
+
         Ok(())
     }
 
-    async fn buscar_por_id(&self, _id: &str) -> Result<Option<Grupo>, ErrorRepositorioGrupos> {
-        Ok(None)
+    async fn buscar_por_id(&self, id: &str) -> Result<Option<Grupo>, ErrorRepositorioGrupos> {
+        let grupos = self
+            .grupos
+            .lock()
+            .map_err(|_| ErrorRepositorioGrupos::Interno)?;
+
+        Ok(grupos.iter().find(|grupo| grupo.id == id).cloned())
     }
 
     async fn listar_por_miembro(
         &self,
-        _usuario_id: &str,
+        usuario_id: &str,
     ) -> Result<Vec<Grupo>, ErrorRepositorioGrupos> {
-        Ok(vec![])
+        let grupos = self
+            .grupos
+            .lock()
+            .map_err(|_| ErrorRepositorioGrupos::Interno)?;
+
+        // Para este fake podemos identificar directamente
+        // los grupos creados por el usuario.
+        //
+        // Las membresías invitadas se prueban mediante
+        // RepositorioMiembrosFalso.
+        Ok(grupos
+            .iter()
+            .filter(|grupo| grupo.creador_id == usuario_id)
+            .cloned()
+            .collect())
     }
 }
 
 #[derive(Debug, Default)]
-pub struct RepositorioMiembrosFalso;
+pub struct RepositorioMiembrosFalso {
+    miembros: Mutex<Vec<Miembro>>,
+}
 
 impl RepositorioMiembrosFalso {
     pub fn nuevo() -> Self {
-        Self
+        Self::default()
     }
 }
 
@@ -409,44 +440,128 @@ impl RepositorioMiembrosFalso {
 impl RepositorioMiembros for RepositorioMiembrosFalso {
     async fn invitar(
         &self,
-        _grupo_id: &str,
-        _usuario_id: &str,
-        _rol: RolMiembro,
+        grupo_id: &str,
+        usuario_id: &str,
+        rol: RolMiembro,
     ) -> Result<(), ErrorRepositorioMiembros> {
+        let mut miembros = self
+            .miembros
+            .lock()
+            .map_err(|_| ErrorRepositorioMiembros::Interno)?;
+
+        // No permitimos dos relaciones para el mismo
+        // usuario dentro del mismo grupo.
+        if miembros
+            .iter()
+            .any(|miembro| miembro.grupo_id == grupo_id && miembro.usuario_id == usuario_id)
+        {
+            return Err(ErrorRepositorioMiembros::YaEsMiembro);
+        }
+
+        miembros.push(Miembro {
+            grupo_id: grupo_id.to_string(),
+            usuario_id: usuario_id.to_string(),
+            rol,
+            estado: EstadoMiembro::Invitado,
+            fecha_alta: "2026-11-07T15:00:00Z".to_string(),
+            fecha_actualizacion: "2026-11-07T15:00:00Z".to_string(),
+        });
+
         Ok(())
     }
 
     async fn responder(
         &self,
-        _grupo_id: &str,
-        _usuario_id: &str,
-        _aceptar: bool,
+        grupo_id: &str,
+        usuario_id: &str,
+        aceptar: bool,
     ) -> Result<(), ErrorRepositorioMiembros> {
+        let mut miembros = self
+            .miembros
+            .lock()
+            .map_err(|_| ErrorRepositorioMiembros::Interno)?;
+
+        let miembro = miembros
+            .iter_mut()
+            .find(|miembro| miembro.grupo_id == grupo_id && miembro.usuario_id == usuario_id)
+            .ok_or(ErrorRepositorioMiembros::Interno)?;
+
+        miembro.estado = if aceptar {
+            EstadoMiembro::Aceptado
+        } else {
+            EstadoMiembro::Rechazado
+        };
+
+        miembro.fecha_actualizacion = "2026-11-07T15:00:00Z".to_string();
+
         Ok(())
     }
 
     async fn listar_por_grupo(
         &self,
-        _grupo_id: &str,
+        grupo_id: &str,
     ) -> Result<Vec<Miembro>, ErrorRepositorioMiembros> {
-        Ok(vec![])
+        let miembros = self
+            .miembros
+            .lock()
+            .map_err(|_| ErrorRepositorioMiembros::Interno)?;
+
+        Ok(miembros
+            .iter()
+            .filter(|miembro| miembro.grupo_id == grupo_id)
+            .cloned()
+            .collect())
+    }
+
+    async fn listar_por_usuario(
+        &self,
+        usuario_id: &str,
+    ) -> Result<Vec<Miembro>, ErrorRepositorioMiembros> {
+        let miembros = self
+            .miembros
+            .lock()
+            .map_err(|_| ErrorRepositorioMiembros::Interno)?;
+
+        Ok(miembros
+            .iter()
+            .filter(|miembro| miembro.usuario_id == usuario_id)
+            .cloned()
+            .collect())
     }
 
     async fn es_miembro_aceptado(
         &self,
-        _grupo_id: &str,
-        _usuario_id: &str,
+        grupo_id: &str,
+        usuario_id: &str,
     ) -> Result<bool, ErrorRepositorioMiembros> {
-        Ok(false)
+        let miembros = self
+            .miembros
+            .lock()
+            .map_err(|_| ErrorRepositorioMiembros::Interno)?;
+
+        Ok(miembros.iter().any(|miembro| {
+            miembro.grupo_id == grupo_id
+                && miembro.usuario_id == usuario_id
+                && miembro.estado == EstadoMiembro::Aceptado
+        }))
     }
 }
 
 #[derive(Debug, Default)]
-pub struct RepositorioGastosFalso;
+struct EstadoRepositorioGastosFalso {
+    gastos: Vec<(GastoGrupo, Vec<ParteGasto>)>,
+
+    idempotencias: HashMap<(String, String), (String, GastoGrupo, Vec<ParteGasto>)>,
+}
+
+#[derive(Debug, Default)]
+pub struct RepositorioGastosFalso {
+    estado: Mutex<EstadoRepositorioGastosFalso>,
+}
 
 impl RepositorioGastosFalso {
     pub fn nuevo() -> Self {
-        Self
+        Self::default()
     }
 }
 
@@ -454,35 +569,123 @@ impl RepositorioGastosFalso {
 impl RepositorioGastos for RepositorioGastosFalso {
     async fn registrar(
         &self,
-        _gasto: &GastoGrupo,
-        _partes: &[ParteGasto],
+        gasto: &GastoGrupo,
+        partes: &[ParteGasto],
     ) -> Result<(), ErrorRepositorioGastos> {
+        let mut estado = self
+            .estado
+            .lock()
+            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        estado.gastos.push((gasto.clone(), partes.to_vec()));
+
         Ok(())
     }
 
     async fn buscar_por_id(
         &self,
-        _id: &str,
+        id: &str,
     ) -> Result<Option<(GastoGrupo, Vec<ParteGasto>)>, ErrorRepositorioGastos> {
-        Ok(None)
+        let estado = self
+            .estado
+            .lock()
+            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        Ok(estado
+            .gastos
+            .iter()
+            .find(|(gasto, _)| gasto.id == id)
+            .cloned())
     }
 
     async fn listar_por_grupo(
         &self,
-        _grupo_id: &str,
+        grupo_id: &str,
     ) -> Result<Vec<GastoGrupo>, ErrorRepositorioGastos> {
-        Ok(vec![])
+        let estado = self
+            .estado
+            .lock()
+            .map_err(|_| ErrorRepositorioGastos::Interno)?;
+
+        Ok(estado
+            .gastos
+            .iter()
+            .filter(|(gasto, _)| gasto.grupo_id == grupo_id)
+            .map(|(gasto, _)| gasto.clone())
+            .collect())
     }
 
     async fn registrar_idempotente(
         &self,
-        _usuario_id: &str,
-        _clave_idempotencia: &str,
-        _huella: &str,
-        _gasto: &GastoGrupo,
-        _partes: &[ParteGasto],
+        usuario_id: &str,
+        clave_idempotencia: &str,
+        huella: &str,
+        gasto: &GastoGrupo,
+        partes: &[ParteGasto],
     ) -> Result<ResultadoRegistrarGasto, ErrorRegistrarGastoIdempotente> {
+        let mut estado = self
+            .estado
+            .lock()
+            .expect("el mutex del repositorio de gastos falso fue envenenado");
+
+        let clave = (usuario_id.to_string(), clave_idempotencia.to_string());
+
+        // ----------------------------------------------------
+        // La clave ya fue utilizada.
+        // ----------------------------------------------------
+        if let Some((huella_anterior, gasto_anterior, partes_anteriores)) =
+            estado.idempotencias.get(&clave)
+        {
+            // Misma clave + datos distintos.
+            if huella_anterior != huella {
+                return Err(ErrorRegistrarGastoIdempotente::ClaveConDatosDistintos);
+            }
+
+            // Misma clave + mismos datos.
+            //
+            // No insertamos nada nuevamente.
+            return Ok(ResultadoRegistrarGasto::YaProcesado(
+                Box::new(gasto_anterior.clone()),
+                partes_anteriores.clone(),
+            ));
+        }
+
+        // ----------------------------------------------------
+        // Primera vez que vemos esta clave.
+        // ----------------------------------------------------
+
+        estado.gastos.push((gasto.clone(), partes.to_vec()));
+
+        estado
+            .idempotencias
+            .insert(clave, (huella.to_string(), gasto.clone(), partes.to_vec()));
+
         Ok(ResultadoRegistrarGasto::Creado)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct RepositorioRegistroCambiosFalso;
+
+impl RepositorioRegistroCambiosFalso {
+    pub fn nuevo() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl RepositorioRegistroCambios for RepositorioRegistroCambiosFalso {
+    async fn leer_cambios(
+        &self,
+        _usuario_id: &str,
+        desde: i64,
+        _limite: u32,
+    ) -> Result<LoteCambios, ErrorRepositorioRegistroCambios> {
+        Ok(LoteCambios {
+            cambios: Vec::<Cambio>::new(),
+            cursor: desde,
+            hay_mas: false,
+        })
     }
 }
 

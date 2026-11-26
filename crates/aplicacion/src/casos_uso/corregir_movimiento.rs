@@ -16,6 +16,7 @@ pub struct SolicitudCorregirMovimiento {
 #[derive(Debug)]
 pub enum ErrorCorregirMovimiento<E> {
     MovimientoNoExiste { movimiento_id: String },
+    MovimientoDeGrupo { movimiento_id: String },
     CuentaNoExiste { cuenta_id: String },
     Cuenta(ErrorCuenta),
     Movimiento(ErrorMovimiento),
@@ -26,7 +27,7 @@ impl<E> ErrorCorregirMovimiento<E> {
     /// Campo de la interfaz asociado al error cuando aplica.
     pub fn campo(&self) -> Option<&str> {
         match self {
-            Self::MovimientoNoExiste { .. } => Some("movimiento"),
+            Self::MovimientoNoExiste { .. } | Self::MovimientoDeGrupo { .. } => Some("movimiento"),
 
             Self::CuentaNoExiste { .. } | Self::Cuenta(_) => Some("cuenta"),
 
@@ -84,6 +85,18 @@ where
             .almacen
             .listar()
             .map_err(ErrorCorregirMovimiento::Almacen)?;
+
+        if eventos.iter().any(|evento| {
+            matches!(
+                &evento.datos,
+                DatosEvento::GastoDeGrupoAplicado(datos)
+                    if datos.origen_id == solicitud.movimiento_id
+            )
+        }) {
+            return Err(ErrorCorregirMovimiento::MovimientoDeGrupo {
+                movimiento_id: solicitud.movimiento_id,
+            });
+        }
 
         // Solamente MovimientoRegistrado puede corregirse.
         // Los eventos MovimientoCorregido nunca se corrigen directamente.
@@ -375,6 +388,47 @@ mod tests {
         };
 
         assert_eq!(error.campo(), Some("movimiento"));
+    }
+
+    #[test]
+    fn rechaza_corregir_un_gasto_de_grupo_sin_agregar_eventos() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+        almacen
+            .guardar(EventoLibro {
+                id: "evento-grupo".to_string(),
+                momento: "2026-10-20T11:30:00Z".to_string(),
+                dispositivo_origen: "test".to_string(),
+                datos: DatosEvento::GastoDeGrupoAplicado(dominio::libro::GastoDeGrupoAplicado {
+                    origen_id: "cambio-grupo-1".to_string(),
+                    cuenta_id: "cuenta-1".to_string(),
+                    grupo_id: "grupo-1".to_string(),
+                    grupo_nombre: "Viaje".to_string(),
+                    gasto_id: "gasto-1".to_string(),
+                    concepto: "Cena".to_string(),
+                    monto: "20.00".to_string(),
+                    fecha: "2026-10-20".to_string(),
+                    con_residuo: false,
+                }),
+            })
+            .unwrap();
+        let numero_eventos = almacen.listar().unwrap().len();
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+        let generador = GeneradorIdsFalso::nuevo(vec![]);
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+
+        let error = CorregirMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo)
+            .ejecutar(SolicitudCorregirMovimiento {
+                movimiento_id: "cambio-grupo-1".to_string(),
+                monto_correcto: "10.00".to_string(),
+            })
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            ErrorCorregirMovimiento::MovimientoDeGrupo { .. }
+        ));
+        assert_eq!(almacen.listar().unwrap().len(), numero_eventos);
     }
 
     #[test]

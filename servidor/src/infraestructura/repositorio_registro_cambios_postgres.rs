@@ -11,9 +11,6 @@ use crate::aplicacion::puertos::{
 /// Solo lee: quien escribe en `registro_cambios` es
 /// [`crate::infraestructura::RepositorioGastosPostgres::registrar_idempotente`],
 /// dentro de la misma transacción que crea el gasto.
-///
-/// PROVISIONAL (ver `aplicacion::puertos`): Daniela debe confirmar o
-/// ajustar esta firma.
 pub struct RepositorioRegistroCambiosPostgres {
     pool: PgPool,
 }
@@ -78,7 +75,7 @@ impl RepositorioRegistroCambios for RepositorioRegistroCambiosPostgres {
                 id: fila.id,
                 posicion: fila.posicion,
                 tipo: fila.tipo,
-                datos: fila.datos.to_string(),
+                datos: fila.datos,
                 creado_en: fila.creado_en.to_rfc3339(),
             })
             .collect();

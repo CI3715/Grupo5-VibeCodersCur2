@@ -6,7 +6,7 @@
 //! (la fila genérica de SQLite, con `datos` como texto JSON).
 
 use aplicacion::puertos::{
-    AlmacenEventos, DatosEvento, EventoLibro, LoteDeCambios, PendienteDeAplicar,
+    AlmacenEventos, DatosEvento, EventoLibro, InformeImportacion, LoteDeCambios, PendienteDeAplicar,
 };
 
 use dominio::cambio::MonedaCreada;
@@ -152,8 +152,9 @@ impl AlmacenEventos for AlmacenEventosSqlite {
             &eventos,
             &pendientes_nuevos,
             &lote.ids_pendientes_resueltos,
+            &lote.cuentas_por_grupo_actualizadas,
             lote.nuevo_cursor,
-            &lote.sincronizado_en,
+            lote.sincronizado_en.as_deref(),
         )
     }
 
@@ -173,6 +174,22 @@ impl AlmacenEventos for AlmacenEventosSqlite {
             .collect();
 
         Ok(pendientes)
+    }
+
+    fn cuenta_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error> {
+        AlmacenEventosSqlite::cuenta_de_grupo(self, grupo_id)
+    }
+
+    fn importar_eventos(
+        &mut self,
+        eventos: Vec<EventoLibro>,
+    ) -> Result<InformeImportacion, Self::Error> {
+        let filas = eventos
+            .into_iter()
+            .map(evento_libro_a_fila)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        AlmacenEventosSqlite::importar(self, &filas)
     }
 }
 
@@ -207,6 +224,42 @@ mod tests {
 
         let eventos = AlmacenEventos::listar(&almacen).expect("no se pudo listar");
         assert_eq!(eventos, vec![evento]);
+    }
+
+    #[test]
+    fn guarda_y_lista_un_gasto_de_grupo_con_su_id_de_origen() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+        let evento = EventoLibro {
+            id: "evento-local".to_string(),
+            momento: "2026-11-21T12:00:00Z".to_string(),
+            dispositivo_origen: "dispositivo-prueba".to_string(),
+            datos: DatosEvento::GastoDeGrupoAplicado(GastoDeGrupoAplicado {
+                origen_id: "cambio-servidor-1".to_string(),
+                cuenta_id: "cuenta-1".to_string(),
+                grupo_id: "grupo-1".to_string(),
+                grupo_nombre: "Viaje".to_string(),
+                gasto_id: "gasto-1".to_string(),
+                concepto: "Cena".to_string(),
+                monto: "33.33".to_string(),
+                fecha: "2026-11-21".to_string(),
+                con_residuo: false,
+            }),
+        };
+
+        AlmacenEventos::guardar(&mut almacen, evento.clone()).expect("no se pudo guardar");
+
+        assert_eq!(
+            AlmacenEventos::listar(&almacen).expect("no se pudo listar"),
+            vec![evento]
+        );
+        assert_eq!(
+            almacen
+                .listar()
+                .expect("no se pudo leer el evento")
+                .first()
+                .and_then(|evento| evento.origen_id.as_deref()),
+            Some("cambio-servidor-1")
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use serv_cuentas_claras::infraestructura::{
     EmisorTokensJwt, GeneradorIdsUuid, HasherArgon2, RelojSistema, RepositorioAmistadesPostgres,
     RepositorioGastosPostgres, RepositorioGruposPostgres, RepositorioMiembrosPostgres,
-    RepositorioUsuariosPostgres,
+    RepositorioRegistroCambiosPostgres, RepositorioUsuariosPostgres,
 };
 
 use infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo;
@@ -44,7 +44,9 @@ async fn main() {
 
     let repositorio_miembros = RepositorioMiembrosPostgres::nuevo(pool_social.clone());
 
-    let repositorio_gastos = RepositorioGastosPostgres::nuevo(pool_social);
+    let repositorio_gastos = RepositorioGastosPostgres::nuevo(pool_social.clone());
+
+    let repositorio_cambios = RepositorioRegistroCambiosPostgres::nuevo(pool_social);
 
     // Secreto y vigencia del token: JWT_SECRETO y JWT_VIGENCIA_MINUTOS.
     let tokens =
@@ -68,7 +70,13 @@ async fn main() {
         generador_ids: Arc::new(GeneradorIdsUuid),
 
         gastos: Arc::new(repositorio_gastos),
+
+        cambios: Arc::new(repositorio_cambios),
     });
+
+    // Registro de peticiones en la terminal, sin contrasenas ni tokens
+    let app =
+        routes::con_registro_de_peticiones(app, Arc::new(|linea| println!("[petición] {linea}")));
 
     // Obtiene la dirección del servidor desde la variable de entorno SERVER_ADDR.
     // Si no existe, utiliza 127.0.0.1:8000 como valor por defecto.

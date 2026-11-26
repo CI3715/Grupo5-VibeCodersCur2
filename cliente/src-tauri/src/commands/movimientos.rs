@@ -65,6 +65,7 @@ pub struct MovimientoDetalleDto {
     pub monto: String,
     pub corregido: bool,
     pub es_ajuste: bool,
+    pub es_gasto_grupo: bool,
     pub movimiento_original_id: Option<String>,
 }
 
@@ -272,6 +273,9 @@ fn corregir(
             ErrorCorregirMovimiento::MovimientoNoExiste { .. } => {
                 "Este movimiento no existe o es un ajuste, que no se puede corregir.".to_string()
             }
+            ErrorCorregirMovimiento::MovimientoDeGrupo { .. } => {
+                "Los gastos de grupo no se pueden corregir desde aquí.".to_string()
+            }
             ErrorCorregirMovimiento::CuentaNoExiste { .. } => {
                 "La cuenta de este movimiento ya no existe.".to_string()
             }
@@ -320,6 +324,7 @@ fn detalle(servicios: &Servicios, cuenta_id: &str) -> Result<DetalleCuentaDto, E
                 monto: m.monto,
                 corregido: m.corregido,
                 es_ajuste: m.es_ajuste,
+                es_gasto_grupo: m.es_gasto_grupo,
                 movimiento_original_id: m.movimiento_original_id,
             })
             .collect(),

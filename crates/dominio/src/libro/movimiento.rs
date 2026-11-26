@@ -3,8 +3,8 @@ use rust_decimal::Decimal;
 use crate::cambio::Monto;
 
 use super::{
-    Categoria, Cuenta, ErrorMovimiento, Fecha, IdCategoria, IdCuenta, MovimientoRegistrado,
-    TipoMovimiento,
+    Categoria, Cuenta, ErrorMovimiento, Fecha, GastoDeGrupoAplicado, IdCategoria, IdCuenta,
+    MovimientoRegistrado, TipoMovimiento,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -69,6 +69,29 @@ pub struct Movimiento {
 }
 
 impl Movimiento {
+    /// Reconstruye un gasto aplicado desde un evento de grupo. La categoría
+    /// se reserva porque la clasificación viene del gasto compartido, no del
+    /// catálogo personal de categorías.
+    pub fn desde_gasto_de_grupo(
+        evento: &GastoDeGrupoAplicado,
+        cuenta: &Cuenta,
+    ) -> Result<Movimiento, ErrorMovimiento> {
+        let monto = Monto::desde_texto(&evento.monto, cuenta.moneda())
+            .map_err(ErrorMovimiento::MontoInvalido)?;
+        if monto.cantidad() <= Decimal::ZERO {
+            return Err(ErrorMovimiento::MontoNoPositivo);
+        }
+
+        Ok(Movimiento {
+            id: IdMovimiento::nuevo(&evento.origen_id),
+            cuenta_id: IdCuenta::nuevo(&evento.cuenta_id),
+            tipo: TipoMovimiento::Gasto,
+            monto,
+            fecha: Fecha::desde_texto(&evento.fecha)?,
+            categoria_id: IdCategoria::nuevo("gasto-de-grupo"),
+        })
+    }
+
     /// Valida y registra. El monto va como texto en la moneda de la cuenta.
     pub fn registrar(
         id: IdMovimiento,
