@@ -319,11 +319,11 @@ export default function ImportarLibroPage() {
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                <span className="text-xs font-medium text-slate-500 block">
+              <div className="bg-white border border border-emerald-200 shadow-xs rounded-xl p-3">
+                <span className="text-xs font-medium text-emerald-700 block">
                   Eventos nuevos
                 </span>
-                <span className="text-xl font-extrabold text-emerald-700">
+                <span className="text-xl font-extrabold text-emerald-800">
                   {resultadoImportacion.nuevos}
                 </span>
               </div>
@@ -335,11 +335,11 @@ export default function ImportarLibroPage() {
                   {resultadoImportacion.existentes}
                 </span>
               </div>
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                <span className="text-xs font-medium text-slate-500 block">
+              <div className="bg-white border border-rose-200 shadow-xs rounded-xl p-3">
+                <span className="text-xs font-medium text-rose-700 block">
                   Rechazados
                 </span>
-                <span className="text-xl font-extrabold text-rose-600">
+                <span className="text-xl font-extrabold text-rose-800">
                   {resultadoImportacion.rechazados.length}
                 </span>
               </div>

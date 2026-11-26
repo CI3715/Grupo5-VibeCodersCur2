@@ -440,13 +440,23 @@ export default function ExportarLibroPage() {
 
                   <div>
                     <div className="flex justify-between items-center mb-1">
-                      <span className="text-xs font-medium text-slate-600">
-                        {longitudFrase}/12
-                      </span>
+                      <label
+                         htmlFor="frase-cifrado"
+                         className="text-xs font-medium text-slate-600"
+                      >
+                         Frase de seguridad
+                      </label>
+                      <span
+                         className={`text-xs font-medium ${
+                           cumpleLongitudMinima ? 'text-emerald-700' : 'text-slate-600'
+                         }`}
+                       >
+                         {longitudFrase}/12
+                       </span>
                     </div>
                     <CaracterContraseñaConRetraso
                       id="frase-cifrado"
-                      etiqueta="Frase de seguridad"
+                      etiqueta=""
                       valor={frase}
                       required={cifrar}
                       placeholder="Escribe una frase de al menos 12 caracteres"

@@ -382,34 +382,34 @@ export default function SincronizacionPage() {
               </div>
               <button
                 onClick={() => setResultadoSync(null)}
-                className="text-xs text-slate-400 hover:text-slate-700 font-bold cursor-pointer"
+                className="text-xs text-rose-500 hover:text-rose-700 p-2 rounded-xl hover:bg-rose-100/60 text-lg transition cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                <span className="text-xs font-medium text-slate-500 block">
+              <div className="bg-white border border-emerald-200  shadow-xs rounded-xl p-3">
+                <span className="text-xs font-medium text-emerald-700 block">
                   Eventos enviados
                 </span>
-                <span className="text-xl font-extrabold text-slate-700">
+                <span className="text-xl font-extrabold text-emerald-800">
                   {resultadoSync.enviados}
                 </span>
               </div>
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                <span className="text-xs font-medium text-slate-500 block">
+              <div className="bg-white border border-emerald-200  shadow-xs rounded-xl p-3">
+                <span className="text-xs font-medium text-emerald-700 block">
                   Eventos recibidos
                 </span>
-                <span className="text-xl font-extrabold text-slate-700">
+                <span className="text-xl font-extrabold text-emerald-800">
                   {resultadoSync.recibidos}
                 </span>
               </div>
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                <span className="text-xs font-medium text-slate-700 block">
+              <div className="bg-white border border-rose-200 shadow-xs rounded-xl p-3">
+                <span className="text-xs font-medium text-rose-700 block">
                   Rechazados
                 </span>
-                <span className="text-xl font-extrabold text-slate-700">
+                <span className="text-xl font-extrabold text-rose-800">
                   {resultadoSync.rechazados.length}
                 </span>
               </div>
@@ -462,6 +462,7 @@ export default function SincronizacionPage() {
                     checked={tipoDestino === 'carpeta'}
                     onChange={() => {
                       setTipoDestino('carpeta');
+                      setCredenciales('');
                       setErrorValidacion(null);
                     }}
                     className="mt-1 cursor-pointer accent-blue-600"
@@ -483,6 +484,7 @@ export default function SincronizacionPage() {
                     checked={tipoDestino === 'git'}
                     onChange={() => {
                       setTipoDestino('git');
+                      setCredenciales(''); //para empezar limpio
                       setErrorValidacion(null);
                     }}
                     className="mt-1 cursor-pointer accent-blue-600"

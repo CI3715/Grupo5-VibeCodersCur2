@@ -77,7 +77,20 @@ function esEntornoTauri(): boolean {
  * evitando mostrar trazas técnicas o detalles internos del sistema.
  */
 export function formatearErrorLibro(err: any): string {
-  const tipo: TipoErrorLibro | undefined = err?.tipo;
+  let payload = err;
+
+  if (typeof err === 'string') {
+    const trimmed = err.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        payload = JSON.parse(trimmed);
+      } catch {
+        // Si no es JSON válido, sigue como string normal
+      }
+    }
+  }
+
+  const tipo: TipoErrorLibro | undefined = payload?.tipo;
 
   switch (tipo) {
     case 'frase_incorrecta':
@@ -91,11 +104,11 @@ export function formatearErrorLibro(err: any): string {
     case 'credenciales_rechazadas':
       return 'Las credenciales fueron rechazadas. Revisa los datos de acceso.';
     default: {
-      if (typeof err === 'string' && !err.includes('\n') && !err.includes('at ')) {
-        return err;
+      if (typeof payload === 'string' && !payload.includes('\n') && !payload.includes('at ')) {
+        return payload;
       }
-      if (err?.mensaje && typeof err.mensaje === 'string') {
-        return err.mensaje;
+      if (payload?.mensaje && typeof payload.mensaje === 'string') {
+        return payload.mensaje;
       }
       return 'Ocurrió un error al procesar la solicitud.';
     }
