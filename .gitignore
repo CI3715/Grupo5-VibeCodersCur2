@@ -35,3 +35,6 @@ coverage/
 .DS_Store
 Thumbs.db
 *:Zone.Identifier
+
+#Identificador de dispositivo generado al ejecutar
+device_id.txt
