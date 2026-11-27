@@ -105,6 +105,7 @@ where
         // Si Git responde RemotoCambio, reutilizamos exactamente el mismo
         // lote después de volver a traer los cambios remotos.
         let mut lote_saliente: Option<(LoteSincronizacion, Vec<String>)> = None;
+        let mut lote_saliente_registrado = false;
 
         for intento in 0..MAX_INTENTOS_PUBLICACION {
             self.recibir(&mut recibidos, &mut rechazados)?;
@@ -113,8 +114,26 @@ where
                 lote_saliente = self.preparar_lote_saliente()?;
             }
 
-            if let Some((lote, _)) = &lote_saliente {
+            if let Some((lote, ids)) = &lote_saliente {
                 self.transporte.enviar(lote)?;
+
+                // Desde este momento el lote ya quedó persistido por el transporte:
+                //
+                // - Git: archivo local + índice;
+                // - carpeta: archivo definitivo;
+                // - memoria: lote guardado en el destino falso.
+                //
+                // Por eso no debemos generar otro lote con estos mismos eventos
+                // aunque la publicación posterior falle o la aplicación se cierre.
+                if !lote_saliente_registrado {
+                    let momento = self.reloj.ahora();
+
+                    self.almacen
+                        .marcar_eventos_enviados(ids, &momento)
+                        .map_err(|_| ErrorSincronizarLibro::Almacen)?;
+
+                    lote_saliente_registrado = true;
+                }
             }
 
             match self.transporte.publicar() {
@@ -123,10 +142,6 @@ where
 
                     let enviados = match &lote_saliente {
                         Some((_, ids)) => {
-                            self.almacen
-                                .marcar_eventos_enviados(ids, &momento)
-                                .map_err(|_| ErrorSincronizarLibro::Almacen)?;
-
                             u32::try_from(ids.len()).map_err(|_| ErrorSincronizarLibro::Interno)?
                         }
                         None => 0,
@@ -292,6 +307,30 @@ mod tests {
     struct EstadoFormato {
         siguiente: usize,
         lotes: HashMap<Vec<u8>, Vec<EventoLibro>>,
+    }
+
+    struct TransporteFallaAlPublicar {
+        interno: TransporteSincronizacionMemoria,
+    }
+
+    impl TransporteSincronizacion for TransporteFallaAlPublicar {
+        fn traer(
+            &mut self,
+            lotes_ya_leidos: &[String],
+        ) -> Result<Vec<LoteSincronizacion>, ErrorTransporteSincronizacion> {
+            self.interno.traer(lotes_ya_leidos)
+        }
+
+        fn enviar(
+            &mut self,
+            lote: &LoteSincronizacion,
+        ) -> Result<(), ErrorTransporteSincronizacion> {
+            self.interno.enviar(lote)
+        }
+
+        fn publicar(&mut self) -> Result<(), ErrorTransporteSincronizacion> {
+            Err(ErrorTransporteSincronizacion::DestinoInaccesible)
+        }
     }
 
     impl FormatoLibro for FormatoLibroFalso {
@@ -884,6 +923,165 @@ mod tests {
         assert_eq!(
             ListarCuentas::nuevo(&laptop).ejecutar().unwrap(),
             ListarCuentas::nuevo(&telefono).ejecutar().unwrap()
+        );
+    }
+
+    #[test]
+    fn fallo_al_publicar_no_genera_otro_lote_tras_reiniciar() {
+        let destino = DestinoSincronizacionMemoria::nuevo();
+
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        AlmacenEventos::guardar(
+            &mut almacen,
+            evento("evento-1", "laptop", "Banco", "100.00"),
+        )
+        .unwrap();
+
+        let cifrador = CifradorLibroFalso::nuevo(FRASE);
+        let formato = FormatoLibroFalso::default();
+        let reloj = RelojFalso::nuevo(MOMENTO);
+
+        // Primera ejecución.
+        //
+        // El lote consigue escribirse, pero la publicación falla.
+        let interno = TransporteSincronizacionMemoria::nuevo("laptop", destino.clone());
+
+        let mut transporte = TransporteFallaAlPublicar { interno };
+
+        let ids = GeneradorIdsFalso::nuevo(vec!["lote-1".into()]);
+
+        let error = SincronizarLibro::nuevo(
+            &mut almacen,
+            &mut transporte,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap_err();
+
+        assert_eq!(
+            error,
+            ErrorSincronizarLibro::Transporte(ErrorTransporteSincronizacion::DestinoInaccesible)
+        );
+
+        // El lote sí quedó persistido.
+        assert_eq!(destino.cantidad_lotes(), 1);
+
+        // Y el evento ya quedó asociado a ese lote,
+        // aunque todavía no hubo sincronización exitosa.
+        assert_eq!(
+            AlmacenSincronizacionLibro::eventos_ya_enviados(&almacen).unwrap(),
+            vec!["evento-1".to_string()]
+        );
+
+        assert_eq!(
+            AlmacenSincronizacionLibro::ultima_sincronizacion(&almacen).unwrap(),
+            None
+        );
+
+        // Simulamos cerrar y volver a abrir la aplicación:
+        // creamos otra instancia del transporte.
+        let mut transporte_reinicio =
+            TransporteSincronizacionMemoria::nuevo("laptop", destino.clone());
+
+        // No debe necesitar ningún ID nuevo.
+        //
+        // Si SincronizarLibro intentase generar otro lote,
+        // este fake fallaría porque está vacío.
+        let ids_reinicio = GeneradorIdsFalso::nuevo(Vec::new());
+
+        let resultado = SincronizarLibro::nuevo(
+            &mut almacen,
+            &mut transporte_reinicio,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_reinicio,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(resultado.enviados, 0);
+        assert_eq!(resultado.recibidos, 0);
+
+        // Sigue existiendo UN SOLO lote.
+        assert_eq!(destino.cantidad_lotes(), 1);
+
+        assert_eq!(AlmacenEventos::listar(&almacen).unwrap().len(), 1);
+
+        assert_eq!(
+            AlmacenSincronizacionLibro::ultima_sincronizacion(&almacen).unwrap(),
+            Some(MOMENTO.to_string())
+        );
+    }
+
+    #[test]
+    fn envia_solamente_eventos_que_faltan() {
+        let destino = DestinoSincronizacionMemoria::nuevo();
+
+        let mut transporte = TransporteSincronizacionMemoria::nuevo("laptop", destino.clone());
+
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        AlmacenEventos::guardar(
+            &mut almacen,
+            evento("evento-viejo", "laptop", "Cuenta vieja", "100.00"),
+        )
+        .unwrap();
+
+        AlmacenEventos::guardar(
+            &mut almacen,
+            evento("evento-nuevo", "laptop", "Cuenta nueva", "50.00"),
+        )
+        .unwrap();
+
+        // Simulamos que el evento viejo ya había sido incluido
+        // en una sincronización anterior.
+        AlmacenSincronizacionLibro::marcar_eventos_enviados(
+            &mut almacen,
+            &["evento-viejo".to_string()],
+            MOMENTO,
+        )
+        .unwrap();
+
+        let cifrador = CifradorLibroFalso::nuevo(FRASE);
+        let formato = FormatoLibroFalso::default();
+        let reloj = RelojFalso::nuevo(MOMENTO);
+
+        let ids = GeneradorIdsFalso::nuevo(vec!["lote-nuevo".into()]);
+
+        let resultado = SincronizarLibro::nuevo(
+            &mut almacen,
+            &mut transporte,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        // Solo el evento que faltaba fue enviado.
+        assert_eq!(resultado.enviados, 1);
+
+        assert_eq!(destino.cantidad_lotes(), 1);
+
+        let mut enviados = AlmacenSincronizacionLibro::eventos_ya_enviados(&almacen).unwrap();
+
+        enviados.sort();
+
+        assert_eq!(
+            enviados,
+            vec!["evento-nuevo".to_string(), "evento-viejo".to_string(),]
         );
     }
 }

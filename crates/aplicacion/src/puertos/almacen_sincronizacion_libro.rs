@@ -43,11 +43,15 @@ pub trait AlmacenSincronizacionLibro {
     /// Marca un lote como leído.
     fn marcar_lote_leido(&mut self, lote_id: &str, leido_en: &str) -> Result<(), Self::Error>;
 
-    /// Ids de eventos de este dispositivo que ya se publicaron, para que
-    /// el siguiente lote que se envíe no los repita.
+    /// Ids de eventos de este dispositivo que ya fueron incorporados
+    /// a un lote saliente durable, para que otro intento de sincronización
+    /// no vuelva a incluirlos en un lote diferente.
     fn eventos_ya_enviados(&self) -> Result<Vec<String>, Self::Error>;
 
-    /// Marca eventos como enviados tras publicar un lote.
+    /// Marca eventos después de que el transporte haya persistido
+    /// correctamente el lote que los contiene.
+    ///
+    /// El lote puede estar todavía pendiente de publicación remota.
     fn marcar_eventos_enviados(
         &mut self,
         ids: &[String],
