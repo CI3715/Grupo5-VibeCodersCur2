@@ -1,6 +1,7 @@
 mod almacen_eventos;
 mod almacen_sesion;
 mod almacen_sincronizacion_libro;
+mod cifrador_libro;
 mod cliente_social;
 mod generador_ids;
 mod identificador_dispositivo;
@@ -26,3 +27,5 @@ pub use reloj::Reloj;
 pub use transporte_sincronizacion::{
     ErrorTransporteSincronizacion, LoteSincronizacion, TransporteSincronizacion,
 };
+
+pub use cifrador_libro::{CifradorLibro, ErrorCifradoLibro};
