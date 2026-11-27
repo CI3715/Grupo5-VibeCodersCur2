@@ -260,3 +260,630 @@ where
         Ok(Some((lote, ids)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::fakes::{
+        AlmacenEventosMemoria, CifradorLibroFalso, DestinoSincronizacionMemoria, GeneradorIdsFalso,
+        RelojFalso, TransporteSincronizacionMemoria,
+    };
+    use crate::puertos::{DatosEvento, EventoLibro};
+    use dominio::libro::{CuentaCreada, MovimientoRegistrado, TipoCuenta, TipoMovimiento};
+
+    use crate::casos_uso::ListarCuentas;
+
+    const FRASE: &str = "una frase de paso larga";
+    const MOMENTO: &str = "2026-11-26T12:00:00Z";
+
+    /// Formato mínimo para estas pruebas.
+    ///
+    /// No prueba JSONL: eso corresponde al adaptador de formato.
+    /// Aquí solamente queremos comprobar la orquestación de SincronizarLibro.
+    #[derive(Default)]
+    struct FormatoLibroFalso {
+        estado: RefCell<EstadoFormato>,
+    }
+
+    #[derive(Default)]
+    struct EstadoFormato {
+        siguiente: usize,
+        lotes: HashMap<Vec<u8>, Vec<EventoLibro>>,
+    }
+
+    impl FormatoLibro for FormatoLibroFalso {
+        fn serializar(
+            &self,
+            eventos: &[EventoLibro],
+            _exportado_en: &str,
+        ) -> Result<Vec<u8>, ErrorFormatoLibro> {
+            let mut estado = self.estado.borrow_mut();
+
+            let clave = format!("FORMATO-{}", estado.siguiente).into_bytes();
+            estado.siguiente += 1;
+
+            estado.lotes.insert(clave.clone(), eventos.to_vec());
+
+            Ok(clave)
+        }
+
+        fn deserializar(&self, contenido: &[u8]) -> Result<Vec<EventoLibro>, ErrorFormatoLibro> {
+            self.estado
+                .borrow()
+                .lotes
+                .get(contenido)
+                .cloned()
+                .ok_or(ErrorFormatoLibro::ArchivoInvalido)
+        }
+    }
+
+    fn evento(id: &str, dispositivo: &str, nombre: &str, saldo: &str) -> EventoLibro {
+        EventoLibro {
+            id: id.to_string(),
+            momento: "2026-11-20T09:00:00Z".to_string(),
+            dispositivo_origen: dispositivo.to_string(),
+            datos: DatosEvento::CuentaCreada(CuentaCreada {
+                cuenta_id: format!("cuenta-{id}"),
+                nombre: nombre.to_string(),
+                tipo: TipoCuenta::Banco,
+                moneda: "USD".to_string(),
+                saldo_inicial: saldo.to_string(),
+            }),
+        }
+    }
+
+    fn movimiento(
+        id_evento: &str,
+        id_movimiento: &str,
+        dispositivo: &str,
+        tipo: TipoMovimiento,
+        monto: &str,
+    ) -> EventoLibro {
+        EventoLibro {
+            id: id_evento.to_string(),
+            momento: "2026-11-21T09:00:00Z".to_string(),
+            dispositivo_origen: dispositivo.to_string(),
+            datos: DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+                movimiento_id: id_movimiento.to_string(),
+                cuenta_id: "cuenta-evento-comun".to_string(),
+                tipo,
+                monto: monto.to_string(),
+                fecha: "2026-11-21".to_string(),
+                categoria_id: "categoria-prueba".to_string(),
+                nota: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn envia_solamente_eventos_creados_en_el_dispositivo_actual() {
+        let destino = DestinoSincronizacionMemoria::nuevo();
+        let mut transporte = TransporteSincronizacionMemoria::nuevo("laptop", destino.clone());
+
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        AlmacenEventos::guardar(
+            &mut almacen,
+            evento("evento-laptop", "laptop", "Banco laptop", "100.00"),
+        )
+        .unwrap();
+
+        // Este evento pudo haber llegado previamente desde otro dispositivo.
+        AlmacenEventos::guardar(
+            &mut almacen,
+            evento("evento-telefono", "telefono", "Banco teléfono", "50.00"),
+        )
+        .unwrap();
+
+        let cifrador = CifradorLibroFalso::nuevo(FRASE);
+        let formato = FormatoLibroFalso::default();
+        let reloj = RelojFalso::nuevo(MOMENTO);
+        let ids = GeneradorIdsFalso::nuevo(vec!["lote-laptop".into()]);
+
+        let resultado = SincronizarLibro::nuevo(
+            &mut almacen,
+            &mut transporte,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(resultado.enviados, 1);
+        assert_eq!(resultado.recibidos, 0);
+        assert!(resultado.rechazados.is_empty());
+        assert_eq!(destino.cantidad_lotes(), 1);
+
+        let enviados = AlmacenSincronizacionLibro::eventos_ya_enviados(&almacen).unwrap();
+
+        assert_eq!(enviados.len(), 1);
+        assert!(enviados.contains(&"evento-laptop".to_string()));
+        assert!(!enviados.contains(&"evento-telefono".to_string()));
+    }
+
+    #[test]
+    fn dos_dispositivos_fusionan_eventos_y_repetir_es_idempotente() {
+        let destino = DestinoSincronizacionMemoria::nuevo();
+
+        let cifrador = CifradorLibroFalso::nuevo(FRASE);
+        let formato = FormatoLibroFalso::default();
+        let reloj = RelojFalso::nuevo(MOMENTO);
+
+        let mut laptop = AlmacenEventosMemoria::nuevo();
+
+        AlmacenEventos::guardar(&mut laptop, evento("evento-1", "laptop", "Banco", "100.00"))
+            .unwrap();
+
+        let mut transporte_laptop =
+            TransporteSincronizacionMemoria::nuevo("laptop", destino.clone());
+
+        let ids_laptop = GeneradorIdsFalso::nuevo(vec!["lote-laptop-1".into()]);
+
+        let resultado_laptop = SincronizarLibro::nuevo(
+            &mut laptop,
+            &mut transporte_laptop,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_laptop,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(resultado_laptop.enviados, 1);
+
+        let mut telefono = AlmacenEventosMemoria::nuevo();
+        let mut transporte_telefono = TransporteSincronizacionMemoria::nuevo("telefono", destino);
+
+        // El teléfono no tiene eventos propios por enviar.
+        let ids_telefono = GeneradorIdsFalso::nuevo(Vec::new());
+
+        let primera = SincronizarLibro::nuevo(
+            &mut telefono,
+            &mut transporte_telefono,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_telefono,
+            "telefono",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(primera.enviados, 0);
+        assert_eq!(primera.recibidos, 1);
+        assert!(primera.rechazados.is_empty());
+
+        let eventos = AlmacenEventos::listar(&telefono).unwrap();
+
+        assert_eq!(eventos.len(), 1);
+        assert_eq!(eventos[0].id, "evento-1");
+
+        // El lote ya quedó marcado como leído. Volver a sincronizar no
+        // debe recibirlo ni enviar el evento remoto otra vez.
+        let segunda = SincronizarLibro::nuevo(
+            &mut telefono,
+            &mut transporte_telefono,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_telefono,
+            "telefono",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(segunda.enviados, 0);
+        assert_eq!(segunda.recibidos, 0);
+        assert!(segunda.rechazados.is_empty());
+
+        assert_eq!(AlmacenEventos::listar(&telefono).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reporta_conflicto_de_mismo_id_con_contenido_distinto() {
+        let destino = DestinoSincronizacionMemoria::nuevo();
+
+        let cifrador = CifradorLibroFalso::nuevo(FRASE);
+        let formato = FormatoLibroFalso::default();
+        let reloj = RelojFalso::nuevo(MOMENTO);
+
+        let mut laptop = AlmacenEventosMemoria::nuevo();
+
+        AlmacenEventos::guardar(
+            &mut laptop,
+            evento("evento-1", "laptop", "Versión laptop", "100.00"),
+        )
+        .unwrap();
+
+        let mut transporte_laptop =
+            TransporteSincronizacionMemoria::nuevo("laptop", destino.clone());
+
+        let ids_laptop = GeneradorIdsFalso::nuevo(vec!["lote-conflicto".into()]);
+
+        SincronizarLibro::nuevo(
+            &mut laptop,
+            &mut transporte_laptop,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_laptop,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        let mut telefono = AlmacenEventosMemoria::nuevo();
+
+        let evento_local = evento("evento-1", "telefono", "Versión teléfono", "200.00");
+
+        AlmacenEventos::guardar(&mut telefono, evento_local.clone()).unwrap();
+
+        // Evitamos que este test además genere un lote saliente:
+        // el evento local ya se considera publicado.
+        AlmacenSincronizacionLibro::marcar_eventos_enviados(
+            &mut telefono,
+            &["evento-1".to_string()],
+            MOMENTO,
+        )
+        .unwrap();
+
+        let mut transporte_telefono = TransporteSincronizacionMemoria::nuevo("telefono", destino);
+
+        let ids_telefono = GeneradorIdsFalso::nuevo(Vec::new());
+
+        let resultado = SincronizarLibro::nuevo(
+            &mut telefono,
+            &mut transporte_telefono,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_telefono,
+            "telefono",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(resultado.recibidos, 0);
+        assert_eq!(resultado.enviados, 0);
+        assert_eq!(resultado.rechazados.len(), 1);
+        assert_eq!(resultado.rechazados[0].id, "evento-1");
+
+        // El conflicto no reemplaza el evento local.
+        assert_eq!(
+            AlmacenEventos::listar(&telefono).unwrap(),
+            vec![evento_local]
+        );
+    }
+
+    #[test]
+    fn destino_inaccesible_no_marca_eventos_como_enviados_ni_sincronizados() {
+        let destino = DestinoSincronizacionMemoria::nuevo();
+        destino.establecer_accesible(false);
+
+        let mut transporte = TransporteSincronizacionMemoria::nuevo("laptop", destino);
+
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        AlmacenEventos::guardar(
+            &mut almacen,
+            evento("evento-1", "laptop", "Banco", "100.00"),
+        )
+        .unwrap();
+
+        let cifrador = CifradorLibroFalso::nuevo(FRASE);
+        let formato = FormatoLibroFalso::default();
+        let reloj = RelojFalso::nuevo(MOMENTO);
+        let ids = GeneradorIdsFalso::nuevo(vec!["lote-1".into()]);
+
+        let error = SincronizarLibro::nuevo(
+            &mut almacen,
+            &mut transporte,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap_err();
+
+        assert_eq!(
+            error,
+            ErrorSincronizarLibro::Transporte(ErrorTransporteSincronizacion::DestinoInaccesible)
+        );
+
+        assert!(
+            AlmacenSincronizacionLibro::eventos_ya_enviados(&almacen)
+                .unwrap()
+                .is_empty()
+        );
+
+        assert_eq!(
+            AlmacenSincronizacionLibro::ultima_sincronizacion(&almacen).unwrap(),
+            None
+        );
+
+        // El evento sigue estando en el libro.
+        assert_eq!(AlmacenEventos::listar(&almacen).unwrap().len(), 1);
+    }
+
+    struct TransporteConRemotoCambio {
+        interno: TransporteSincronizacionMemoria,
+        cambios_pendientes: usize,
+        intentos_publicacion: usize,
+    }
+
+    impl TransporteSincronizacion for TransporteConRemotoCambio {
+        fn traer(
+            &mut self,
+            lotes_ya_leidos: &[String],
+        ) -> Result<Vec<LoteSincronizacion>, ErrorTransporteSincronizacion> {
+            self.interno.traer(lotes_ya_leidos)
+        }
+
+        fn enviar(
+            &mut self,
+            lote: &LoteSincronizacion,
+        ) -> Result<(), ErrorTransporteSincronizacion> {
+            self.interno.enviar(lote)
+        }
+
+        fn publicar(&mut self) -> Result<(), ErrorTransporteSincronizacion> {
+            self.intentos_publicacion += 1;
+
+            if self.cambios_pendientes > 0 {
+                self.cambios_pendientes -= 1;
+                return Err(ErrorTransporteSincronizacion::RemotoCambio);
+            }
+
+            self.interno.publicar()
+        }
+    }
+
+    #[test]
+    fn remoto_cambio_vuelve_a_traer_y_reintenta_el_mismo_lote() {
+        let destino = DestinoSincronizacionMemoria::nuevo();
+
+        let interno = TransporteSincronizacionMemoria::nuevo("laptop", destino.clone());
+
+        let mut transporte = TransporteConRemotoCambio {
+            interno,
+            cambios_pendientes: 1,
+            intentos_publicacion: 0,
+        };
+
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        AlmacenEventos::guardar(
+            &mut almacen,
+            evento("evento-1", "laptop", "Banco", "100.00"),
+        )
+        .unwrap();
+
+        let cifrador = CifradorLibroFalso::nuevo(FRASE);
+        let formato = FormatoLibroFalso::default();
+        let reloj = RelojFalso::nuevo(MOMENTO);
+
+        // Debe consumirse un único id aunque haya dos intentos de publicación:
+        // el caso de uso reutiliza el mismo lote.
+        let ids = GeneradorIdsFalso::nuevo(vec!["lote-reutilizado".into()]);
+
+        let resultado = SincronizarLibro::nuevo(
+            &mut almacen,
+            &mut transporte,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(resultado.enviados, 1);
+        assert_eq!(resultado.recibidos, 0);
+
+        assert_eq!(transporte.intentos_publicacion, 2);
+
+        // Reenviar el mismo lote es idempotente; no aparecen dos lotes.
+        assert_eq!(destino.cantidad_lotes(), 1);
+    }
+
+    #[test]
+    fn dos_dispositivos_convergen_en_eventos_y_saldo() {
+        let destino = DestinoSincronizacionMemoria::nuevo();
+
+        let cifrador = CifradorLibroFalso::nuevo(FRASE);
+        let formato = FormatoLibroFalso::default();
+        let reloj = RelojFalso::nuevo(MOMENTO);
+
+        // Ambos dispositivos parten del mismo libro:
+        // una cuenta USD con saldo inicial 100.00.
+        let cuenta = evento("evento-comun", "origen", "Cuenta común", "100.00");
+
+        // Luego trabajan sin conexión.
+        //
+        // Laptop registra un ingreso de 100.00.
+        let ingreso_laptop = movimiento(
+            "evento-laptop",
+            "movimiento-laptop",
+            "laptop",
+            TipoMovimiento::Ingreso,
+            "100.00",
+        );
+
+        // Teléfono registra un gasto de 33.33.
+        let gasto_telefono = movimiento(
+            "evento-telefono",
+            "movimiento-telefono",
+            "telefono",
+            TipoMovimiento::Gasto,
+            "33.33",
+        );
+
+        // Saldo esperado después de converger:
+        //
+        // 100.00 + 100.00 - 33.33 = 166.67
+        let mut laptop = AlmacenEventosMemoria::nuevo();
+        let mut telefono = AlmacenEventosMemoria::nuevo();
+
+        AlmacenEventos::guardar(&mut laptop, cuenta.clone()).unwrap();
+
+        AlmacenEventos::guardar(&mut telefono, cuenta.clone()).unwrap();
+
+        AlmacenEventos::guardar(&mut laptop, ingreso_laptop.clone()).unwrap();
+
+        AlmacenEventos::guardar(&mut telefono, gasto_telefono.clone()).unwrap();
+
+        let mut transporte_laptop =
+            TransporteSincronizacionMemoria::nuevo("laptop", destino.clone());
+
+        let mut transporte_telefono =
+            TransporteSincronizacionMemoria::nuevo("telefono", destino.clone());
+
+        let ids_laptop = GeneradorIdsFalso::nuevo(vec!["lote-laptop".into()]);
+
+        let ids_telefono = GeneradorIdsFalso::nuevo(vec!["lote-telefono".into()]);
+
+        // 1. Laptop publica su cambio.
+        let resultado_laptop = SincronizarLibro::nuevo(
+            &mut laptop,
+            &mut transporte_laptop,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_laptop,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(resultado_laptop.enviados, 1);
+        assert_eq!(resultado_laptop.recibidos, 0);
+
+        // 2. Teléfono recibe el ingreso de laptop y publica su gasto.
+        let resultado_telefono = SincronizarLibro::nuevo(
+            &mut telefono,
+            &mut transporte_telefono,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_telefono,
+            "telefono",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(resultado_telefono.enviados, 1);
+        assert_eq!(resultado_telefono.recibidos, 1);
+
+        // 3. Laptop recibe el gasto del teléfono.
+        let ids_sin_nuevos = GeneradorIdsFalso::nuevo(Vec::new());
+
+        let segunda_laptop = SincronizarLibro::nuevo(
+            &mut laptop,
+            &mut transporte_laptop,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_sin_nuevos,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(segunda_laptop.enviados, 0);
+        assert_eq!(segunda_laptop.recibidos, 1);
+
+        // Ambos deben tener exactamente el mismo conjunto de eventos.
+        let eventos_laptop = AlmacenEventos::listar(&laptop).unwrap();
+
+        let eventos_telefono = AlmacenEventos::listar(&telefono).unwrap();
+
+        assert_eq!(eventos_laptop, eventos_telefono);
+        assert_eq!(eventos_laptop.len(), 3);
+
+        assert!(eventos_laptop.contains(&cuenta));
+        assert!(eventos_laptop.contains(&ingreso_laptop));
+        assert!(eventos_laptop.contains(&gasto_telefono));
+
+        // Y, más importante, la lógica REAL de la aplicación debe
+        // reconstruir exactamente el mismo saldo en ambos dispositivos.
+        let cuentas_laptop = ListarCuentas::nuevo(&laptop).ejecutar().unwrap();
+
+        let cuentas_telefono = ListarCuentas::nuevo(&telefono).ejecutar().unwrap();
+
+        assert_eq!(cuentas_laptop, cuentas_telefono);
+
+        assert_eq!(cuentas_laptop.cuentas.len(), 1);
+        assert_eq!(cuentas_laptop.cuentas[0].saldo, "166.67");
+
+        // 4. Repetir sincronización no modifica nada.
+        let ids_vacios_laptop = GeneradorIdsFalso::nuevo(Vec::new());
+
+        let ids_vacios_telefono = GeneradorIdsFalso::nuevo(Vec::new());
+
+        let final_laptop = SincronizarLibro::nuevo(
+            &mut laptop,
+            &mut transporte_laptop,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_vacios_laptop,
+            "laptop",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        let final_telefono = SincronizarLibro::nuevo(
+            &mut telefono,
+            &mut transporte_telefono,
+            &cifrador,
+            &formato,
+            &reloj,
+            &ids_vacios_telefono,
+            "telefono",
+            FRASE,
+        )
+        .ejecutar()
+        .unwrap();
+
+        assert_eq!(final_laptop.enviados, 0);
+        assert_eq!(final_laptop.recibidos, 0);
+
+        assert_eq!(final_telefono.enviados, 0);
+        assert_eq!(final_telefono.recibidos, 0);
+
+        // Siguen teniendo el mismo libro.
+        assert_eq!(
+            AlmacenEventos::listar(&laptop).unwrap(),
+            AlmacenEventos::listar(&telefono).unwrap()
+        );
+
+        // Y siguen teniendo el mismo saldo.
+        assert_eq!(
+            ListarCuentas::nuevo(&laptop).ejecutar().unwrap(),
+            ListarCuentas::nuevo(&telefono).ejecutar().unwrap()
+        );
+    }
+}
