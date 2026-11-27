@@ -1836,3 +1836,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "libro_dos_dispositivos.rs"]
+mod dos_dispositivos;
