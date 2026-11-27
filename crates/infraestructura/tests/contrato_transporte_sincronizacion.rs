@@ -2,11 +2,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use git2::Repository;
+use tempfile::TempDir;
+
 use aplicacion::fakes::{DestinoSincronizacionMemoria, TransporteSincronizacionMemoria};
 use aplicacion::puertos::{
     ErrorTransporteSincronizacion, LoteSincronizacion, TransporteSincronizacion,
 };
 use infraestructura::TransporteCarpeta;
+use infraestructura::transporte_git::TransporteGit;
 
 fn lote(id: &str, dispositivo: &str, contenido: &[u8]) -> LoteSincronizacion {
     LoteSincronizacion {
@@ -134,4 +138,21 @@ fn carpeta_temporal(nombre: &str) -> PathBuf {
         "cuentas-claras-{nombre}-{}-{unico}",
         std::process::id(),
     ))
+}
+
+#[test]
+fn git_cumple_contrato_transporte_sincronizacion() {
+    let temporal = TempDir::new().expect("se debe poder crear el directorio temporal");
+
+    let remoto = temporal.path().join("remoto.git");
+
+    Repository::init_bare(&remoto).expect("se debe poder crear el repositorio Git remoto");
+
+    let copias = temporal.path().join("copias");
+    let url = remoto.to_string_lossy().into_owned();
+
+    ejecutar_contrato(|dispositivo| {
+        TransporteGit::nuevo(url.clone(), copias.join(dispositivo), dispositivo, None)
+            .expect("se debe poder crear el transporte Git")
+    });
 }

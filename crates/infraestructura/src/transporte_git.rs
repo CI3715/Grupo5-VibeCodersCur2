@@ -18,15 +18,16 @@
 //! se entregan a libgit2 cuando el remoto las pide: no se escriben en la
 //! configuración del repositorio, en la URL ni en ningún archivo.
 //!
-//! PROVISIONAL: `LoteSincronizacion` y las firmas de `traer`, `enviar` y
-//! `publicar` siguen el contrato de la Entrega 8. Cuando Daniela suba el
-//! puerto `TransporteSincronizacion`, este adaptador lo implementa con estos
-//! mismos métodos.
+//! Implementa el puerto `TransporteSincronizacion` de la capa de aplicación.
+//! Git transporta lotes cifrados como bytes opacos y no interpreta su contenido.
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use aplicacion::puertos::{
+    ErrorTransporteSincronizacion, LoteSincronizacion, TransporteSincronizacion,
+};
 use git2::build::{CheckoutBuilder, RepoBuilder};
 use git2::{
     Cred, CredentialType, ErrorClass, ErrorCode, FetchOptions, Oid, PushOptions, RemoteCallbacks,
@@ -44,17 +45,6 @@ const REMOTO: &str = "origin";
 /// Veces que `publicar` vuelve a traer e integrar el remoto si cambió
 /// mientras tanto, antes de rendirse con [`ErrorTransporteGit::RemotoCambio`].
 const INTENTOS_PUBLICAR: u32 = 3;
-
-/// Un lote de eventos ya cifrado, tal como viaja por el destino.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoteSincronizacion {
-    /// Nombre del archivo, sin la extensión. Lo genera quien arma el lote.
-    pub id: String,
-    /// Dispositivo que escribió el lote: es el nombre de su carpeta.
-    pub dispositivo: String,
-    /// Contenido cifrado. El transporte no lo interpreta.
-    pub contenido: Vec<u8>,
-}
 
 /// Usuario y token para un remoto HTTPS.
 #[derive(Clone, PartialEq, Eq)]
@@ -151,10 +141,10 @@ impl TransporteGit {
     /// Escribir otra vez el mismo lote con el mismo contenido no hace nada;
     /// con otro contenido falla, porque los lotes no se modifican.
     pub fn enviar(&mut self, lote: &LoteSincronizacion) -> Result<(), ErrorTransporteGit> {
-        if lote.dispositivo != self.dispositivo {
+        if lote.dispositivo_origen != self.dispositivo {
             return Err(ErrorTransporteGit::Local(format!(
                 "este dispositivo solo escribe en su carpeta ({}), no en la de {}",
-                self.dispositivo, lote.dispositivo
+                self.dispositivo, lote.dispositivo_origen
             )));
         }
         if !nombre_valido(&lote.id) {
@@ -392,12 +382,13 @@ impl TransporteGit {
                 }
                 lotes.push(LoteSincronizacion {
                     id: id.to_string(),
-                    dispositivo: dispositivo.clone(),
+                    dispositivo_origen: dispositivo.clone(),
                     contenido: fs::read(&ruta).map_err(local)?,
                 });
             }
         }
-        lotes.sort_by(|a, b| (&a.dispositivo, &a.id).cmp(&(&b.dispositivo, &b.id)));
+
+        lotes.sort_by(|a, b| (&a.dispositivo_origen, &a.id).cmp(&(&b.dispositivo_origen, &b.id)));
         Ok(lotes)
     }
 
@@ -441,6 +432,41 @@ impl TransporteGit {
             "sincronizacion@cuentas-claras.invalid",
         )
         .map_err(local)
+    }
+}
+
+impl TransporteSincronizacion for TransporteGit {
+    fn traer(
+        &mut self,
+        lotes_ya_leidos: &[String],
+    ) -> Result<Vec<LoteSincronizacion>, ErrorTransporteSincronizacion> {
+        TransporteGit::traer(self, lotes_ya_leidos).map_err(error_transporte_git)
+    }
+
+    fn enviar(&mut self, lote: &LoteSincronizacion) -> Result<(), ErrorTransporteSincronizacion> {
+        TransporteGit::enviar(self, lote).map_err(error_transporte_git)
+    }
+
+    fn publicar(&mut self) -> Result<(), ErrorTransporteSincronizacion> {
+        TransporteGit::publicar(self).map_err(error_transporte_git)
+    }
+}
+
+fn error_transporte_git(error: ErrorTransporteGit) -> ErrorTransporteSincronizacion {
+    match error {
+        ErrorTransporteGit::DestinoInaccesible(_) => {
+            ErrorTransporteSincronizacion::DestinoInaccesible
+        }
+
+        ErrorTransporteGit::CredencialesRechazadas(_) => {
+            ErrorTransporteSincronizacion::CredencialesRechazadas
+        }
+
+        ErrorTransporteGit::RemotoCambio => ErrorTransporteSincronizacion::RemotoCambio,
+
+        ErrorTransporteGit::LoteDistinto(_) | ErrorTransporteGit::Local(_) => {
+            ErrorTransporteSincronizacion::Interno
+        }
     }
 }
 
@@ -671,7 +697,7 @@ mod tests {
     fn lote(dispositivo: &str, id: &str, contenido: &str) -> LoteSincronizacion {
         LoteSincronizacion {
             id: id.to_string(),
-            dispositivo: dispositivo.to_string(),
+            dispositivo_origen: dispositivo.to_string(),
             contenido: contenido.as_bytes().to_vec(),
         }
     }
