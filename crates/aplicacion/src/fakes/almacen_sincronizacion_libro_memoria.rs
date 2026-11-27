@@ -39,6 +39,10 @@ impl AlmacenSincronizacionLibroMemoria {
 impl AlmacenSincronizacionLibro for AlmacenSincronizacionLibroMemoria {
     type Error = Infallible;
 
+    fn lotes_ya_leidos(&self) -> Result<Vec<String>, Self::Error> {
+        Ok(self.lotes_leidos.keys().cloned().collect())
+    }
+
     fn lote_ya_leido(&self, lote_id: &str) -> Result<bool, Self::Error> {
         Ok(self.lotes_leidos.contains_key(lote_id))
     }

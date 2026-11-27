@@ -17,6 +17,7 @@ mod obtener_moneda_base;
 mod registrar_movimiento;
 mod registrar_tasa;
 mod sesion;
+mod sincronizar_libro;
 
 pub use categorias::categorias_de_fabrica;
 
@@ -71,4 +72,8 @@ pub use consultar_patrimonio::{
 pub use sesion::{
     CerrarSesion, ConsultarEstadoSesion, ErrorSesion, EstadoSesion, IniciarSesion,
     ObtenerTokenVigente, RegistrarUsuario,
+};
+
+pub use sincronizar_libro::{
+    ErrorSincronizarLibro, ResultadoSincronizacionLibro, SincronizarLibro,
 };

@@ -13,6 +13,10 @@ use crate::sqlite_eventos::{AlmacenEventosSqlite, ErrorAlmacen};
 impl AlmacenSincronizacionLibro for AlmacenEventosSqlite {
     type Error = ErrorAlmacen;
 
+    fn lotes_ya_leidos(&self) -> Result<Vec<String>, Self::Error> {
+        AlmacenEventosSqlite::lotes_ya_leidos(self)
+    }
+
     fn lote_ya_leido(&self, lote_id: &str) -> Result<bool, Self::Error> {
         AlmacenEventosSqlite::lote_ya_leido(self, lote_id)
     }
@@ -197,6 +201,31 @@ mod tests {
                 .ultima_sincronizacion_libro()
                 .expect("no se pudo leer"),
             Some("2026-11-24T10:00:00Z".to_string())
+        );
+    }
+
+    #[test]
+    fn devuelve_los_lotes_ya_leidos() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        AlmacenSincronizacionLibro::marcar_lote_leido(
+            &mut almacen,
+            "lote-002",
+            "2026-11-27T00:00:00Z",
+        )
+        .expect("no se pudo marcar el primer lote");
+
+        AlmacenSincronizacionLibro::marcar_lote_leido(
+            &mut almacen,
+            "lote-001",
+            "2026-11-27T00:01:00Z",
+        )
+        .expect("no se pudo marcar el segundo lote");
+
+        assert_eq!(
+            AlmacenSincronizacionLibro::lotes_ya_leidos(&almacen)
+                .expect("no se pudieron consultar los lotes"),
+            vec!["lote-001".to_string(), "lote-002".to_string(),]
         );
     }
 }
