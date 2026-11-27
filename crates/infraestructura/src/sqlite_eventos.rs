@@ -461,6 +461,21 @@ impl AlmacenEventosSqlite {
 
     // --- Sincronización del libro (Entrega 8) -----------------------------
 
+    pub fn lotes_ya_leidos(&self) -> Result<Vec<String>, ErrorAlmacen> {
+        let mut consulta = self
+            .conexion
+            .prepare("SELECT lote_id FROM sync_libro_lotes_leidos ORDER BY lote_id")
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        let filas = consulta
+            .query_map([], |fila| fila.get(0))
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        filas
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
     /// `true` si ya se aplicó un lote con este id.
     pub fn lote_ya_leido(&self, lote_id: &str) -> Result<bool, ErrorAlmacen> {
         self.conexion

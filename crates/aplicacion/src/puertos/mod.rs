@@ -3,6 +3,7 @@ mod almacen_sesion;
 mod almacen_sincronizacion_libro;
 mod cifrador_libro;
 mod cliente_social;
+mod formato_libro;
 mod generador_ids;
 mod identificador_dispositivo;
 mod reloj;
@@ -29,3 +30,5 @@ pub use transporte_sincronizacion::{
 };
 
 pub use cifrador_libro::{CifradorLibro, ErrorCifradoLibro};
+
+pub use formato_libro::{ErrorFormatoLibro, FormatoLibro};

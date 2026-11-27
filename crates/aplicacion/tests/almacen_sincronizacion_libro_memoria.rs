@@ -113,3 +113,21 @@ fn recuerda_la_ultima_sincronizacion_exitosa() {
         Some("2026-11-26T20:15:00Z".to_string())
     );
 }
+
+#[test]
+fn devuelve_los_lotes_ya_leidos() {
+    let mut almacen = AlmacenSincronizacionLibroMemoria::nuevo();
+
+    almacen
+        .marcar_lote_leido("lote-002", "2026-11-27T00:00:00Z")
+        .unwrap();
+
+    almacen
+        .marcar_lote_leido("lote-001", "2026-11-27T00:01:00Z")
+        .unwrap();
+
+    assert_eq!(
+        almacen.lotes_ya_leidos().unwrap(),
+        vec!["lote-001".to_string(), "lote-002".to_string(),]
+    );
+}

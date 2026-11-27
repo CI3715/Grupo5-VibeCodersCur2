@@ -34,6 +34,8 @@ pub struct DestinoLibro {
 pub trait AlmacenSincronizacionLibro {
     type Error;
 
+    fn lotes_ya_leidos(&self) -> Result<Vec<String>, Self::Error>;
+
     /// `true` si ya se aplicó un lote con este id (de otro dispositivo):
     /// evita volver a fusionarlo.
     fn lote_ya_leido(&self, lote_id: &str) -> Result<bool, Self::Error>;

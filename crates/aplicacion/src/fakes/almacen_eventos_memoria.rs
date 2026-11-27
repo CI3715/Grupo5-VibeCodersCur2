@@ -144,6 +144,12 @@ impl AlmacenEventos for AlmacenEventosMemoria {
 impl AlmacenSincronizacionLibro for AlmacenEventosMemoria {
     type Error = Infallible;
 
+    fn lotes_ya_leidos(&self) -> Result<Vec<String>, Self::Error> {
+        let mut lotes = self.lotes_leidos.iter().cloned().collect::<Vec<_>>();
+        lotes.sort();
+        Ok(lotes)
+    }
+
     fn lote_ya_leido(&self, lote_id: &str) -> Result<bool, Self::Error> {
         Ok(self.lotes_leidos.contains(lote_id))
     }

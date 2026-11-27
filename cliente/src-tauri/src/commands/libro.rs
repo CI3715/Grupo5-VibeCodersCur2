@@ -21,11 +21,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use aplicacion::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
-use aplicacion::puertos::{
-    AlmacenSincronizacionLibro, DestinoLibro, EventoRechazado, IdentificadorDispositivo,
-    InformeImportacion, TipoDestinoLibro,
+use aplicacion::casos_uso::{
+    ErrorSincronizarLibro, ResultadoSincronizacionLibro, SincronizarLibro,
 };
+use aplicacion::puertos::{
+    AlmacenEventos, AlmacenSincronizacionLibro, CifradorLibro, DatosEvento, DestinoLibro,
+    ErrorCifradoLibro, ErrorFormatoLibro, ErrorTransporteSincronizacion, EventoLibro,
+    EventoRechazado, FormatoLibro, GeneradorIds, IdentificadorDispositivo, InformeImportacion,
+    Reloj, TipoDestinoLibro, TransporteSincronizacion,
+};
+
 use chrono::{DateTime, NaiveDate, Utc};
 use cifrado::{ErrorCifrado, ParametrosKdf};
 use dominio::cambio::MonedaCreada;
@@ -34,6 +39,7 @@ use dominio::libro::{
     MovimientoRegistrado, TasaEliminada, TasaRegistrada,
 };
 use infraestructura::sqlite_eventos::AlmacenEventosSqlite;
+use infraestructura::transporte_carpeta::TransporteCarpeta;
 use infraestructura::transporte_git::{CredencialesGit, ErrorTransporteGit, TransporteGit};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -242,9 +248,58 @@ impl From<ErrorAlmacenKeyring> for ErrorLibroDto {
     }
 }
 
+impl From<ResultadoSincronizacionLibro> for SincronizarLibroDto {
+    fn from(resultado: ResultadoSincronizacionLibro) -> Self {
+        Self {
+            enviados: resultado.enviados,
+            recibidos: resultado.recibidos,
+            rechazados: resultado.rechazados.into_iter().map(Into::into).collect(),
+            ultima_sincronizacion: Some(resultado.ultima_sincronizacion),
+        }
+    }
+}
+
 fn error_del_libro(error: impl std::fmt::Debug) -> ErrorLibroDto {
     log::error!("Libro local: {error:?}");
     destino_inaccesible("No se pudo leer el libro de este dispositivo. Intenta de nuevo.")
+}
+
+fn error_sincronizar_libro(error: ErrorSincronizarLibro) -> ErrorLibroDto {
+    match error {
+        ErrorSincronizarLibro::Cifrado(ErrorCifradoLibro::FraseIncorrectaOContenidoDanado) => {
+            frase_incorrecta(MENSAJE_FRASE)
+        }
+
+        ErrorSincronizarLibro::Cifrado(ErrorCifradoLibro::VersionNoSoportada)
+        | ErrorSincronizarLibro::Formato(ErrorFormatoLibro::VersionNoSoportada) => {
+            ErrorLibroDto::nuevo(
+                TipoErrorLibro::VersionNoSoportada,
+                "La versión del contenido recibido no está soportada.",
+            )
+        }
+
+        ErrorSincronizarLibro::Cifrado(ErrorCifradoLibro::ArchivoInvalido)
+        | ErrorSincronizarLibro::Formato(ErrorFormatoLibro::ArchivoInvalido) => {
+            archivo_invalido("Uno de los lotes recibidos no tiene un formato válido.")
+        }
+
+        ErrorSincronizarLibro::Transporte(
+            ErrorTransporteSincronizacion::CredencialesRechazadas,
+        ) => credenciales_rechazadas(MENSAJE_CREDENCIALES),
+
+        ErrorSincronizarLibro::Transporte(
+            ErrorTransporteSincronizacion::DestinoInaccesible
+            | ErrorTransporteSincronizacion::RemotoCambio
+            | ErrorTransporteSincronizacion::Interno,
+        ) => destino_inaccesible(MENSAJE_DESTINO),
+
+        ErrorSincronizarLibro::Cifrado(ErrorCifradoLibro::Interno)
+        | ErrorSincronizarLibro::Formato(ErrorFormatoLibro::Interno)
+        | ErrorSincronizarLibro::Almacen
+        | ErrorSincronizarLibro::Interno => {
+            archivo_invalido("No se pudo completar la sincronización del libro.")
+        }
+    }
 }
 
 // --- Punto de integración con el núcleo -------------------------------------
@@ -261,6 +316,40 @@ mod nucleo {
 
     const FORMATO_LIBRO: &str = "cuentas-claras-libro";
     const VERSION_FORMATO: u32 = 1;
+
+    pub struct FormatoLibroJsonl;
+
+    pub struct CifradorLibroReal<'a> {
+        parametros: &'a ParametrosKdf,
+    }
+
+    impl<'a> CifradorLibroReal<'a> {
+        pub fn nuevo(parametros: &'a ParametrosKdf) -> Self {
+            Self { parametros }
+        }
+    }
+
+    impl CifradorLibro for CifradorLibroReal<'_> {
+        fn cifrar(&self, contenido: &[u8], frase: &str) -> Result<Vec<u8>, ErrorCifradoLibro> {
+            cifrado::cifrar(contenido, frase, self.parametros).map_err(error_cifrado_aplicacion)
+        }
+
+        fn descifrar(&self, contenido: &[u8], frase: &str) -> Result<Vec<u8>, ErrorCifradoLibro> {
+            cifrado::descifrar(contenido, frase).map_err(error_cifrado_aplicacion)
+        }
+    }
+
+    fn error_cifrado_aplicacion(error: ErrorCifrado) -> ErrorCifradoLibro {
+        match error {
+            ErrorCifrado::FraseMuyCorta { .. } | ErrorCifrado::FraseIncorrectaOArchivoDanado => {
+                ErrorCifradoLibro::FraseIncorrectaOContenidoDanado
+            }
+
+            ErrorCifrado::VersionNoSoportada { .. } => ErrorCifradoLibro::VersionNoSoportada,
+
+            ErrorCifrado::ArchivoInvalido => ErrorCifradoLibro::ArchivoInvalido,
+        }
+    }
 
     #[derive(Debug, Serialize)]
     #[serde(deny_unknown_fields)]
@@ -295,28 +384,51 @@ mod nucleo {
         almacen: &AlmacenEventosSqlite,
     ) -> Result<(String, u32), ErrorLibroDto> {
         let eventos = AlmacenEventos::listar(almacen).map_err(error_del_libro)?;
+        let exportado_en = Utc::now().to_rfc3339();
+
+        let contenido = serializar_eventos(&eventos, &exportado_en)?;
         let cantidad = u32::try_from(eventos.len()).map_err(|_| {
             archivo_invalido("El libro contiene demasiados eventos para exportarse.")
         })?;
+
+        let texto = String::from_utf8(contenido)
+            .map_err(|_| archivo_invalido("No se pudo preparar el archivo de respaldo."))?;
+
+        Ok((texto, cantidad))
+    }
+
+    fn serializar_eventos(
+        eventos: &[EventoLibro],
+        exportado_en: &str,
+    ) -> Result<Vec<u8>, ErrorLibroDto> {
+        let cantidad = u32::try_from(eventos.len()).map_err(|_| {
+            archivo_invalido("El libro contiene demasiados eventos para exportarse.")
+        })?;
+
         let encabezado = EncabezadoExportacion {
             formato: FORMATO_LIBRO,
             version: VERSION_FORMATO,
-            exportado_en: Utc::now().to_rfc3339(),
+            exportado_en: exportado_en.to_string(),
             eventos: cantidad,
         };
+
         let mut lineas = Vec::with_capacity(eventos.len() + 1);
+
         lineas.push(serde_json::to_string(&encabezado).map_err(|error| {
             log::error!("No se pudo serializar el encabezado del libro: {error}");
             archivo_invalido("No se pudo preparar el archivo de respaldo.")
         })?);
-        for evento in eventos {
+
+        for evento in eventos.iter().cloned() {
             let registro = registro_de_evento(evento)?;
+
             lineas.push(serde_json::to_string(&registro).map_err(|error| {
                 log::error!("No se pudo serializar un evento del libro: {error}");
                 archivo_invalido("No se pudo preparar el archivo de respaldo.")
             })?);
         }
-        Ok((format!("{}\n", lineas.join("\n")), cantidad))
+
+        Ok(format!("{}\n", lineas.join("\n")).into_bytes())
     }
 
     /// Valida el texto completo y lo fusiona en una sola transacción.
@@ -433,6 +545,33 @@ mod nucleo {
             )));
         }
         Ok(eventos)
+    }
+
+    impl FormatoLibro for FormatoLibroJsonl {
+        fn serializar(
+            &self,
+            eventos: &[EventoLibro],
+            exportado_en: &str,
+        ) -> Result<Vec<u8>, ErrorFormatoLibro> {
+            serializar_eventos(eventos, exportado_en).map_err(error_formato)
+        }
+
+        fn deserializar(&self, contenido: &[u8]) -> Result<Vec<EventoLibro>, ErrorFormatoLibro> {
+            let texto =
+                std::str::from_utf8(contenido).map_err(|_| ErrorFormatoLibro::ArchivoInvalido)?;
+
+            parsear_exportacion(texto).map_err(error_formato)
+        }
+    }
+
+    fn error_formato(error: ErrorLibroDto) -> ErrorFormatoLibro {
+        match error.tipo {
+            TipoErrorLibro::VersionNoSoportada => ErrorFormatoLibro::VersionNoSoportada,
+
+            TipoErrorLibro::ArchivoInvalido => ErrorFormatoLibro::ArchivoInvalido,
+
+            _ => ErrorFormatoLibro::Interno,
+        }
     }
 
     fn evento_desde_registro(
@@ -586,21 +725,79 @@ mod nucleo {
         texto.parse::<rust_decimal::Decimal>().is_ok()
     }
 
-    // Los campos se leen al conectar `SincronizarLibro`.
-    #[allow(dead_code)]
     pub enum Transporte {
         Git(TransporteGit),
-        Carpeta(PathBuf),
+        Carpeta(TransporteCarpeta),
     }
 
-    pub fn sincronizar(
-        _almacen: &Mutex<AlmacenEventosSqlite>,
-        _transporte: Transporte,
-        _frase: &str,
-    ) -> Result<SincronizarLibroDto, ErrorLibroDto> {
-        Err(destino_inaccesible(
-            "La sincronización del libro todavía no está disponible en esta versión.",
-        ))
+    impl TransporteSincronizacion for Transporte {
+        fn traer(
+            &mut self,
+            lotes_ya_leidos: &[String],
+        ) -> Result<Vec<aplicacion::puertos::LoteSincronizacion>, ErrorTransporteSincronizacion>
+        {
+            match self {
+                Transporte::Git(transporte) => {
+                    TransporteSincronizacion::traer(transporte, lotes_ya_leidos)
+                }
+                Transporte::Carpeta(transporte) => {
+                    TransporteSincronizacion::traer(transporte, lotes_ya_leidos)
+                }
+            }
+        }
+
+        fn enviar(
+            &mut self,
+            lote: &aplicacion::puertos::LoteSincronizacion,
+        ) -> Result<(), ErrorTransporteSincronizacion> {
+            match self {
+                Transporte::Git(transporte) => TransporteSincronizacion::enviar(transporte, lote),
+                Transporte::Carpeta(transporte) => {
+                    TransporteSincronizacion::enviar(transporte, lote)
+                }
+            }
+        }
+
+        fn publicar(&mut self) -> Result<(), ErrorTransporteSincronizacion> {
+            match self {
+                Transporte::Git(transporte) => TransporteSincronizacion::publicar(transporte),
+                Transporte::Carpeta(transporte) => TransporteSincronizacion::publicar(transporte),
+            }
+        }
+    }
+
+    pub fn sincronizar<R, G>(
+        almacen: &Mutex<AlmacenEventosSqlite>,
+        mut transporte: Transporte,
+        frase: &str,
+        parametros_kdf: &ParametrosKdf,
+        reloj: &R,
+        generador_ids: &G,
+        dispositivo: &str,
+    ) -> Result<SincronizarLibroDto, ErrorLibroDto>
+    where
+        R: Reloj,
+        G: GeneradorIds,
+    {
+        let cifrador = CifradorLibroReal::nuevo(parametros_kdf);
+        let formato = FormatoLibroJsonl;
+
+        let mut almacen = almacen.lock().map_err(error_del_libro)?;
+
+        let resultado = SincronizarLibro::nuevo(
+            &mut *almacen,
+            &mut transporte,
+            &cifrador,
+            &formato,
+            reloj,
+            generador_ids,
+            dispositivo,
+            frase,
+        )
+        .ejecutar()
+        .map_err(error_sincronizar_libro)?;
+
+        Ok(resultado.into())
     }
 }
 
@@ -797,11 +994,17 @@ pub fn estado(
     })
 }
 
-pub fn sincronizar(
+pub fn sincronizar<R, G>(
     almacen: &Mutex<AlmacenEventosSqlite>,
     libro: &ServiciosLibro,
     dispositivo: &str,
-) -> Result<SincronizarLibroDto, ErrorLibroDto> {
+    reloj: &R,
+    generador_ids: &G,
+) -> Result<SincronizarLibroDto, ErrorLibroDto>
+where
+    R: Reloj,
+    G: GeneradorIds,
+{
     let destino = almacen
         .lock()
         .map_err(error_del_libro)?
@@ -819,9 +1022,19 @@ pub fn sincronizar(
             dispositivo,
             libro.secretos.leer_credenciales_git()?,
         )?),
-        TipoDestinoLibro::Carpeta => nucleo::Transporte::Carpeta(PathBuf::from(destino.destino)),
+        TipoDestinoLibro::Carpeta => {
+            nucleo::Transporte::Carpeta(TransporteCarpeta::nuevo(destino.destino, dispositivo))
+        }
     };
-    nucleo::sincronizar(almacen, transporte, &frase)
+    nucleo::sincronizar(
+        almacen,
+        transporte,
+        &frase,
+        &libro.parametros_kdf,
+        reloj,
+        generador_ids,
+        dispositivo,
+    )
 }
 
 // --- Comandos Tauri ---------------------------------------------------------
@@ -884,7 +1097,13 @@ pub fn sincronizar_libro(
     servicios: State<'_, Servicios>,
     libro: State<'_, ServiciosLibro>,
 ) -> Result<SincronizarLibroDto, ErrorLibroDto> {
-    sincronizar(&servicios.almacen, &libro, &servicios.dispositivo.obtener())
+    sincronizar(
+        &servicios.almacen,
+        &libro,
+        &servicios.dispositivo.obtener(),
+        &servicios.reloj,
+        &servicios.generador_ids,
+    )
 }
 
 #[tauri::command]
@@ -914,8 +1133,13 @@ pub fn sincronizar_al_abrir<R: Runtime>(app: AppHandle<R>) {
         if !configurada {
             return;
         }
-        let aviso = match sincronizar(&servicios.almacen, &libro, &servicios.dispositivo.obtener())
-        {
+        let aviso = match sincronizar(
+            &servicios.almacen,
+            &libro,
+            &servicios.dispositivo.obtener(),
+            &servicios.reloj,
+            &servicios.generador_ids,
+        ) {
             Ok(ok) => AvisoSincronizacionLibro::Ok { ok },
             Err(error) => AvisoSincronizacionLibro::Error { error },
         };
@@ -1583,7 +1807,14 @@ mod tests {
             secretos: Box::new(SecretosEnMemoria::default()),
             parametros_kdf: baratos(),
         };
-        let error = sincronizar(&almacen(), &servicios, "laptop").unwrap_err();
+        let error = sincronizar(
+            &almacen(),
+            &servicios,
+            "laptop",
+            &infraestructura::RelojSistema,
+            &infraestructura::GeneradorIdsUuid,
+        )
+        .unwrap_err();
         assert_eq!(error.tipo, TipoErrorLibro::DestinoInaccesible);
         assert_eq!(error.mensaje, "Configura un destino antes de sincronizar.");
     }
