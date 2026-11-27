@@ -46,3 +46,5 @@ chrono = "0.4.45"
 
 [dev-dependencies]
 tempfile = "3"
+# Repo bare local para probar la sincronización por Git entre dos dispositivos.
+git2 = { version = "0.21", default-features = false }

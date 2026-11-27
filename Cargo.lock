@@ -792,6 +792,7 @@ dependencies = [
  "cifrado",
  "division",
  "dominio",
+ "git2",
  "infraestructura",
  "keyring",
  "log",
