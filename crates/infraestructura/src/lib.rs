@@ -16,3 +16,5 @@ pub use transporte_carpeta::TransporteCarpeta;
 
 #[cfg(test)]
 mod contratos_almacen;
+#[cfg(test)]
+mod entrega9_eventos_nuevos;
