@@ -116,7 +116,7 @@ export async function consultarPatrimonio(fecha: string): Promise<RespuestaPatri
     await new Promise((resolve) => setTimeout(resolve, 300));
     
     // --- ESCENARIO DE PRUEBA: Cambia a true para probar tasas faltantes en navegador ---
-    const simularFaltantes = true; 
+    const simularFaltantes = false; 
 
     if (simularFaltantes) {
       return {

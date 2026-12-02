@@ -227,6 +227,13 @@ export default function Home() {
                   >
                     Tasas
                   </Link>
+                  <Link
+                   href="/categorias"
+                   onClick={() => setMenuAbierto(false)}
+                   className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                   >
+                      Categorías y subcategorías
+                   </Link>
 
                   {/* Sección Social (Entrega 6) */}
                   <button
@@ -589,21 +596,33 @@ export default function Home() {
           </div>
         )}
 
-        {/* Modales de la Entrega 3 */}
+        {/* Modales de la Entrega 3 y adaptacion para la 9 */}
         {registrandoEn && registrandoEn.id && (
           <FormularioMovimiento
             cuenta={{ id: registrandoEn.id, nombre: registrandoEn.nombre, saldo: registrandoEn.saldo }}
             moneda={monedaDe(registrandoEn.moneda)}
             onCerrar={() => setRegistrandoEn(null)}
             onRegistrado={async (movimiento) => {
-              setAviso(
-                movimiento.saldo_negativo
-                  ? `Movimiento registrado. ${registrandoEn.nombre} quedó en negativo.`
-                  : `Movimiento registrado en ${registrandoEn.nombre}.`,
-              );
-              setRegistrandoEn(null);
-              setVersionDetalle((v) => v + 1);
-              await cargarDatos();
+              const baseAviso = movimiento.saldo_negativo
+                ? `Movimiento registrado. ${registrandoEn.nombre} quedó en negativo.`
+                : `Movimiento registrado en ${registrandoEn.nombre}.`;
+
+              const textoAvisos =
+                Array.isArray(movimiento.avisos) && movimiento.avisos.length > 0
+                  ? ' ' +
+                    movimiento.avisos
+                      .map((a) =>
+                        a.excedido
+                          ? `⚠️ Presupuesto de «${a.categoria}» excedido (${a.gastado} / ${a.limite}).`
+                          : `⚠️ Presupuesto de «${a.categoria}» cerca del límite (${a.gastado} / ${a.limite}).`
+                     )
+                      .join(' ')
+                  : '';
+
+             setAviso(baseAviso + textoAvisos);
+             setRegistrandoEn(null);
+             setVersionDetalle((v) => v + 1);
+             await cargarDatos();
             }}
           />
         )}

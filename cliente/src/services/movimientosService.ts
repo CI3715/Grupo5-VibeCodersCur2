@@ -1,5 +1,20 @@
 import { invoke } from '@tauri-apps/api/core';
 import { aUnidades, deUnidades, fechaDeHoy } from '../utils/montos';
+import {
+  listarCategorias,
+  crearCategoria,
+  sugerirCategoria,
+  type Categoria,
+  type SugerenciaCategoria,
+} from './categoriasService';
+
+export {
+  listarCategorias,
+  crearCategoria,
+  sugerirCategoria,
+  type Categoria,
+  type SugerenciaCategoria,
+};
 
 // --- Contrato con los comandos Tauri de la Entrega 3 (commands/movimientos.rs) ---
 // Los errores llegan como `{ campo, mensaje }` con el campo que dicen los casos
@@ -8,10 +23,11 @@ import { aUnidades, deUnidades, fechaDeHoy } from '../utils/montos';
 
 export type TipoMovimiento = 'ingreso' | 'gasto';
 
-export interface Categoria {
-  id: string;
-  nombre: string;
-  tipo: TipoMovimiento;
+export interface AvisoPresupuesto {
+  categoria: string;
+  gastado: string;
+  limite: string;
+  excedido?: string;
 }
 
 /** Movimiento recién registrado. El monto es positivo; el signo lo da `tipo`.
@@ -25,6 +41,7 @@ export interface MovimientoDto {
   fecha: string;
   saldo_resultante: string;
   saldo_negativo: boolean;
+  avisos?: AvisoPresupuesto[];
 }
 
 /** Ajuste creado al corregir. `diferencia` es su efecto en el saldo, con signo. */
@@ -121,22 +138,6 @@ export function montoVigente(original: MovimientoDetalle, movimientos: Movimient
   return deUnidades(vigente, decimales);
 }
 
-export async function listarCategorias(): Promise<Categoria[]> {
-  if (!usarTauri()) {
-    await esperar(200);
-    return [...simulacion.categorias];
-  }
-  return await invoke<Categoria[]>('listar_categorias');
-}
-
-export async function crearCategoria(data: CrearCategoriaRequest): Promise<Categoria> {
-  if (!usarTauri()) {
-    await esperar(300);
-    return simulacion.crearCategoria(data);
-  }
-  return await invoke<Categoria>('crear_categoria', { ...data });
-}
-
 export async function registrarMovimiento(data: RegistrarMovimientoRequest): Promise<MovimientoDto> {
   if (!usarTauri()) {
     await esperar(300);
@@ -171,7 +172,7 @@ function esperar(ms: number) {
 // Todas las monedas del catálogo actual usan 2 decimales.
 const DECIMALES_SIMULACION = 2;
 
-interface MovimientoSimulado extends Omit<MovimientoDto, 'saldo_resultante' | 'saldo_negativo'> {
+interface MovimientoSimulado extends Omit<MovimientoDto, 'saldo_resultante' | 'saldo_negativo' | 'avisos'> {
   nota: string | null;
 }
 
@@ -179,7 +180,11 @@ const simulacion = {
   // Mismos ids que `categorias_de_fabrica` en crates/aplicacion.
   categorias: [
     { id: 'cat-alimentacion', nombre: 'Alimentación', tipo: 'gasto' },
+    { id: 'cat-mercado', nombre: 'Mercado', tipo: 'gasto' },
+    { id: 'cat-restaurantes', nombre: 'Restaurantes', tipo: 'gasto' },
+    { id: 'cat-delivery', nombre: 'Delivery', tipo: 'gasto' },
     { id: 'cat-transporte', nombre: 'Transporte', tipo: 'gasto' },
+    { id: 'cat-gasolina', nombre: 'Gasolina', tipo: 'gasto' },
     { id: 'cat-servicios', nombre: 'Servicios', tipo: 'gasto' },
     { id: 'cat-salud', nombre: 'Salud', tipo: 'gasto' },
     { id: 'cat-educacion', nombre: 'Educación', tipo: 'gasto' },
@@ -189,35 +194,19 @@ const simulacion = {
     { id: 'cat-ventas', nombre: 'Ventas', tipo: 'ingreso' },
     { id: 'cat-regalos', nombre: 'Regalos', tipo: 'ingreso' },
     { id: 'cat-otros-ingresos', nombre: 'Otros ingresos', tipo: 'ingreso' },
-  ] as Categoria[],
+  ] as { id: string; nombre: string; tipo: TipoMovimiento }[],
   movimientos: [
     {
-    id: 'mov-grupo-demo-1',
-    cuenta_id: 'cta-1',
-    categoria_id: 'cat-alimentacion',
-    tipo: 'gasto',
-    monto: '33.33',
-    fecha: '2026-11-20',
-    nota: 'Grupo · Viaje a Mérida — Almuerzo en el páramo',
-  },
+      id: 'mov-grupo-demo-1',
+      cuenta_id: 'cta-1',
+      categoria_id: 'cat-alimentacion',
+      tipo: 'gasto',
+      monto: '33.33',
+      fecha: '2026-11-20',
+      nota: 'Grupo · Viaje a Mérida — Almuerzo en el páramo',
+    },
   ] as MovimientoSimulado[],
   ajustes: [] as AjusteDto[],
-
-  crearCategoria({ nombre, tipo }: CrearCategoriaRequest): Categoria {
-    const limpio = nombre.trim();
-    if (!limpio) {
-      throw { campo: 'nombre', mensaje: 'El nombre de la categoría no puede estar vacío.' };
-    }
-    const repetida = this.categorias.some(
-      (c) => c.tipo === tipo && c.nombre.toLocaleLowerCase() === limpio.toLocaleLowerCase(),
-    );
-    if (repetida) {
-      throw { campo: 'nombre', mensaje: `Ya tienes una categoría de este tipo llamada «${limpio}».` };
-    }
-    const categoria: Categoria = { id: crypto.randomUUID(), nombre: limpio, tipo };
-    this.categorias.push(categoria);
-    return categoria;
-  },
 
   registrar(data: RegistrarMovimientoRequest): MovimientoDto {
     const categoria = this.categorias.find((c) => c.id === data.categoria_id);
@@ -257,6 +246,7 @@ const simulacion = {
       ...movimiento,
       saldo_resultante: deUnidades(saldo, DECIMALES_SIMULACION),
       saldo_negativo: saldo < BigInt(0),
+      avisos: [],
     };
   },
 

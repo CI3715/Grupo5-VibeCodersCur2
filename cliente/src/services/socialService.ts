@@ -34,6 +34,7 @@ export interface GrupoResumen {
   actividad_fecha: string;
   creador: string;
   estado_invitacion?: 'pendiente' | 'aceptado';
+  categoria_id?: string | null;
 }
 
 export interface ParteGasto {
@@ -74,6 +75,7 @@ export interface DetalleGrupo {
     moneda: string;
     actividad_fecha: string;
     creador: string;
+    categoria_id?: string | null;
   };
   miembros: string[]; // Nombres de usuario de los miembros que ya aceptaron
   gastos: Gasto[];
@@ -116,6 +118,7 @@ interface GrupoServidor {
   descripcion?: string | null;
   moneda: string;
   fecha_actividad?: string | null;
+  categoria_id?: string | null;
 }
 interface DetalleGrupoServidor {
   grupo: GrupoServidor;
@@ -137,6 +140,7 @@ const aGrupo = (g: GrupoServidor, creador = ''): GrupoResumen => ({
   moneda: g.moneda,
   actividad_fecha: g.fecha_actividad ?? '',
   creador,
+  categoria_id: g.categoria_id ?? null,
 });
 
 const checkIsTauri = () => 
@@ -215,6 +219,8 @@ export async function eliminarAmistad(idAmigo: string): Promise<void> {
 
 // --- FUNCIONES DE GRUPOS Y GASTOS ---
 
+const categoriasGrupoSimuladas: Record<string, string> = {};
+
 export async function crearGrupo(datosGrupo: CrearGrupoRequest): Promise<GrupoResumen> {
   const isTauri = checkIsTauri();
   if (!isTauri) {
@@ -225,7 +231,8 @@ export async function crearGrupo(datosGrupo: CrearGrupoRequest): Promise<GrupoRe
       descripcion: datosGrupo.descripcion,
       moneda: datosGrupo.moneda,
       actividad_fecha: datosGrupo.actividad_fecha,
-      creador: 'ana' 
+      creador: 'ana',
+      categoria_id: null,
     };
   }
   const creado = await invoke<GrupoServidor & { administrador_id: string }>('crear_grupo', {
@@ -243,8 +250,8 @@ export async function listarGrupos(): Promise<ListarGruposResponse> {
     await new Promise((resolve) => setTimeout(resolve, 400));
     return {
       grupos: [
-        { id: 'grp-1', nombre: 'Viaje a la Playa', moneda: 'USD', actividad_fecha: 'Marzo 2026', creador: 'ana' },
-        { id: 'grp-2', nombre: 'Almuerzos Oficina', moneda: 'USD', actividad_fecha: 'Semanal', creador: 'beto' }
+        { id: 'grp-1', nombre: 'Viaje a la Playa', moneda: 'USD', actividad_fecha: 'Marzo 2026', creador: 'ana', categoria_id: categoriasGrupoSimuladas['grp-1'] ?? null },
+        { id: 'grp-2', nombre: 'Almuerzos Oficina', moneda: 'USD', actividad_fecha: 'Semanal', creador: 'beto', categoria_id: categoriasGrupoSimuladas['grp-2'] ?? null }
       ],
       invitaciones_pendientes: [
         { id: 'grp-3', nombre: 'Cena Cumpleaños', moneda: 'USD', actividad_fecha: 'Fin de semana', creador: 'carla', estado_invitacion: 'pendiente' }
@@ -263,7 +270,14 @@ export async function verGrupo(idGrupo: string): Promise<DetalleGrupo> {
   if (!isTauri) {
     await new Promise((resolve) => setTimeout(resolve, 400));
     return {
-      grupo: { id: idGrupo, nombre: 'Viaje a la Playa', moneda: 'USD', actividad_fecha: 'Marzo 2026', creador: 'ana' },
+      grupo: {
+        id: idGrupo,
+        nombre: 'Viaje a la Playa',
+        moneda: 'USD',
+        actividad_fecha: 'Marzo 2026',
+        creador: 'ana',
+        categoria_id: categoriasGrupoSimuladas[idGrupo] ?? null,
+      },
       miembros: ['ana', 'beto', 'carla'],
       gastos: [
         {
@@ -312,6 +326,19 @@ export async function responderInvitacionGrupo(grupoId: string, aceptar: boolean
     return;
   }
   await invoke('responder_invitacion_grupo', { grupo_id: grupoId, aceptar });
+}
+
+export async function elegirCategoriaGrupo(grupoId: string, categoriaId: string): Promise<void> {
+  const isTauri = checkIsTauri();
+  if (!isTauri) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    categoriasGrupoSimuladas[grupoId] = categoriaId;
+    return;
+  }
+  await invoke('elegir_categoria_grupo', {
+    grupo_id: grupoId,
+    categoria_id: categoriaId,
+  });
 }
 
 export async function registrarGastoGrupo(grupoId: string, gasto: RegistrarGastoRequest): Promise<Gasto> {
