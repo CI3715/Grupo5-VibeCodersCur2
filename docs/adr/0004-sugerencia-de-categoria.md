@@ -54,6 +54,7 @@ Solo los gastos registrados a mano con nota. No entran las partes de gastos de g
 
 1. Minúsculas.
 2. Sin acentos, con una tabla propia: `á à â ä ã å → a`, `é è ê ë → e`, `í ì î ï → i`, `ó ò ô ö õ → o`, `ú ù û ü → u`, `ç → c`, `ý ÿ → y`.
+   Las marcas de acento separadas de su letra (U+0300 a U+036F, como en un texto en forma NFD) se eliminan.
 3. **La ñ se normaliza igual que los acentos (decisión del equipo):** `ñ → n`.
 4. Sin signos: todo carácter que no sea letra ni dígito se vuelve un espacio (`"pizza/pasta"` queda `"pizza pasta"`). Los dígitos se conservan.
 5. Espacios simples, sin espacios al principio ni al final.
@@ -62,7 +63,7 @@ Solo los gastos registrados a mano con nota. No entran las partes de gastos de g
 
 ### Palabras significativas
 
-Son las palabras del texto normalizado con 3 letras o más que no están en la lista de palabras vacías. Las de menos de 3 letras (`de`, `el`, `la`, `en`, `y`, `a`, `al`, `mi`, `tu`, `su`) ya quedan fuera por su longitud.
+Son las palabras del texto normalizado con 3 caracteres o más (letras o dígitos) que no están en la lista de palabras vacías. Cada palabra cuenta una sola vez y se conserva el orden en que aparece. Las de menos de 3 letras (`de`, `el`, `la`, `en`, `y`, `a`, `al`, `mi`, `tu`, `su`) ya quedan fuera por su longitud.
 
 **Lista de palabras vacías (decisión del equipo):** `con`, `para`, `por`, `del`, `las`, `los`, `una`, `uno`, `unos`, `unas`, `que`, `sin`, `sobre`, `entre`, `hasta`, `desde`, `hacia`, `segun`, `tras`, `como`, `pero`, `mas`, `muy`, `este`, `esta`, `estos`, `estas`, `ese`, `esa`, `esos`, `esas`, `aquel`, `aquella`, `mis`, `tus`, `sus`, `nos`, `les`, `ella`, `ellos`, `ellas`, `nuestro`, `nuestra`, `otro`, `otra`, `otros`, `otras`.
 
