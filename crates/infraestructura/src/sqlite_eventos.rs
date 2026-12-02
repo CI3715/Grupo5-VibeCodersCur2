@@ -33,7 +33,7 @@ use aplicacion::puertos::{
 use thiserror::Error;
 
 const NOMBRE_ARCHIVO_BD: &str = "cuentas-claras.db";
-const VERSION_ESQUEMA: i64 = 4;
+const VERSION_ESQUEMA: i64 = 5;
 
 const ESQUEMA_V1_SQL: &str = "
     CREATE TABLE IF NOT EXISTS eventos (
@@ -143,6 +143,7 @@ impl AlmacenEventosSqlite {
         migrar_a_v2(&conexion)?;
         migrar_a_v3(&conexion)?;
         migrar_a_v4(&conexion)?;
+        migrar_a_v5(&conexion)?;
 
         Ok(Self { conexion })
     }
@@ -303,6 +304,220 @@ impl AlmacenEventosSqlite {
                 |fila| fila.get(0),
             )
             .optional()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Categoría elegida para los gastos de un grupo (Entrega 9), si hay
+    /// alguna. No decide el comportamiento por defecto ("Otros gastos"):
+    /// ese es del núcleo, no de este almacén.
+    pub fn categoria_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, ErrorAlmacen> {
+        let fila: Option<Option<String>> = self
+            .conexion
+            .query_row(
+                "SELECT categoria_id FROM cuenta_por_grupo WHERE grupo_id = ?1",
+                params![grupo_id],
+                |fila| fila.get(0),
+            )
+            .optional()
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        Ok(fila.flatten())
+    }
+
+    /// Guarda (o quita, con `None`) la categoría elegida para un grupo.
+    /// Solo tiene efecto si el grupo ya tiene una cuenta elegida (la fila
+    /// de `cuenta_por_grupo` ya existe); si no, no hace nada: elegir
+    /// cuenta y categoría en qué orden lo decide la interfaz, no el
+    /// almacén.
+    pub fn asignar_categoria_a_grupo(
+        &self,
+        grupo_id: &str,
+        categoria_id: Option<&str>,
+    ) -> Result<(), ErrorAlmacen> {
+        self.conexion
+            .execute(
+                "UPDATE cuenta_por_grupo SET categoria_id = ?1 WHERE grupo_id = ?2",
+                params![categoria_id, grupo_id],
+            )
+            .map_err(ErrorAlmacen::Insercion)?;
+        Ok(())
+    }
+
+    /// Movimientos de una cuenta cuya fecha de negocio cae en
+    /// `[desde, hasta]` ("AAAA-MM-DD"), en orden cronológico — estado de
+    /// cuenta. Usa `idx_eventos_mov_cuenta_fecha`.
+    pub fn movimientos_de_cuenta_en_rango(
+        &self,
+        cuenta_id: &str,
+        desde: &str,
+        hasta: &str,
+    ) -> Result<Vec<EventoAlmacenado>, ErrorAlmacen> {
+        let mut consulta = self
+            .conexion
+            .prepare(
+                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
+                 FROM eventos
+                 WHERE tipo = 'MovimientoRegistrado' AND cuenta_id = ?1
+                     AND fecha_mov BETWEEN ?2 AND ?3
+                 ORDER BY fecha_mov ASC, dispositivo ASC, id ASC",
+            )
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        let filas = consulta
+            .query_map(params![cuenta_id, desde, hasta], Self::fila_a_evento)
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        filas
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Gastos de alguna de estas categorías (pensado para una categoría y
+    /// sus subcategorías) en un mes ("AAAA-MM") — alimenta el avance del
+    /// mes. Usa `idx_eventos_gastos_categoria_mes`.
+    pub fn gastos_de_categorias_en_mes(
+        &self,
+        categoria_ids: &[String],
+        mes: &str,
+    ) -> Result<Vec<EventoAlmacenado>, ErrorAlmacen> {
+        if categoria_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let marcadores = std::iter::repeat_n("?", categoria_ids.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let consulta_sql = format!(
+            "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
+             FROM eventos
+             WHERE tipo = 'MovimientoRegistrado' AND tipo_mov = 'gasto'
+                 AND mes_mov = ? AND categoria_id_mov IN ({marcadores})
+             ORDER BY fecha_mov ASC, dispositivo ASC, id ASC"
+        );
+
+        let mut consulta = self
+            .conexion
+            .prepare(&consulta_sql)
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        let parametros = std::iter::once(mes.to_string()).chain(categoria_ids.iter().cloned());
+        let filas = consulta
+            .query_map(rusqlite::params_from_iter(parametros), Self::fila_a_evento)
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        filas
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Gastos de una categoría en un rango de meses ("AAAA-MM") — informe
+    /// de gasto por categoría de un año: se llama una vez por categoría.
+    /// Usa `idx_eventos_gastos_categoria_mes`.
+    pub fn gastos_de_categoria_en_rango_de_meses(
+        &self,
+        categoria_id: &str,
+        desde_mes: &str,
+        hasta_mes: &str,
+    ) -> Result<Vec<EventoAlmacenado>, ErrorAlmacen> {
+        let mut consulta = self
+            .conexion
+            .prepare(
+                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
+                 FROM eventos
+                 WHERE tipo = 'MovimientoRegistrado' AND tipo_mov = 'gasto'
+                     AND categoria_id_mov = ?1 AND mes_mov BETWEEN ?2 AND ?3
+                 ORDER BY fecha_mov ASC, dispositivo ASC, id ASC",
+            )
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        let filas = consulta
+            .query_map(
+                params![categoria_id, desde_mes, hasta_mes],
+                Self::fila_a_evento,
+            )
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        filas
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Gastos con nota no vacía: historial para la sugerencia de
+    /// categoría. Usa `idx_eventos_gastos_con_nota`. El filtro final por
+    /// origen (a mano vs. sugerido) no es de este almacén.
+    pub fn historial_de_notas_de_gastos(&self) -> Result<Vec<EventoAlmacenado>, ErrorAlmacen> {
+        let mut consulta = self
+            .conexion
+            .prepare(
+                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
+                 FROM eventos
+                 WHERE tipo = 'MovimientoRegistrado' AND tipo_mov = 'gasto'
+                     AND nota_mov IS NOT NULL AND nota_mov <> ''
+                 ORDER BY fecha_mov ASC, dispositivo ASC, id ASC",
+            )
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        let filas = consulta
+            .query_map([], Self::fila_a_evento)
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        filas
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Eventos de ciclo de vida de una categoría (renombrar, archivar,
+    /// eliminar), en el orden determinista (nunca el de inserción local):
+    /// de él depende la proyección para saber el estado actual de la
+    /// categoría. Usa `idx_eventos_categoria_eventos`.
+    pub fn eventos_de_categoria(
+        &self,
+        categoria_id: &str,
+    ) -> Result<Vec<EventoAlmacenado>, ErrorAlmacen> {
+        let mut consulta = self
+            .conexion
+            .prepare(
+                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
+                 FROM eventos
+                 WHERE tipo IN ('CategoriaRenombrada', 'CategoriaArchivada', 'CategoriaEliminada')
+                     AND categoria_id_mov = ?1
+                 ORDER BY registrado_en ASC, dispositivo ASC, id ASC",
+            )
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        let filas = consulta
+            .query_map(params![categoria_id], Self::fila_a_evento)
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        filas
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ErrorAlmacen::Lectura)
+    }
+
+    /// Eventos de presupuesto de una categoría, en el orden determinista:
+    /// de él depende saber cuál es el límite vigente. Usa
+    /// `idx_eventos_presupuestos`.
+    pub fn eventos_de_presupuesto(
+        &self,
+        categoria_id: &str,
+    ) -> Result<Vec<EventoAlmacenado>, ErrorAlmacen> {
+        let mut consulta = self
+            .conexion
+            .prepare(
+                "SELECT id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id
+                 FROM eventos
+                 WHERE tipo IN ('PresupuestoDefinido', 'PresupuestoQuitado')
+                     AND categoria_id_mov = ?1
+                 ORDER BY registrado_en ASC, dispositivo ASC, id ASC",
+            )
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        let filas = consulta
+            .query_map(params![categoria_id], Self::fila_a_evento)
+            .map_err(ErrorAlmacen::Lectura)?;
+
+        filas
+            .collect::<Result<Vec<_>, _>>()
             .map_err(ErrorAlmacen::Lectura)
     }
 
@@ -805,11 +1020,13 @@ fn migrar_a_v3(conexion: &Connection) -> Result<(), ErrorAlmacen> {
 /// (Entrega 7): esa tabla es el cursor de `GET /cambios` del servidor para
 /// gastos de grupo, una sincronización completamente distinta.
 fn migrar_a_v4(conexion: &Connection) -> Result<(), ErrorAlmacen> {
+    const VERSION_V4: i64 = 4;
+
     let version: i64 = conexion
         .query_row("PRAGMA user_version", [], |fila| fila.get(0))
         .map_err(ErrorAlmacen::Esquema)?;
 
-    if version >= VERSION_ESQUEMA {
+    if version >= VERSION_V4 {
         return Ok(());
     }
 
@@ -848,6 +1065,111 @@ fn migrar_a_v4(conexion: &Connection) -> Result<(), ErrorAlmacen> {
             );
             INSERT OR IGNORE INTO sync_libro_estado (id, ultima_sincronizacion)
                 VALUES (1, NULL);
+            ",
+        )
+        .map_err(ErrorAlmacen::Esquema)?;
+
+    conexion
+        .pragma_update(None, "user_version", VERSION_V4)
+        .map_err(ErrorAlmacen::Esquema)?;
+
+    Ok(())
+}
+
+/// Migra el esquema de la versión 4 a la 5 (Entrega 9): agrega columnas
+/// generadas `VIRTUAL` sobre `eventos` (ALTER TABLE solo admite VIRTUAL, no
+/// STORED) para leer rápido sin tocar ningún evento ni los triggers de
+/// inmutabilidad, los índices parciales que las usan, y `categoria_id` a
+/// `cuenta_por_grupo`.
+///
+/// Las columnas generadas usan `json_extract` sobre `datos`. Esto es seguro
+/// porque `datos` siempre es JSON válido por construcción: lo produce
+/// `serde_json::to_string` sobre un evento tipado antes de guardarlo (o,
+/// para eventos importados, el formato ya se valida completo antes de que
+/// `importar`/`insertar` los reciban) — nunca texto arbitrario. Si algún
+/// día eso dejara de ser cierto, `json_extract` lanzaría error al leer esa
+/// fila en vez de devolver NULL, y habría que pasar a índices sobre
+/// expresiones con `json_valid(datos)` de guarda; no es necesario hoy.
+///
+/// Varios tipos de evento comparten la misma clave JSON (por ejemplo
+/// `categoria_id` aparece en `MovimientoRegistrado`, `CategoriaRenombrada`,
+/// `CategoriaArchivada`, `CategoriaEliminada`, `PresupuestoDefinido` y
+/// `PresupuestoQuitado`), así que una sola columna generada sirve para
+/// todos: los índices parciales (`WHERE tipo = ...`) son los que separan
+/// cada uso. No hace falta tocar esta migración cuando Daniela agregue
+/// esos eventos al dominio: al ser `VIRTUAL`, la columna ya lee lo que
+/// encuentre en `datos` sin necesidad de rehacer nada.
+fn migrar_a_v5(conexion: &Connection) -> Result<(), ErrorAlmacen> {
+    let version: i64 = conexion
+        .query_row("PRAGMA user_version", [], |fila| fila.get(0))
+        .map_err(ErrorAlmacen::Esquema)?;
+
+    if version >= VERSION_ESQUEMA {
+        return Ok(());
+    }
+
+    conexion
+        .execute_batch(
+            "
+            -- Clave de categoría de cualquier evento que la tenga
+            -- (movimientos, eventos de categoría y de presupuesto).
+            ALTER TABLE eventos ADD COLUMN categoria_id_mov TEXT
+                GENERATED ALWAYS AS (json_extract(datos, '$.categoria_id')) VIRTUAL;
+
+            -- Fecha de negocio del evento ('AAAA-MM-DD'), cuando la tiene.
+            ALTER TABLE eventos ADD COLUMN fecha_mov TEXT
+                GENERATED ALWAYS AS (json_extract(datos, '$.fecha')) VIRTUAL;
+
+            -- Mes de esa fecha ('AAAA-MM'), para el avance del mes y el
+            -- informe por categoría.
+            ALTER TABLE eventos ADD COLUMN mes_mov TEXT
+                GENERATED ALWAYS AS (substr(json_extract(datos, '$.fecha'), 1, 7)) VIRTUAL;
+
+            -- Tipo de movimiento ('gasto'/'ingreso'), cuando el evento lo
+            -- tiene. No confundir con la columna `tipo` (el tipo de
+            -- EVENTO, p. ej. 'MovimientoRegistrado').
+            ALTER TABLE eventos ADD COLUMN tipo_mov TEXT
+                GENERATED ALWAYS AS (json_extract(datos, '$.tipo')) VIRTUAL;
+
+            -- Nota del movimiento, para el historial de la sugerencia.
+            ALTER TABLE eventos ADD COLUMN nota_mov TEXT
+                GENERATED ALWAYS AS (json_extract(datos, '$.nota')) VIRTUAL;
+
+            -- Movimientos de una cuenta en un rango de fechas (estado de
+            -- cuenta).
+            CREATE INDEX IF NOT EXISTS idx_eventos_mov_cuenta_fecha
+                ON eventos(cuenta_id, fecha_mov)
+                WHERE tipo = 'MovimientoRegistrado';
+
+            -- Gastos de una o varias categorías en un mes (avance del mes,
+            -- categoría + subcategorías) o de una categoría en un rango de
+            -- meses (informe anual, una consulta por categoría).
+            CREATE INDEX IF NOT EXISTS idx_eventos_gastos_categoria_mes
+                ON eventos(categoria_id_mov, mes_mov)
+                WHERE tipo = 'MovimientoRegistrado' AND tipo_mov = 'gasto';
+
+            -- Gastos con nota no vacía: historial de la sugerencia.
+            CREATE INDEX IF NOT EXISTS idx_eventos_gastos_con_nota
+                ON eventos(nota_mov)
+                WHERE tipo = 'MovimientoRegistrado' AND tipo_mov = 'gasto'
+                    AND nota_mov IS NOT NULL AND nota_mov <> '';
+
+            -- Eventos de ciclo de vida de una categoría (renombrar,
+            -- archivar, eliminar), por categoria_id.
+            CREATE INDEX IF NOT EXISTS idx_eventos_categoria_eventos
+                ON eventos(categoria_id_mov)
+                WHERE tipo IN ('CategoriaRenombrada', 'CategoriaArchivada', 'CategoriaEliminada');
+
+            -- Eventos de presupuesto, por categoria_id.
+            CREATE INDEX IF NOT EXISTS idx_eventos_presupuestos
+                ON eventos(categoria_id_mov)
+                WHERE tipo IN ('PresupuestoDefinido', 'PresupuestoQuitado');
+
+            -- Categoría elegida para un grupo, además de la cuenta. Solo
+            -- local: no viaja en exportación ni en sincronización. Sin
+            -- elección, el comportamiento por defecto ('Otros gastos') lo
+            -- decide el núcleo, no esta tabla.
+            ALTER TABLE cuenta_por_grupo ADD COLUMN categoria_id TEXT;
             ",
         )
         .map_err(ErrorAlmacen::Esquema)?;
@@ -1633,5 +1955,901 @@ mod tests {
 
         let segundo = AlmacenEventosSqlite::abrir(&ruta).expect("segunda apertura falló");
         assert_eq!(segundo.listar().expect("no se pudo listar").len(), 1);
+    }
+
+    // ------------------------------------------------------------------
+    // Entrega 9: columnas generadas, índices parciales y categoria_id en
+    // cuenta_por_grupo.
+    //
+    // Los eventos de categoría y presupuesto todavía no existen en el
+    // dominio (son de Daniela): se construyen aquí a mano, como JSON
+    // genérico, siguiendo exactamente el contrato de campos acordado. El
+    // almacén no necesita conocer esos tipos para guardarlos ni para que
+    // las columnas generadas los lean.
+    // ------------------------------------------------------------------
+
+    /// Evento `MovimientoRegistrado` a mano, con los campos que leen las
+    /// columnas generadas.
+    fn evento_movimiento(
+        id: &str,
+        cuenta_id: &str,
+        categoria_id: &str,
+        tipo_mov: &str,
+        fecha: &str,
+        nota: Option<&str>,
+    ) -> EventoAlmacenado {
+        let nota_json = match nota {
+            Some(texto) => format!(r#","nota":"{texto}""#),
+            None => String::new(),
+        };
+        EventoAlmacenado {
+            id: id.to_string(),
+            tipo: "MovimientoRegistrado".to_string(),
+            registrado_en: format!("{fecha}T12:00:00Z"),
+            dispositivo: "dispositivo-prueba".to_string(),
+            datos: format!(
+                r#"{{"movimiento_id":"{id}","cuenta_id":"{cuenta_id}","tipo":"{tipo_mov}","monto":"10.00","fecha":"{fecha}","categoria_id":"{categoria_id}"{nota_json}}}"#
+            ),
+            cuenta_id: Some(cuenta_id.to_string()),
+            origen_id: None,
+        }
+    }
+
+    /// Evento de ciclo de vida de categoría a mano (`CategoriaRenombrada`,
+    /// `CategoriaArchivada` o `CategoriaEliminada`): comparten la clave
+    /// `categoria_id`.
+    fn evento_categoria(
+        id: &str,
+        tipo: &str,
+        categoria_id: &str,
+        registrado_en: &str,
+    ) -> EventoAlmacenado {
+        EventoAlmacenado {
+            id: id.to_string(),
+            tipo: tipo.to_string(),
+            registrado_en: registrado_en.to_string(),
+            dispositivo: "dispositivo-prueba".to_string(),
+            datos: format!(r#"{{"categoria_id":"{categoria_id}"}}"#),
+            cuenta_id: None,
+            origen_id: None,
+        }
+    }
+
+    /// Evento de presupuesto a mano (`PresupuestoDefinido`/`PresupuestoQuitado`).
+    fn evento_presupuesto(
+        id: &str,
+        tipo: &str,
+        categoria_id: &str,
+        registrado_en: &str,
+    ) -> EventoAlmacenado {
+        EventoAlmacenado {
+            id: id.to_string(),
+            tipo: tipo.to_string(),
+            registrado_en: registrado_en.to_string(),
+            dispositivo: "dispositivo-prueba".to_string(),
+            datos: format!(
+                r#"{{"categoria_id":"{categoria_id}","limite":"500.00","moneda":"USD","umbral":"0.8","desde_mes":"2026-11"}}"#
+            ),
+            cuenta_id: None,
+            origen_id: None,
+        }
+    }
+
+    #[test]
+    fn movimientos_de_cuenta_en_rango_filtra_por_cuenta_y_fecha_en_orden() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        almacen
+            .insertar(&evento_movimiento(
+                "m-1",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-11-05",
+                None,
+            ))
+            .unwrap();
+        almacen
+            .insertar(&evento_movimiento(
+                "m-2",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-11-20",
+                None,
+            ))
+            .unwrap();
+        // Fuera del rango.
+        almacen
+            .insertar(&evento_movimiento(
+                "m-3",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-12-01",
+                None,
+            ))
+            .unwrap();
+        // Otra cuenta: no debe aparecer.
+        almacen
+            .insertar(&evento_movimiento(
+                "m-4",
+                "c-2",
+                "cat-comida",
+                "gasto",
+                "2026-11-10",
+                None,
+            ))
+            .unwrap();
+
+        let eventos = almacen
+            .movimientos_de_cuenta_en_rango("c-1", "2026-11-01", "2026-11-30")
+            .expect("no se pudo consultar");
+
+        let ids: Vec<&str> = eventos.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["m-1", "m-2"]);
+    }
+
+    #[test]
+    fn gastos_de_categorias_en_mes_incluye_subcategorias_y_excluye_ingresos() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        almacen
+            .insertar(&evento_movimiento(
+                "m-1",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-11-05",
+                None,
+            ))
+            .unwrap();
+        almacen
+            .insertar(&evento_movimiento(
+                "m-2",
+                "c-1",
+                "cat-restaurantes",
+                "gasto",
+                "2026-11-10",
+                None,
+            ))
+            .unwrap();
+        // Ingreso: no debe contar para el avance de gasto.
+        almacen
+            .insertar(&evento_movimiento(
+                "m-3",
+                "c-1",
+                "cat-comida",
+                "ingreso",
+                "2026-11-12",
+                None,
+            ))
+            .unwrap();
+        // Otro mes: no debe aparecer.
+        almacen
+            .insertar(&evento_movimiento(
+                "m-4",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-10-31",
+                None,
+            ))
+            .unwrap();
+
+        let categorias = vec!["cat-comida".to_string(), "cat-restaurantes".to_string()];
+        let eventos = almacen
+            .gastos_de_categorias_en_mes(&categorias, "2026-11")
+            .expect("no se pudo consultar");
+
+        let ids: Vec<&str> = eventos.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["m-1", "m-2"]);
+    }
+
+    #[test]
+    fn gastos_de_categorias_en_mes_con_lista_vacia_no_consulta_nada() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+        almacen
+            .insertar(&evento_movimiento(
+                "m-1",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-11-05",
+                None,
+            ))
+            .unwrap();
+
+        let eventos = almacen
+            .gastos_de_categorias_en_mes(&[], "2026-11")
+            .expect("no se pudo consultar");
+
+        assert!(eventos.is_empty());
+    }
+
+    #[test]
+    fn gastos_de_categoria_en_rango_de_meses_cubre_el_informe_anual() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        almacen
+            .insertar(&evento_movimiento(
+                "m-1",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-02-10",
+                None,
+            ))
+            .unwrap();
+        almacen
+            .insertar(&evento_movimiento(
+                "m-2",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-11-10",
+                None,
+            ))
+            .unwrap();
+        // Otra categoría: no debe aparecer.
+        almacen
+            .insertar(&evento_movimiento(
+                "m-3",
+                "c-1",
+                "cat-transporte",
+                "gasto",
+                "2026-06-10",
+                None,
+            ))
+            .unwrap();
+
+        let eventos = almacen
+            .gastos_de_categoria_en_rango_de_meses("cat-comida", "2026-01", "2026-12")
+            .expect("no se pudo consultar");
+
+        let ids: Vec<&str> = eventos.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["m-1", "m-2"]);
+    }
+
+    #[test]
+    fn historial_de_notas_de_gastos_ignora_notas_vacias_o_ausentes() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        almacen
+            .insertar(&evento_movimiento(
+                "m-1",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-11-05",
+                Some("almuerzo con Valeria"),
+            ))
+            .unwrap();
+        // Sin nota.
+        almacen
+            .insertar(&evento_movimiento(
+                "m-2",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-11-06",
+                None,
+            ))
+            .unwrap();
+        // Nota vacía.
+        almacen
+            .insertar(&evento_movimiento(
+                "m-3",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-11-07",
+                Some(""),
+            ))
+            .unwrap();
+        // Ingreso con nota: no es un gasto, no debe aparecer.
+        almacen
+            .insertar(&evento_movimiento(
+                "m-4",
+                "c-1",
+                "cat-comida",
+                "ingreso",
+                "2026-11-08",
+                Some("reembolso"),
+            ))
+            .unwrap();
+
+        let eventos = almacen
+            .historial_de_notas_de_gastos()
+            .expect("no se pudo consultar");
+
+        let ids: Vec<&str> = eventos.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["m-1"]);
+    }
+
+    #[test]
+    fn eventos_de_categoria_filtra_por_categoria_en_orden_determinista() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        // Se insertan en el orden contrario al de `registrado_en`.
+        almacen
+            .insertar(&evento_categoria(
+                "ev-2",
+                "CategoriaArchivada",
+                "cat-comida",
+                "2026-11-20T10:00:00Z",
+            ))
+            .unwrap();
+        almacen
+            .insertar(&evento_categoria(
+                "ev-1",
+                "CategoriaRenombrada",
+                "cat-comida",
+                "2026-11-10T10:00:00Z",
+            ))
+            .unwrap();
+        // Otra categoría: no debe aparecer.
+        almacen
+            .insertar(&evento_categoria(
+                "ev-3",
+                "CategoriaRenombrada",
+                "cat-transporte",
+                "2026-11-15T10:00:00Z",
+            ))
+            .unwrap();
+
+        let eventos = almacen
+            .eventos_de_categoria("cat-comida")
+            .expect("no se pudo consultar");
+
+        let ids: Vec<&str> = eventos.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["ev-1", "ev-2"]);
+    }
+
+    #[test]
+    fn eventos_de_presupuesto_filtra_por_categoria() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        almacen
+            .insertar(&evento_presupuesto(
+                "p-1",
+                "PresupuestoDefinido",
+                "cat-comida",
+                "2026-11-01T08:00:00Z",
+            ))
+            .unwrap();
+        almacen
+            .insertar(&evento_presupuesto(
+                "p-2",
+                "PresupuestoQuitado",
+                "cat-comida",
+                "2026-11-15T08:00:00Z",
+            ))
+            .unwrap();
+        almacen
+            .insertar(&evento_presupuesto(
+                "p-3",
+                "PresupuestoDefinido",
+                "cat-transporte",
+                "2026-11-01T08:00:00Z",
+            ))
+            .unwrap();
+
+        let eventos = almacen
+            .eventos_de_presupuesto("cat-comida")
+            .expect("no se pudo consultar");
+
+        let ids: Vec<&str> = eventos.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["p-1", "p-2"]);
+    }
+
+    #[test]
+    fn categoria_de_grupo_es_none_hasta_que_se_asigna_y_requiere_cuenta_elegida() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+
+        // Sin cuenta elegida para el grupo: asignar categoría no hace nada.
+        almacen
+            .asignar_categoria_a_grupo("g-1", Some("cat-comida"))
+            .expect("no debe fallar aunque no exista la fila");
+        assert_eq!(
+            almacen.categoria_de_grupo("g-1").expect("no se pudo leer"),
+            None
+        );
+
+        almacen
+            .aplicar_lote(
+                &[],
+                &[],
+                &[],
+                &[CuentaDeGrupo {
+                    grupo_id: "g-1".to_string(),
+                    cuenta_id: "c-1".to_string(),
+                }],
+                0,
+                None,
+            )
+            .expect("no se pudo elegir cuenta");
+
+        assert_eq!(
+            almacen.categoria_de_grupo("g-1").expect("no se pudo leer"),
+            None
+        );
+
+        almacen
+            .asignar_categoria_a_grupo("g-1", Some("cat-comida"))
+            .expect("no se pudo asignar la categoría");
+        assert_eq!(
+            almacen.categoria_de_grupo("g-1").expect("no se pudo leer"),
+            Some("cat-comida".to_string())
+        );
+
+        almacen
+            .asignar_categoria_a_grupo("g-1", None)
+            .expect("no se pudo quitar la categoría");
+        assert_eq!(
+            almacen.categoria_de_grupo("g-1").expect("no se pudo leer"),
+            None
+        );
+    }
+
+    #[test]
+    fn triggers_siguen_vigentes_despues_de_migrar_a_v5() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+        almacen
+            .insertar(&evento_de_prueba("1", "CuentaCreada"))
+            .expect("no se pudo insertar");
+
+        let update = almacen
+            .conexion
+            .execute("UPDATE eventos SET tipo = 'Modificado' WHERE id = '1'", []);
+        assert!(update.is_err());
+
+        let delete = almacen
+            .conexion
+            .execute("DELETE FROM eventos WHERE id = '1'", []);
+        assert!(delete.is_err());
+    }
+
+    #[test]
+    fn migrar_a_v5_dos_veces_no_falla_ni_duplica_columnas_ni_indices() {
+        let directorio = tempdir().expect("no se pudo crear directorio temporal");
+        let ruta = directorio.path().join("eventos.db");
+
+        let primero = AlmacenEventosSqlite::abrir(&ruta).expect("primera apertura falló");
+        primero
+            .insertar(&evento_movimiento(
+                "m-1",
+                "c-1",
+                "cat-comida",
+                "gasto",
+                "2026-11-05",
+                None,
+            ))
+            .expect("no se pudo insertar");
+        drop(primero);
+
+        let segundo = AlmacenEventosSqlite::abrir(&ruta).expect("segunda apertura falló");
+        let eventos = segundo
+            .gastos_de_categorias_en_mes(&["cat-comida".to_string()], "2026-11")
+            .expect("no se pudo consultar tras reabrir");
+        assert_eq!(eventos.len(), 1);
+    }
+
+    /// Para cada consulta nueva, `EXPLAIN QUERY PLAN` debe mencionar el
+    /// índice parcial correspondiente y nunca un `SCAN` completo de
+    /// `eventos`.
+    fn plan_de(conexion: &Connection, sql: &str, parametros: &[&dyn rusqlite::ToSql]) -> String {
+        let mut consulta = conexion
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .expect("no se pudo preparar EXPLAIN QUERY PLAN");
+        let filas = consulta
+            .query_map(parametros, |fila| fila.get::<_, String>(3))
+            .expect("no se pudo ejecutar EXPLAIN QUERY PLAN");
+        filas
+            .collect::<Result<Vec<_>, _>>()
+            .expect("no se pudo leer el plan")
+            .join(" | ")
+    }
+
+    #[test]
+    fn las_consultas_nuevas_usan_su_indice_parcial_y_no_escanean_la_tabla() {
+        let almacen = AlmacenEventosSqlite::en_memoria().expect("no se pudo abrir en memoria");
+        let c = &almacen.conexion;
+
+        let casos: Vec<(&str, &str, Vec<&dyn rusqlite::ToSql>, &str)> = vec![
+            (
+                "idx_eventos_mov_cuenta_fecha",
+                "SELECT id FROM eventos WHERE tipo = 'MovimientoRegistrado' AND cuenta_id = ?1 AND fecha_mov BETWEEN ?2 AND ?3",
+                vec![&"c-1", &"2026-11-01", &"2026-11-30"],
+                "idx_eventos_mov_cuenta_fecha",
+            ),
+            (
+                "idx_eventos_gastos_categoria_mes (avance del mes)",
+                "SELECT id FROM eventos WHERE tipo = 'MovimientoRegistrado' AND tipo_mov = 'gasto' AND mes_mov = ?1 AND categoria_id_mov IN (?2)",
+                vec![&"2026-11", &"cat-comida"],
+                "idx_eventos_gastos_categoria_mes",
+            ),
+            (
+                "idx_eventos_gastos_categoria_mes (informe anual)",
+                "SELECT id FROM eventos WHERE tipo = 'MovimientoRegistrado' AND tipo_mov = 'gasto' AND categoria_id_mov = ?1 AND mes_mov BETWEEN ?2 AND ?3",
+                vec![&"cat-comida", &"2026-01", &"2026-12"],
+                "idx_eventos_gastos_categoria_mes",
+            ),
+            (
+                "idx_eventos_gastos_con_nota",
+                "SELECT id FROM eventos WHERE tipo = 'MovimientoRegistrado' AND tipo_mov = 'gasto' AND nota_mov IS NOT NULL AND nota_mov <> ''",
+                vec![],
+                "idx_eventos_gastos_con_nota",
+            ),
+            (
+                "idx_eventos_categoria_eventos",
+                "SELECT id FROM eventos WHERE tipo IN ('CategoriaRenombrada', 'CategoriaArchivada', 'CategoriaEliminada') AND categoria_id_mov = ?1",
+                vec![&"cat-comida"],
+                "idx_eventos_categoria_eventos",
+            ),
+            (
+                "idx_eventos_presupuestos",
+                "SELECT id FROM eventos WHERE tipo IN ('PresupuestoDefinido', 'PresupuestoQuitado') AND categoria_id_mov = ?1",
+                vec![&"cat-comida"],
+                "idx_eventos_presupuestos",
+            ),
+        ];
+
+        for (nombre, sql, parametros, indice_esperado) in casos {
+            let plan = plan_de(c, sql, &parametros);
+            assert!(
+                plan.contains(&format!("USING INDEX {indice_esperado}")),
+                "{nombre}: se esperaba '{indice_esperado}' en el plan, se obtuvo: {plan}"
+            );
+            assert!(
+                !plan.contains("SCAN TABLE eventos") && !plan.contains("SCAN eventos"),
+                "{nombre}: no debería escanear toda la tabla, plan: {plan}"
+            );
+        }
+    }
+
+    /// Simula abrir una base real de la Entrega 8 (esquema versión 4, con
+    /// cuentas, movimientos, tasas, partes de grupo aplicadas y la cola de
+    /// gastos) con el código actual: la migración a v5 debe agregar las
+    /// columnas generadas, los índices y `categoria_id` en
+    /// `cuenta_por_grupo`, sin perder ni modificar ningún evento ni dato
+    /// de sincronización ya guardado.
+    #[test]
+    fn migra_una_base_de_entrega_8_sin_perder_sus_datos() {
+        let directorio = tempdir().expect("no se pudo crear directorio temporal");
+        let ruta = directorio.path().join("entrega8.db");
+
+        let eventos_viejos = {
+            let conexion = Connection::open(&ruta).expect("no se pudo crear la base vieja");
+            conexion
+                .execute_batch(
+                    "
+                    CREATE TABLE eventos (
+                        secuencia      INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id             TEXT NOT NULL UNIQUE,
+                        tipo           TEXT NOT NULL,
+                        registrado_en  TEXT NOT NULL,
+                        dispositivo    TEXT NOT NULL,
+                        datos          TEXT NOT NULL,
+                        cuenta_id      TEXT,
+                        origen_id      TEXT
+                    );
+                    CREATE INDEX idx_eventos_cuenta_id ON eventos(cuenta_id);
+                    CREATE UNIQUE INDEX idx_eventos_origen_id ON eventos(origen_id);
+                    CREATE INDEX idx_eventos_orden ON eventos(registrado_en, dispositivo, id);
+
+                    CREATE TABLE estado_sincronizacion (
+                        id                     INTEGER PRIMARY KEY CHECK (id = 1),
+                        cursor                 INTEGER NOT NULL DEFAULT 0,
+                        ultima_sincronizacion  TEXT
+                    );
+                    INSERT INTO estado_sincronizacion (id, cursor, ultima_sincronizacion)
+                        VALUES (1, 12, '2026-11-20T08:00:00Z');
+
+                    CREATE TABLE cuenta_por_grupo (
+                        grupo_id   TEXT PRIMARY KEY,
+                        cuenta_id  TEXT NOT NULL
+                    );
+                    INSERT INTO cuenta_por_grupo (grupo_id, cuenta_id) VALUES ('g-1', 'c-1');
+
+                    CREATE TABLE pendientes_de_aplicar (
+                        origen_id  TEXT PRIMARY KEY,
+                        grupo_id   TEXT NOT NULL,
+                        datos      TEXT NOT NULL,
+                        llegada    TEXT NOT NULL
+                    );
+
+                    CREATE TABLE cola_gastos (
+                        orden                INTEGER PRIMARY KEY AUTOINCREMENT,
+                        clave_idempotencia   TEXT NOT NULL UNIQUE,
+                        datos                TEXT NOT NULL,
+                        estado               TEXT NOT NULL DEFAULT 'pendiente'
+                            CHECK (estado IN ('pendiente', 'enviado', 'rechazado')),
+                        motivo_rechazo       TEXT,
+                        creado_en            TEXT NOT NULL,
+                        actualizado_en       TEXT NOT NULL
+                    );
+                    INSERT INTO cola_gastos
+                        (clave_idempotencia, datos, estado, creado_en, actualizado_en)
+                        VALUES ('clave-1', '{\"monto\":\"20.00\"}', 'pendiente',
+                                '2026-11-20T08:00:00Z', '2026-11-20T08:00:00Z');
+
+                    CREATE TABLE sync_libro_lotes_leidos (
+                        lote_id   TEXT PRIMARY KEY,
+                        leido_en  TEXT NOT NULL
+                    );
+                    INSERT INTO sync_libro_lotes_leidos (lote_id, leido_en)
+                        VALUES ('lote-1', '2026-11-20T08:00:00Z');
+
+                    CREATE TABLE sync_libro_eventos_enviados (
+                        evento_id   TEXT PRIMARY KEY,
+                        enviado_en  TEXT NOT NULL
+                    );
+
+                    CREATE TABLE sync_libro_destino (
+                        id       INTEGER PRIMARY KEY CHECK (id = 1),
+                        tipo     TEXT NOT NULL CHECK (tipo IN ('git', 'carpeta')),
+                        destino  TEXT NOT NULL
+                    );
+
+                    CREATE TABLE sync_libro_estado (
+                        id                     INTEGER PRIMARY KEY CHECK (id = 1),
+                        ultima_sincronizacion  TEXT
+                    );
+                    INSERT INTO sync_libro_estado (id, ultima_sincronizacion)
+                        VALUES (1, NULL);
+                    ",
+                )
+                .expect("no se pudo crear el esquema v4");
+
+            let mut eventos = Vec::new();
+            for (id, tipo, datos, cuenta_id, origen_id) in [
+                (
+                    "ev-cuenta",
+                    "CuentaCreada",
+                    r#"{"cuenta_id":"c-1","nombre":"Efectivo","tipo":"efectivo","moneda":"USD","saldo_inicial":"100.00"}"#,
+                    Some("c-1"),
+                    None,
+                ),
+                (
+                    "ev-mov",
+                    "MovimientoRegistrado",
+                    r#"{"movimiento_id":"ev-mov","cuenta_id":"c-1","tipo":"gasto","monto":"20.00","fecha":"2026-11-10","categoria_id":"cat-comida"}"#,
+                    Some("c-1"),
+                    None,
+                ),
+                (
+                    "ev-tasa",
+                    "TasaRegistrada",
+                    r#"{"tasa_id":"t-1","origen":"USD","destino":"VES","valor":"36.50","fecha":"2026-11-10","fuente":"BCV"}"#,
+                    None,
+                    None,
+                ),
+                (
+                    "ev-grupo",
+                    "GastoDeGrupoAplicado",
+                    r#"{"origen_id":"origen-1","cuenta_id":"c-1","grupo_id":"g-1","grupo_nombre":"Viaje","gasto_id":"gasto-1","concepto":"Hotel","monto":"33.33","fecha":"2026-11-15","con_residuo":false}"#,
+                    Some("c-1"),
+                    Some("origen-1"),
+                ),
+            ] {
+                conexion
+                    .execute(
+                        "INSERT INTO eventos (id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![id, tipo, "2026-11-10T08:00:00Z", "dispositivo-viejo", datos, cuenta_id, origen_id],
+                    )
+                    .expect("no se pudo insertar el evento viejo");
+                eventos.push(EventoAlmacenado {
+                    id: id.to_string(),
+                    tipo: tipo.to_string(),
+                    registrado_en: "2026-11-10T08:00:00Z".to_string(),
+                    dispositivo: "dispositivo-viejo".to_string(),
+                    datos: datos.to_string(),
+                    cuenta_id: cuenta_id.map(str::to_string),
+                    origen_id: origen_id.map(str::to_string),
+                });
+            }
+
+            conexion
+                .pragma_update(None, "user_version", 4_i64)
+                .expect("no se pudo fijar user_version");
+
+            eventos
+        };
+
+        let almacen = AlmacenEventosSqlite::abrir(&ruta).expect("no se pudo abrir y migrar");
+
+        // Los eventos quedan exactamente iguales, byte a byte.
+        let mut migrados = almacen.listar().expect("no se pudo listar");
+        migrados.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut esperados = eventos_viejos;
+        esperados.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(migrados, esperados);
+
+        // Los datos de sincronización de la Entrega 7/8 tampoco se tocaron.
+        assert_eq!(almacen.cursor().expect("no se pudo leer el cursor"), 12);
+        assert_eq!(
+            almacen
+                .cuenta_de_grupo("g-1")
+                .expect("no se pudo leer la cuenta"),
+            Some("c-1".to_string())
+        );
+        assert!(almacen.lote_ya_leido("lote-1").expect("no se pudo leer"));
+
+        // Las columnas e índices nuevos ya funcionan sobre los datos migrados.
+        let gastos_comida = almacen
+            .gastos_de_categorias_en_mes(&["cat-comida".to_string()], "2026-11")
+            .expect("no se pudo consultar tras migrar");
+        assert_eq!(gastos_comida.len(), 1);
+        assert_eq!(gastos_comida[0].id, "ev-mov");
+
+        // categoria_id en cuenta_por_grupo existe y empieza en None.
+        assert_eq!(
+            almacen.categoria_de_grupo("g-1").expect("no se pudo leer"),
+            None
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Banco de 50.000 movimientos (Entrega 9, Fase 2).
+    //
+    // No corre en `cargo test` normal: es `#[ignore]` porque tarda. Se
+    // ejecuta a mano con:
+    //   cargo test -p infraestructura --release -- --ignored --nocapture banco_de_50_000
+    //
+    // Solo mide las consultas de infraestructura que acaban de agregarse
+    // (lectura "cruda"); el avance del mes, el informe anual y la
+    // sugerencia de categoría en sí todavía no existen (son de Jose y de
+    // Rojas), así que esto es una cota inferior de lo que van a tardar,
+    // no la medición final de esas funciones.
+    // ------------------------------------------------------------------
+
+    /// Generador pseudoaleatorio determinista (semilla fija): el mismo
+    /// banco de datos sale igual en cualquier máquina, sin depender de un
+    /// crate externo solo para esta prueba.
+    fn lcg_siguiente(estado: &mut u64) -> u64 {
+        *estado = estado
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *estado
+    }
+
+    #[test]
+    #[ignore]
+    fn banco_de_50_000_movimientos_rinde_bien() {
+        use std::time::Instant;
+
+        const N: usize = 50_000;
+        const CATEGORIAS: [&str; 20] = [
+            "cat-0", "cat-1", "cat-2", "cat-3", "cat-4", "cat-5", "cat-6", "cat-7", "cat-8",
+            "cat-9", "cat-10", "cat-11", "cat-12", "cat-13", "cat-14", "cat-15", "cat-16",
+            "cat-17", "cat-18", "cat-19",
+        ];
+        const CUENTAS: [&str; 5] = ["cuenta-0", "cuenta-1", "cuenta-2", "cuenta-3", "cuenta-4"];
+        const NOTAS: [&str; 5] = ["almuerzo", "supermercado", "taxi", "cine", "reparacion"];
+
+        let directorio = tempdir().expect("no se pudo crear directorio temporal");
+        let ruta = directorio.path().join("banco.db");
+        let almacen = AlmacenEventosSqlite::abrir(&ruta).expect("no se pudo abrir el almacén");
+
+        let mut estado: u64 = 42;
+        let fecha_base = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+
+        let inicio_carga = Instant::now();
+        almacen
+            .conexion
+            .execute_batch("BEGIN")
+            .expect("no se pudo abrir la transacción de carga");
+        for i in 0..N {
+            let r1 = lcg_siguiente(&mut estado);
+            let r2 = lcg_siguiente(&mut estado);
+            let r3 = lcg_siguiente(&mut estado);
+            let r4 = lcg_siguiente(&mut estado);
+
+            let categoria = CATEGORIAS[(r1 as usize) % CATEGORIAS.len()];
+            let cuenta = CUENTAS[(r2 as usize) % CUENTAS.len()];
+            let dia_offset = (r3 % 730) as i64;
+            let fecha = fecha_base + chrono::Duration::days(dia_offset);
+            let es_gasto = (r4 % 10) < 8;
+            let tipo_mov = if es_gasto { "gasto" } else { "ingreso" };
+            let nota = if es_gasto && (r4 % 10) < 3 {
+                Some(NOTAS[((r4 / 10) as usize) % NOTAS.len()])
+            } else {
+                None
+            };
+
+            let evento = evento_movimiento(
+                &format!("m-{i}"),
+                cuenta,
+                categoria,
+                tipo_mov,
+                &fecha.format("%Y-%m-%d").to_string(),
+                nota,
+            );
+            almacen.insertar(&evento).expect("no se pudo insertar");
+        }
+        almacen
+            .conexion
+            .execute_batch("COMMIT")
+            .expect("no se pudo cerrar la transacción de carga");
+        let duracion_carga = inicio_carga.elapsed();
+        println!("Carga de {N} movimientos: {duracion_carga:?}");
+
+        // 1. Historial de la sugerencia: gastos con nota no vacía.
+        let inicio = Instant::now();
+        let historial = almacen
+            .historial_de_notas_de_gastos()
+            .expect("no se pudo consultar el historial");
+        let duracion = inicio.elapsed();
+        println!(
+            "Historial de notas ({} filas de {N}): {duracion:?}",
+            historial.len()
+        );
+        assert!(
+            duracion.as_millis() < 200,
+            "el historial de la sugerencia tardó {duracion:?}, se esperaba menos de 200ms"
+        );
+
+        // 2. Avance del mes: una categoría y tres "subcategorías".
+        let grupo = vec![
+            "cat-0".to_string(),
+            "cat-1".to_string(),
+            "cat-2".to_string(),
+            "cat-3".to_string(),
+        ];
+        let inicio = Instant::now();
+        let avance = almacen
+            .gastos_de_categorias_en_mes(&grupo, "2024-06")
+            .expect("no se pudo consultar el avance del mes");
+        let duracion = inicio.elapsed();
+        println!("Avance del mes ({} filas): {duracion:?}", avance.len());
+        assert!(
+            duracion.as_millis() < 200,
+            "el avance del mes tardó {duracion:?}, se esperaba menos de 200ms"
+        );
+
+        // 3. Informe anual de gasto por categoría: una consulta por cada
+        // una de las 20 categorías sobre un año completo.
+        let inicio = Instant::now();
+        let mut total_informe = 0usize;
+        for categoria in CATEGORIAS {
+            let filas = almacen
+                .gastos_de_categoria_en_rango_de_meses(categoria, "2024-01", "2024-12")
+                .expect("no se pudo consultar el informe anual");
+            total_informe += filas.len();
+        }
+        let duracion = inicio.elapsed();
+        println!(
+            "Informe anual ({total_informe} filas en {} categorías): {duracion:?}",
+            CATEGORIAS.len()
+        );
+        assert!(
+            duracion.as_millis() < 1000,
+            "el informe anual tardó {duracion:?}, se esperaba menos de 1s"
+        );
+
+        // 4. Estado de cuenta: todos los movimientos de una cuenta en los
+        // dos años del banco (alimenta el cálculo de saldo).
+        let inicio = Instant::now();
+        let movimientos_cuenta = almacen
+            .movimientos_de_cuenta_en_rango("cuenta-0", "2024-01-01", "2025-12-31")
+            .expect("no se pudo consultar el estado de cuenta");
+        let duracion = inicio.elapsed();
+        println!(
+            "Estado de cuenta ({} filas): {duracion:?}",
+            movimientos_cuenta.len()
+        );
+        assert!(
+            duracion.as_millis() < 200,
+            "el estado de cuenta tardó {duracion:?}, se esperaba menos de 200ms"
+        );
+
+        println!(
+            "Nota: esto mide solo las consultas de infraestructura (lectura cruda). \
+             El avance del mes, el informe anual y la sugerencia de categoría en sí \
+             todavía no existen (son de Jose y de Rojas): esto es una cota inferior, \
+             no la medición final de esas funciones."
+        );
     }
 }

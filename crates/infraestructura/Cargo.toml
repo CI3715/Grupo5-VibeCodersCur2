@@ -22,3 +22,6 @@ git2 = { version = "0.21", default-features = false, features = ["https", "vendo
 [dev-dependencies]
 tempfile = "3"
 rust_decimal.workspace = true
+# Solo para probar que exportar/importar sobrevive cifrado real (Entrega 9,
+# Fase 3). El código de producción no cifra nada todavía: eso es de Rojas.
+cifrado = { path = "../cifrado" }

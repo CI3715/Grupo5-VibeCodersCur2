@@ -150,12 +150,74 @@ del cambio de origen, para que distintos dispositivos creen el mismo evento.
 | `fecha` | texto `AAAA-MM-DD` | Fecha del gasto. |
 | `con_residuo` | booleano | Indica si la división dejó un residuo distribuido. |
 
+### `CategoriaRenombrada` (Entrega 9)
+
+Cambia el nombre visible de una categoría. No afecta ningún saldo.
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `categoria_id` | texto | Identificador de la categoría. |
+| `nombre` | texto | Nuevo nombre visible. |
+
+### `CategoriaArchivada` (Entrega 9)
+
+Oculta una categoría de las opciones para movimientos nuevos sin borrar su
+historial. No afecta ningún saldo.
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `categoria_id` | texto | Identificador de la categoría archivada. |
+
+### `CategoriaEliminada` (Entrega 9)
+
+Marca una categoría como eliminada sin borrar su registro histórico ni los
+movimientos que ya la usaron. No afecta ningún saldo.
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `categoria_id` | texto | Identificador de la categoría eliminada. |
+
+### `PresupuestoDefinido` (Entrega 9)
+
+Define (o reemplaza) el límite mensual de gasto de una categoría. No afecta
+ningún saldo: solo alimenta el avance del mes.
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `categoria_id` | texto | Categoría a la que aplica el límite. |
+| `limite` | texto decimal positivo | Límite de gasto mensual. |
+| `moneda` | texto | Código de moneda del límite. |
+| `umbral` | texto decimal entre 0 y 1 | Proporción del límite a partir de la cual avisar. |
+| `desde_mes` | texto `AAAA-MM` | Mes a partir del cual rige este límite. |
+
+### `PresupuestoQuitado` (Entrega 9)
+
+Quita el límite de gasto vigente de una categoría. No afecta ningún saldo.
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `categoria_id` | texto | Categoría a la que se le quita el límite. |
+
+> Nota: `CategoriaCreada` también va a tener un campo opcional para marcar
+> una categoría como subcategoría de otra (categorías con jerarquía), en
+> cuanto se confirme el nombre exacto del campo. Mientras no esté definido,
+> una `CategoriaCreada` sin ese campo es una categoría de primer nivel, como
+> hoy.
+
 ## Validación e importación
 
-La aplicación valida el encabezado, la versión, el conteo, todos los registros,
-los tipos conocidos, los metadatos y los datos de cada evento antes de
-modificar el libro. Un archivo mal formado se rechaza completo. Un registro
-no puede aparecer dos veces en el mismo archivo.
+La aplicación valida el encabezado, la versión, el conteo, todos los
+registros y los metadatos de cada evento antes de modificar el libro. Un
+archivo mal formado se rechaza completo. Un registro no puede aparecer dos
+veces en el mismo archivo.
+
+Un `tipo` de evento que la versión que importa todavía no conoce (por
+ejemplo, una exportación más nueva con un tipo de evento que esta versión
+de la app no implementa todavía) **no rechaza el archivo**: ese evento se
+guarda igual, tal como llegó, y simplemente no afecta nada hasta que una
+versión que lo entienda lo interprete. Lo que sí se valida siempre son los
+campos genéricos de cada registro (`id`, `tipo`, `registrado_en`,
+`dispositivo`, `datos`) y que `datos` sea un objeto JSON válido.
 
 Una vez validado el archivo, la fusión se hace en una única transacción y por
 `id` de evento:

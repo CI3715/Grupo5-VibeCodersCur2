@@ -209,3 +209,14 @@ cargo test -p infraestructura contratos_almacen
 # Prueba de autonomía: cerrar y reabrir conserva los datos sin depender del servidor.
 cargo test -p cliente_cuentas_claras prueba_de_autonomia
 ```
+
+Banco de 50.000 movimientos (Entrega 9): mide el tiempo de las consultas de
+categorías/presupuestos sobre SQLite (historial de la sugerencia, avance del
+mes, informe anual, estado de cuenta). No corre con `cargo test` normal
+porque tarda; se corre a mano, en modo release para que el tiempo medido sea
+real:
+
+```bash
+cargo test -p infraestructura --release -- --ignored --nocapture banco_de_50_000
+```
+
