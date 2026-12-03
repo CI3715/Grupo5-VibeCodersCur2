@@ -188,8 +188,8 @@ mod tests {
     };
 
     use dominio::libro::{
-        CategoriaCreada, MovimientoRegistrado, PresupuestoDefinido, PresupuestoQuitado,
-        TipoMovimiento,
+        CategoriaCreada, GastoDeGrupoAplicado, MovimientoRegistrado, PresupuestoDefinido,
+        PresupuestoQuitado, TipoMovimiento,
     };
 
     fn evento(id: &str, datos: DatosEvento) -> EventoLibro {
@@ -344,5 +344,45 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(error, ErrorEliminarCategoria::TieneSubcategorias));
+    }
+
+    #[test]
+    fn gastos_de_grupo_impiden_eliminar_su_categoria() {
+        for (categoria_id, asignada) in [
+            ("cat-transporte", Some("cat-transporte")),
+            ("cat-otros-gastos", None),
+        ] {
+            let mut almacen = AlmacenEventosMemoria::nuevo();
+
+            almacen
+                .guardar(evento(
+                    "e-grupo",
+                    DatosEvento::GastoDeGrupoAplicado(GastoDeGrupoAplicado {
+                        origen_id: "origen-1".to_string(),
+                        cuenta_id: "cuenta-1".to_string(),
+                        grupo_id: "grupo-viaje".to_string(),
+                        grupo_nombre: "Viaje".to_string(),
+                        gasto_id: "gasto-1".to_string(),
+                        concepto: "Cena".to_string(),
+                        monto: "10.00".to_string(),
+                        fecha: "2026-12-01".to_string(),
+                        con_residuo: false,
+                    }),
+                ))
+                .unwrap();
+
+            almacen.asignar_categoria_a_grupo("grupo-viaje", asignada);
+
+            let reloj = RelojFalso::nuevo("2026-12-03T10:00:00Z");
+            let ids = GeneradorIdsFalso::nuevo(vec![]);
+            let dispositivo = IdentificadorDispositivoFalso::nuevo("laptop");
+
+            let error = EliminarCategoria::nuevo(&mut almacen, &reloj, &ids, &dispositivo)
+                .ejecutar(categoria_id)
+                .unwrap_err();
+
+            assert!(matches!(error, ErrorEliminarCategoria::TieneMovimientos));
+            assert_eq!(almacen.listar().unwrap().len(), 1);
+        }
     }
 }

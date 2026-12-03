@@ -146,7 +146,10 @@ where
             .parse::<Decimal>()
             .map_err(|_| ErrorDefinirPresupuesto::UmbralInvalido)?;
 
-        if umbral <= Decimal::ZERO || umbral >= Decimal::ONE {
+        let minimo = Decimal::new(1, 2); // 0.01 = 1 %
+        let maximo = Decimal::new(99, 2); // 0.99 = 99 %
+
+        if umbral < minimo || umbral > maximo {
             return Err(ErrorDefinirPresupuesto::UmbralInvalido);
         }
 
@@ -302,5 +305,21 @@ mod tests {
         assert!(matches!(error, ErrorDefinirPresupuesto::CategoriaNoEsGasto));
 
         assert!(almacen.listar().unwrap().is_empty());
+    }
+
+    #[test]
+    fn valida_limites_del_umbral() {
+        let minimo = Decimal::new(1, 2);
+        let maximo = Decimal::new(99, 2);
+
+        for valor in ["0.005", "0.999", "0", "1"] {
+            let umbral = valor.parse::<Decimal>().unwrap();
+            assert!(umbral < minimo || umbral > maximo);
+        }
+
+        for valor in ["0.01", "0.8", "0.99"] {
+            let umbral = valor.parse::<Decimal>().unwrap();
+            assert!(umbral >= minimo && umbral <= maximo);
+        }
     }
 }
