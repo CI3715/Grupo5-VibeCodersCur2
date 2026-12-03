@@ -626,11 +626,13 @@ export default function Home() {
                 Array.isArray(movimiento.avisos) && movimiento.avisos.length > 0
                   ? ' ' +
                     movimiento.avisos
-                      .map((a) =>
-                        a.excedido
-                          ? `⚠️ Presupuesto de «${a.categoria}» excedido (${a.gastado} / ${a.limite}).`
-                          : `⚠️ Presupuesto de «${a.categoria}» cerca del límite (${a.gastado} / ${a.limite}).`
-                     )
+                      .map((a) => {
+                        const s = monedaDe(a.moneda).simbolo;
+                        const gastado = `${s} ${formatearMonto(a.gastado)} de ${s} ${formatearMonto(a.limite)}`;
+                        return a.tipo === 'excedido'
+                          ? `⚠️ Presupuesto de «${a.categoria}» excedido por ${s} ${formatearMonto(a.excedido ?? '0')} (${gastado}).`
+                          : `⚠️ Presupuesto de «${a.categoria}» cerca del límite (${gastado}).`;
+                      })
                       .join(' ')
                   : '';
 

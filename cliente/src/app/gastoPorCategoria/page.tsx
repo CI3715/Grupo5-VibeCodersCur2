@@ -9,12 +9,11 @@ import {
 import { obtenerCuentas, type Cuenta } from '../../services/pingService';
 import {
   obtenerMonedaBase,
-  cambiarMonedaBase,
   listarMonedas,
   type MonedaCatalogo,
 } from '../../services/cambioService';
 import { estadoSesion, cerrarSesion, type DatosUsuario } from '../../services/authService';
-import { fechaDeHoy } from '../../utils/montos';
+import { aUnidades, deUnidades, fechaDeHoy } from '../../utils/montos';
 
 export default function PantallaGastoPorCategoria() {
   const hoyStr = fechaDeHoy();
@@ -91,16 +90,6 @@ export default function PantallaGastoPorCategoria() {
     cargarReporte();
   }, [desde, hasta, cuentaId]);
 
-  const handleCambiarBase = async (nuevaBase: string) => {
-    try {
-      await cambiarMonedaBase(nuevaBase);
-      setMonedaBase(nuevaBase);
-      await cargarReporte();
-    } catch {
-      setError('No se pudo cambiar la moneda base.');
-    }
-  };
-
   const toggleExpandir = (categoriaId: string) => {
     setExpandidas((prev) => ({ ...prev, [categoriaId]: !prev[categoriaId] }));
   };
@@ -129,7 +118,26 @@ export default function PantallaGastoPorCategoria() {
     return m ? m.simbolo : monedaBase;
   };
 
-  const totalGeneral = resultados.reduce((acc, item) => acc + Number(item.total || 0), 0);
+  // Suma exacta; si a una categoría le falta una tasa, el total no se puede calcular.
+  const decimalesBase = monedas.find((m) => m.codigo === monedaBase)?.decimales ?? 2;
+  const tasaFaltanteTotal = resultados.find((item) => item.total === null)?.tasa_faltante;
+  const totalGeneral = tasaFaltanteTotal
+    ? null
+    : deUnidades(
+        resultados.reduce((acc, item) => acc + (aUnidades(item.total ?? '0', decimalesBase) ?? BigInt(0)), BigInt(0)),
+        decimalesBase,
+      );
+
+  const renderMonto = (total: string | null, tasaFaltante?: string) =>
+    total === null ? (
+      <span className="text-sm font-semibold text-amber-700" title={tasaFaltante}>
+        Sin calcular · falta la tasa {tasaFaltante}
+      </span>
+    ) : (
+      <>
+        {simboloBase()} {formatearMontoBase(total)}
+      </>
+    );
 
   const renderBadgeEstado = (estado?: string, limite?: string) => {
     if (!limite || !estado) return null;
@@ -378,21 +386,10 @@ export default function PantallaGastoPorCategoria() {
 
             <div>
               <label className="block text-xs font-medium text-slate-500 mb-1">Moneda Base</label>
-              <select
-                value={monedaBase}
-                onChange={(e) => handleCambiarBase(e.target.value)}
-                className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
-              >
-                {Array.isArray(monedas) && monedas.length > 0 ? (
-                  monedas.map((m) => (
-                    <option key={m.codigo} value={m.codigo}>
-                      {m.codigo} - {m.nombre}
-                    </option>
-                  ))
-                ) : (
-                  <option value={monedaBase}>{monedaBase}</option>
-                )}
-              </select>
+              {/* Solo lectura: la base se cambia desde Tasas, no desde un informe. */}
+              <div className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold text-slate-900 w-full">
+                {monedaBase} - {monedas.find((m) => m.codigo === monedaBase)?.nombre ?? ''}
+              </div>
             </div>
           </div>
         </div>
@@ -404,7 +401,7 @@ export default function PantallaGastoPorCategoria() {
               Total gastado en el período
             </span>
             <span className="text-lg font-bold text-slate-900">
-              {simboloBase()} {formatearMontoBase(totalGeneral)}
+              {renderMonto(totalGeneral, tasaFaltanteTotal)}
             </span>
           </div>
         )}
@@ -470,7 +467,7 @@ export default function PantallaGastoPorCategoria() {
 
                     <div className="text-right shrink-0">
                       <span className="text-lg font-bold text-slate-900 block">
-                        {simboloBase()} {formatearMontoBase(item.total)}
+                        {renderMonto(item.total, item.tasa_faltante)}
                       </span>
                     </div>
                   </div>
@@ -497,7 +494,7 @@ export default function PantallaGastoPorCategoria() {
                           </div>
 
                           <span className="text-sm font-semibold text-slate-900 shrink-0">
-                            {simboloBase()} {formatearMontoBase(sub.total)}
+                            {renderMonto(sub.total, sub.tasa_faltante)}
                           </span>
                         </div>
                       ))}

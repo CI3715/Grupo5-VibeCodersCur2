@@ -17,7 +17,7 @@ import {
 import { listarMonedas, MonedaCatalogo } from '../../services/cambioService';
 import { obtenerCuentas, Cuenta } from '../../services/pingService';
 import { elegirCategoriaGrupo, obtenerCategoriaGrupo } from '../../services/socialService';
-import { listarCategorias, type Categoria } from '../../services/categoriasService';
+import { listarCategorias, opcionesCategoria, type Categoria } from '../../services/categoriasService';
 import {
   EstadoSincronizacion,
   PendienteAplicar,
@@ -861,11 +861,10 @@ export default function GruposPage() {
                        onChange={(e) => handleCambiarCategoriaGrupo(e.target.value)}
                        className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer disabled:opacity-60"
                     >
-                      <option value="">Categoría: 
-</option>
-                      {categoriasGasto.map((cat) => (
+                      <option value="">Categoría: Otros gastos (por defecto)</option>
+                      {opcionesCategoria(categoriasGasto).map((cat) => (
                         <option key={cat.id} value={cat.id}>
-                          {cat.padre_id ? `↳ ${cat.nombre}` : `${cat.nombre}`}
+                          {cat.etiqueta}
                         </option>
                     ))}
                   </select>

@@ -11,6 +11,7 @@ import {
   type SugerenciaCategoria,
   type TipoMovimiento,
 } from '../services/movimientosService';
+import { opcionesCategoria } from '../services/categoriasService';
 import { aUnidades, deUnidades, fechaDeHoy, formatearMonto } from '../utils/montos';
 import FormularioCategoria from './FormularioCategoria';
 import { AvisoSaldoNegativo, Botones, Campo, ErrorGeneral, Modal, claseControl } from './formulario';
@@ -183,9 +184,9 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
                 className={claseControl(errores.categoria)}
               >
                 <option value="">Elige una categoría…</option>
-                {categoriasDelTipo.map((c) => (
+                {opcionesCategoria(categoriasDelTipo).map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.padre_id ? `↳ ${c.nombre}` : c.nombre}
+                    {c.etiqueta}
                   </option>
                 ))}
               </select>
@@ -202,7 +203,7 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
             {sugerencia && categoriaId === sugerencia.categoria_id && (
               <p className="mt-1.5 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
                 <span>
-                  <strong className="font-semibold">Sugerida:</strong> {sugerencia.motivo}
+                  <strong className="font-semibold">Sugerida: {sugerencia.ruta}</strong> · {sugerencia.motivo}
                 </span>
                 <button
                   type="button"

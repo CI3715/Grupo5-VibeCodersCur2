@@ -51,6 +51,17 @@ export function aErrorCampo(err: unknown): ErrorCampo {
   return { campo: 'general', mensaje: 'Ocurrió un error inesperado. Intenta de nuevo.' };
 }
 
+/** Para un <select>: cada principal seguida de sus subcategorías, como "Alimentación › Mercado". */
+export function opcionesCategoria(categorias: Categoria[]): { id: string; etiqueta: string }[] {
+  const nombre = new Map(categorias.map((c) => [c.id, c.nombre]));
+  const hijas = (id: string) => categorias.filter((c) => c.padre_id === id);
+  const principales = categorias.filter((c) => !c.padre_id || !nombre.has(c.padre_id));
+  return principales.flatMap((p) => [
+    { id: p.id, etiqueta: p.nombre },
+    ...hijas(p.id).map((h) => ({ id: h.id, etiqueta: `${p.nombre} › ${h.nombre}` })),
+  ]);
+}
+
 export async function listarCategorias(incluir_archivadas = false): Promise<Categoria[]> {
   return await invoke<Categoria[]>('listar_categorias', { incluir_archivadas });
 }

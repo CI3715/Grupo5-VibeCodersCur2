@@ -8,10 +8,9 @@ import {
   quitarPresupuesto,
   type PresupuestoItem,
 } from '../../services/presupuestosService';
-import { listarCategorias, type Categoria } from '../../services/categoriasService';
+import { listarCategorias, opcionesCategoria, type Categoria } from '../../services/categoriasService';
 import {
   obtenerMonedaBase,
-  cambiarMonedaBase,
   listarMonedas,
   type MonedaCatalogo,
 } from '../../services/cambioService';
@@ -88,16 +87,6 @@ export default function PantallaPresupuestos() {
     }
   };
 
-  const handleCambiarBase = async (nuevaBase: string) => {
-    try {
-      await cambiarMonedaBase(nuevaBase);
-      setMonedaBase(nuevaBase);
-      await cargarPresupuestos(mesConsulta);
-    } catch {
-      setError('No se pudo cambiar la moneda base.');
-    }
-  };
-
   useEffect(() => {
     if (mesConsulta.length === 7) {
       cargarPresupuestos(mesConsulta);
@@ -162,8 +151,9 @@ export default function PantallaPresupuestos() {
     setMenuAbierto(false);
   };
 
-  const formatearMontoBase = (valor: string | number | null) => {
-    const monedaObj = monedas.find((m) => m.codigo === monedaBase);
+  // Cada presupuesto guarda su moneda; por defecto, la base.
+  const formatearMontoBase = (valor: string | number | null, codigo = monedaBase) => {
+    const monedaObj = monedas.find((m) => m.codigo === codigo);
     const decimales = monedaObj ? monedaObj.decimales : 2;
     const num = Number(valor || 0);
     return num.toLocaleString('es-VE', {
@@ -172,9 +162,9 @@ export default function PantallaPresupuestos() {
     });
   };
 
-  const simboloBase = () => {
-    const m = monedas.find((mon) => mon.codigo === monedaBase);
-    return m ? m.simbolo : monedaBase;
+  const simboloBase = (codigo = monedaBase) => {
+    const m = monedas.find((mon) => mon.codigo === codigo);
+    return m ? m.simbolo : codigo;
   };
 
   return (
@@ -322,17 +312,10 @@ export default function PantallaPresupuestos() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 shrink-0">
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
             <label className="text-xs font-medium text-slate-500 mb-1">Moneda Base</label>
-            <select
-              value={monedaBase}
-              onChange={(e) => handleCambiarBase(e.target.value)}
-              className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
-            >
-              {monedas.map((m) => (
-                <option key={m.codigo} value={m.codigo}>
-                  {m.codigo} - {m.nombre}
-                </option>
-              ))}
-            </select>
+            {/* Solo lectura: la base se cambia desde Tasas, no desde aquí. */}
+            <div className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold text-slate-900 w-full">
+              {monedaBase} - {monedas.find((m) => m.codigo === monedaBase)?.nombre ?? ''}
+            </div>
           </div>
 
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-between">
@@ -400,8 +383,13 @@ export default function PantallaPresupuestos() {
                           )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Límite: {simboloBase()} {formatearMontoBase(item.limite)} · Umbral de aviso: {item.umbral}%
+                        Límite: {simboloBase(item.moneda)} {formatearMontoBase(item.limite, item.moneda)} · Umbral de aviso: {item.umbral}%
                       </p>
+                      {item.estado === 'excedido' && item.excedido && (
+                        <p className="text-xs font-semibold text-rose-600 mt-0.5">
+                          Excedido por {simboloBase(item.moneda)} {formatearMontoBase(item.excedido, item.moneda)}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -433,7 +421,7 @@ export default function PantallaPresupuestos() {
                     <div className="space-y-1.5">
                       <div className="flex justify-between text-xs font-semibold">
                         <span className="text-slate-700">
-                          Gastado: {simboloBase()} {formatearMontoBase(item.gastado)}
+                          Gastado: {simboloBase(item.moneda)} {formatearMontoBase(item.gastado, item.moneda)}
                         </span>
                         <span
                           className={
@@ -498,9 +486,9 @@ export default function PantallaPresupuestos() {
                      onChange={(e) => setCategoriaIdForm(e.target.value)}
                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-500"
                   >
-                     {categoriasGasto.map((c) => (
+                     {opcionesCategoria(categoriasGasto).map((c) => (
                        <option key={c.id} value={c.id}>
-                         {c.padre_id ? `↳ ${c.nombre}` : c.nombre}
+                         {c.etiqueta}
                        </option>
                      ))}
                   </select>
