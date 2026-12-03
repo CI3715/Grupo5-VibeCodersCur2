@@ -24,7 +24,7 @@ La especificación no cierra algunos puntos. El equipo los decidió el primer d�
 
 En `crates/sugerencia`, un crate sin ninguna dependencia, ni siquiera de `dominio`. Es una función pura: no conoce el libro, los eventos, la base de datos ni Tauri. Quien la usa (el comando `sugerir_categoria`) le pasa las categorías activas y el historial, y recibe la sugerencia.
 
-Una prueba de aptitud del crate falla si gana cualquier dependencia o si su código usa red (`std::net`, `reqwest`) o procesos externos.
+Una prueba de aptitud (`tests/rnf02_nada_sale_del_dispositivo.rs`) falla si el crate gana cualquier dependencia normal o de compilación, según `cargo tree`, o si su código nombra red (`std::net`, sockets, `reqwest`, `hyper`, `tokio`), procesos externos, `extern`, Tauri o SQLite. Las dependencias de pruebas sí se permiten, porque no viajan en la aplicación. Además, el crate prohíbe el código `unsafe` (`#![forbid(unsafe_code)]`).
 
 ### Entrada y salida
 
