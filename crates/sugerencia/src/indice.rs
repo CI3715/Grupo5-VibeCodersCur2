@@ -1,0 +1,413 @@
+use std::collections::HashMap;
+
+use crate::normalizar::{normalizar, palabras_de};
+use crate::tipos::{CategoriaActiva, GastoHistorial, Sugerencia};
+
+/// Historial indexado: cada consulta no depende de su tamano.
+#[derive(Debug, Clone)]
+pub struct IndiceSugerencias {
+    /// Nota original de cada gasto, por posicion en el historial.
+    notas: Vec<String>,
+    /// Texto normalizado -> categoria -> uso.
+    exactos: HashMap<String, HashMap<String, Uso>>,
+    /// Palabra significativa -> categoria -> uso.
+    por_palabra: HashMap<String, HashMap<String, Uso>>,
+}
+
+/// Cuantos gastos coinciden y la posicion del mas reciente.
+#[derive(Debug, Clone, Copy, Default)]
+struct Uso {
+    veces: usize,
+    ultimo: usize,
+}
+
+impl IndiceSugerencias {
+    /// Recibe el historial en el orden determinista del libro, del mas viejo al mas nuevo.
+    pub fn construir(historial: impl IntoIterator<Item = GastoHistorial>) -> IndiceSugerencias {
+        let mut indice = IndiceSugerencias {
+            notas: Vec::new(),
+            exactos: HashMap::new(),
+            por_palabra: HashMap::new(),
+        };
+        for gasto in historial {
+            indice.agregar(gasto);
+        }
+        indice
+    }
+
+    /// Agrega un gasto como el mas reciente.
+    pub fn agregar(&mut self, gasto: GastoHistorial) {
+        let normalizado = normalizar(&gasto.nota);
+        let posicion = self.notas.len();
+        for palabra in palabras_de(&normalizado) {
+            contar(
+                &mut self.por_palabra,
+                palabra,
+                &gasto.categoria_id,
+                posicion,
+            );
+        }
+        contar(
+            &mut self.exactos,
+            normalizado,
+            &gasto.categoria_id,
+            posicion,
+        );
+        self.notas.push(gasto.nota.trim().to_string());
+    }
+
+    /// Sugiere una categoria de `categorias` para el texto, o ninguna.
+    pub fn sugerir(&self, texto: &str, categorias: &[CategoriaActiva]) -> Option<Sugerencia> {
+        let normalizado = normalizar(texto);
+        if normalizado.is_empty() {
+            return None;
+        }
+        let activas: HashMap<&str, &CategoriaActiva> = categorias
+            .iter()
+            .map(|categoria| (categoria.id.as_str(), categoria))
+            .collect();
+
+        // Paso 1: coincidencia exacta
+        if let Some(usos) = self.exactos.get(&normalizado) {
+            let candidatas = usos.iter().map(|(id, uso)| (id.as_str(), *uso));
+            if let Some(sugerencia) = self.elegir(candidatas, &activas) {
+                return Some(sugerencia);
+            }
+        }
+
+        // Paso 2: suma de palabras compartidas por categoria
+        let mut puntajes: HashMap<&str, Uso> = HashMap::new();
+        for palabra in palabras_de(&normalizado) {
+            for (id, uso) in self.por_palabra.get(&palabra).into_iter().flatten() {
+                let puntaje = puntajes.entry(id.as_str()).or_default();
+                puntaje.veces += uso.veces;
+                puntaje.ultimo = puntaje.ultimo.max(uso.ultimo);
+            }
+        }
+        self.elegir(puntajes.into_iter(), &activas)
+    }
+
+    // Gana la activa con mas coincidencias; empate: la coincidencia mas reciente
+    fn elegir<'a>(
+        &self,
+        candidatas: impl Iterator<Item = (&'a str, Uso)>,
+        activas: &HashMap<&str, &CategoriaActiva>,
+    ) -> Option<Sugerencia> {
+        let (categoria, uso) = candidatas
+            .filter_map(|(id, uso)| activas.get(id).map(|categoria| (*categoria, uso)))
+            .max_by_key(|(_, uso)| (uso.veces, uso.ultimo))?;
+
+        Some(Sugerencia {
+            categoria_id: categoria.id.clone(),
+            ruta: ruta(categoria, activas),
+            motivo: format!("la usaste en '{}'", self.notas[uso.ultimo]),
+        })
+    }
+}
+
+fn contar(
+    tabla: &mut HashMap<String, HashMap<String, Uso>>,
+    clave: String,
+    categoria_id: &str,
+    posicion: usize,
+) {
+    let usos = tabla.entry(clave).or_default();
+    let uso = match usos.get_mut(categoria_id) {
+        Some(uso) => uso,
+        None => usos.entry(categoria_id.to_string()).or_default(),
+    };
+    uso.veces += 1;
+    uso.ultimo = posicion;
+}
+
+fn ruta(categoria: &CategoriaActiva, activas: &HashMap<&str, &CategoriaActiva>) -> String {
+    match categoria
+        .padre_id
+        .as_deref()
+        .and_then(|padre| activas.get(padre))
+    {
+        Some(padre) => format!("{} > {}", padre.nombre, categoria.nombre),
+        None => categoria.nombre.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn categoria(id: &str, nombre: &str, padre_id: Option<&str>) -> CategoriaActiva {
+        CategoriaActiva {
+            id: id.to_string(),
+            nombre: nombre.to_string(),
+            padre_id: padre_id.map(str::to_string),
+        }
+    }
+
+    fn gasto(nota: &str, categoria_id: &str) -> GastoHistorial {
+        GastoHistorial {
+            nota: nota.to_string(),
+            categoria_id: categoria_id.to_string(),
+        }
+    }
+
+    fn categorias() -> Vec<CategoriaActiva> {
+        vec![
+            categoria("cat-alimentacion", "Alimentación", None),
+            categoria("sub-mercado", "Mercado", Some("cat-alimentacion")),
+            categoria("sub-restaurantes", "Restaurantes", Some("cat-alimentacion")),
+            categoria("cat-transporte", "Transporte", None),
+            categoria("sub-gasolina", "Gasolina", Some("cat-transporte")),
+            categoria("cat-hogar", "Hogar", None),
+        ]
+    }
+
+    fn sin(ids: &[&str]) -> Vec<CategoriaActiva> {
+        categorias()
+            .into_iter()
+            .filter(|categoria| !ids.contains(&categoria.id.as_str()))
+            .collect()
+    }
+
+    fn sugerida(indice: &IndiceSugerencias, texto: &str) -> Option<String> {
+        indice
+            .sugerir(texto, &categorias())
+            .map(|sugerencia| sugerencia.categoria_id)
+    }
+
+    #[test]
+    fn coincidencia_exacta_tras_normalizar_con_ruta_y_motivo() {
+        let indice = IndiceSugerencias::construir([gasto("Mercado del sábado", "sub-mercado")]);
+
+        let sugerencia = indice.sugerir("MERCADO DEL SÁBADO", &categorias()).unwrap();
+
+        assert_eq!(
+            sugerencia,
+            Sugerencia {
+                categoria_id: "sub-mercado".to_string(),
+                ruta: "Alimentación > Mercado".to_string(),
+                motivo: "la usaste en 'Mercado del sábado'".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn la_exacta_elige_la_categoria_con_mas_gastos() {
+        let indice = IndiceSugerencias::construir([
+            gasto("Café", "cat-hogar"),
+            gasto("café", "cat-hogar"),
+            gasto("Cafe", "sub-restaurantes"),
+        ]);
+
+        assert_eq!(sugerida(&indice, "cafe").as_deref(), Some("cat-hogar"));
+    }
+
+    #[test]
+    fn la_exacta_va_antes_que_las_palabras() {
+        let indice = IndiceSugerencias::construir([
+            gasto("Mercado del sábado", "sub-mercado"),
+            gasto("Mercado chino", "sub-mercado"),
+            gasto("Mercado", "cat-hogar"),
+        ]);
+
+        assert_eq!(sugerida(&indice, "mercado").as_deref(), Some("cat-hogar"));
+    }
+
+    #[test]
+    fn palabra_en_comun_con_el_historial() {
+        let indice = IndiceSugerencias::construir([
+            gasto("Mercado del sábado", "sub-mercado"),
+            gasto("Gasolina bomba Las Mercedes", "sub-gasolina"),
+        ]);
+
+        let sugerencia = indice.sugerir("gasolina", &categorias()).unwrap();
+
+        assert_eq!(sugerencia.ruta, "Transporte > Gasolina");
+        assert_eq!(
+            sugerencia.motivo,
+            "la usaste en 'Gasolina bomba Las Mercedes'"
+        );
+        assert_eq!(sugerida(&indice, "mercado").as_deref(), Some("sub-mercado"));
+    }
+
+    #[test]
+    fn gana_la_suma_de_palabras_compartidas_por_categoria() {
+        // Hogar suma 3 (tres gastos con una palabra); Restaurantes, 2 (un gasto con dos)
+        let indice = IndiceSugerencias::construir([
+            gasto("Pizza familiar grande", "sub-restaurantes"),
+            gasto("Pizza", "cat-hogar"),
+            gasto("pizza congelada", "cat-hogar"),
+            gasto("Pizza y refresco", "cat-hogar"),
+        ]);
+
+        assert_eq!(
+            sugerida(&indice, "pizza familiar").as_deref(),
+            Some("cat-hogar")
+        );
+    }
+
+    #[test]
+    fn el_empate_lo_gana_la_coincidencia_mas_reciente() {
+        let primero_hogar = IndiceSugerencias::construir([
+            gasto("Pizza con amigos", "cat-hogar"),
+            gasto("Pizza familiar", "sub-restaurantes"),
+        ]);
+        let primero_restaurantes = IndiceSugerencias::construir([
+            gasto("Pizza familiar", "sub-restaurantes"),
+            gasto("Pizza con amigos", "cat-hogar"),
+        ]);
+
+        assert_eq!(
+            sugerida(&primero_hogar, "pizza grande").as_deref(),
+            Some("sub-restaurantes")
+        );
+        assert_eq!(
+            sugerida(&primero_restaurantes, "pizza grande").as_deref(),
+            Some("cat-hogar")
+        );
+    }
+
+    #[test]
+    fn el_empate_no_mira_usos_que_no_coinciden() {
+        // Hogar se uso despues, pero no con "pizza"
+        let indice = IndiceSugerencias::construir([
+            gasto("Pizza con amigos", "cat-hogar"),
+            gasto("Pizza familiar", "sub-restaurantes"),
+            gasto("Bombillos", "cat-hogar"),
+        ]);
+
+        assert_eq!(
+            sugerida(&indice, "pizza grande").as_deref(),
+            Some("sub-restaurantes")
+        );
+    }
+
+    #[test]
+    fn el_motivo_cita_la_nota_coincidente_mas_reciente() {
+        let indice = IndiceSugerencias::construir([
+            gasto("mercado del sabado", "sub-mercado"),
+            gasto("  Mercado del Sábado!  ", "sub-mercado"),
+            gasto("Mercado chino", "sub-mercado"),
+        ]);
+
+        let exacta = indice.sugerir("Mercado del sábado", &categorias()).unwrap();
+        let palabra = indice.sugerir("mercado", &categorias()).unwrap();
+
+        assert_eq!(exacta.motivo, "la usaste en 'Mercado del Sábado!'");
+        assert_eq!(palabra.motivo, "la usaste en 'Mercado chino'");
+    }
+
+    #[test]
+    fn el_motivo_por_palabras_mira_todas_las_palabras_del_texto() {
+        let indice = IndiceSugerencias::construir([
+            gasto("Pan grande", "sub-mercado"),
+            gasto("Mercado chino", "sub-mercado"),
+        ]);
+
+        assert_eq!(
+            indice
+                .sugerir("mercado y pan", &categorias())
+                .unwrap()
+                .motivo,
+            "la usaste en 'Mercado chino'"
+        );
+    }
+
+    #[test]
+    fn una_archivada_cede_ante_la_siguiente_activa() {
+        let indice = IndiceSugerencias::construir([
+            gasto("Mercado", "cat-hogar"),
+            gasto("Mercado", "cat-hogar"),
+            gasto("Mercado", "sub-mercado"),
+        ]);
+
+        let sugerencia = indice.sugerir("mercado", &sin(&["cat-hogar"])).unwrap();
+
+        assert_eq!(sugerencia.categoria_id, "sub-mercado");
+    }
+
+    #[test]
+    fn si_el_paso_no_tiene_activas_sigue_al_siguiente() {
+        let indice = IndiceSugerencias::construir([
+            gasto("Mercado", "cat-hogar"),
+            gasto("Mercado chino", "sub-mercado"),
+        ]);
+
+        let sugerencia = indice.sugerir("mercado", &sin(&["cat-hogar"])).unwrap();
+
+        assert_eq!(sugerencia.categoria_id, "sub-mercado");
+        assert_eq!(sugerencia.motivo, "la usaste en 'Mercado chino'");
+    }
+
+    #[test]
+    fn nunca_sugiere_una_archivada() {
+        let indice = IndiceSugerencias::construir([gasto("Mercado", "cat-hogar")]);
+
+        assert_eq!(indice.sugerir("mercado", &sin(&["cat-hogar"])), None);
+    }
+
+    #[test]
+    fn sin_coincidencias_no_hay_sugerencia() {
+        let indice = IndiceSugerencias::construir([
+            gasto("Mercado del sábado", "sub-mercado"),
+            gasto("Pizza con amigos", "sub-restaurantes"),
+        ]);
+
+        assert_eq!(sugerida(&indice, "regalo para ana"), None);
+        assert_eq!(sugerida(&indice, "merc"), None);
+        assert_eq!(sugerida(&indice, "  ¡!  "), None);
+        assert_eq!(sugerida(&IndiceSugerencias::construir([]), "mercado"), None);
+    }
+
+    #[test]
+    fn las_palabras_vacias_no_coinciden() {
+        let indice = IndiceSugerencias::construir([gasto("Pizza con amigos", "sub-restaurantes")]);
+
+        assert_eq!(sugerida(&indice, "con"), None);
+        assert_eq!(sugerida(&indice, "cine con amigas"), None);
+    }
+
+    #[test]
+    fn la_ruta_usa_el_nombre_actual_de_la_categoria() {
+        let indice = IndiceSugerencias::construir([gasto("Mercado", "sub-mercado")]);
+        let mut renombradas = categorias();
+        renombradas[0].nombre = "Comida".to_string();
+        renombradas[1].nombre = "Supermercado".to_string();
+
+        let sugerencia = indice.sugerir("mercado", &renombradas).unwrap();
+
+        assert_eq!(sugerencia.ruta, "Comida > Supermercado");
+    }
+
+    #[test]
+    fn una_de_primer_nivel_no_lleva_padre_en_la_ruta() {
+        let indice = IndiceSugerencias::construir([gasto("Bombillos", "cat-hogar")]);
+
+        assert_eq!(
+            indice.sugerir("bombillos", &categorias()).unwrap().ruta,
+            "Hogar"
+        );
+    }
+
+    #[test]
+    fn agregar_cuenta_como_el_gasto_mas_reciente() {
+        let mut indice = IndiceSugerencias::construir([gasto("Farmacia", "cat-hogar")]);
+
+        indice.agregar(gasto("farmacia", "sub-mercado"));
+
+        assert_eq!(
+            sugerida(&indice, "farmacia").as_deref(),
+            Some("sub-mercado")
+        );
+        assert_eq!(
+            indice.sugerir("farmacia", &categorias()).unwrap().motivo,
+            "la usaste en 'farmacia'"
+        );
+    }
+
+    #[test]
+    fn un_texto_sin_letras_no_sugiere_aunque_haya_notas_sin_letras() {
+        let indice = IndiceSugerencias::construir([gasto("¡!", "cat-hogar")]);
+
+        assert_eq!(sugerida(&indice, "¿?"), None);
+    }
+}
