@@ -31,9 +31,13 @@ export interface ErrorCampo {
 
 export interface SugerenciaCategoria {
   categoria_id: string;
-  categoria: string;
+  /** "Alimentación > Mercado", o solo el nombre si es de primer nivel. */
+  ruta: string;
   motivo: string;
 }
+
+/** Alias que usan los formularios. */
+export type ErrorComando = ErrorCampo;
 
 export function aErrorCampo(err: unknown): ErrorCampo {
   if (err && typeof err === 'object' && 'mensaje' in err) {

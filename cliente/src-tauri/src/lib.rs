@@ -2,6 +2,7 @@ mod adaptadores;
 mod commands;
 mod composicion;
 mod sincronizacion;
+mod sugerencias;
 
 use std::path::PathBuf;
 
@@ -30,6 +31,16 @@ pub fn run() {
         commands::movimientos::registrar_movimiento,
         commands::movimientos::corregir_movimiento,
         commands::movimientos::detalle_cuenta,
+        commands::categorias::renombrar_categoria,
+        commands::categorias::archivar_categoria,
+        commands::categorias::eliminar_categoria,
+        commands::categorias::elegir_categoria_grupo,
+        commands::categorias::obtener_categoria_grupo,
+        commands::categorias::sugerir_categoria,
+        commands::presupuestos::definir_presupuesto,
+        commands::presupuestos::quitar_presupuesto,
+        commands::presupuestos::listar_presupuestos,
+        commands::presupuestos::gasto_por_categoria,
         commands::presupuestos::consultar_avance_presupuestario,
         commands::cambio::crear_moneda,
         commands::cambio::registrar_tasa,
@@ -110,6 +121,8 @@ pub fn run() {
             sincronizacion::iniciar_disparadores(app.handle().clone());
             // Entrega 8: el libro se sincroniza al abrir si hay un destino.
             commands::libro::sincronizar_al_abrir(app.handle().clone());
+            // Entrega 9: el índice de la sugerencia se arma en segundo plano.
+            commands::categorias::preparar_sugerencias(app.handle().clone());
 
             Ok(())
         })

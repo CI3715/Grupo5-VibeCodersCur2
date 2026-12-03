@@ -23,10 +23,14 @@ export {
 
 export type TipoMovimiento = 'ingreso' | 'gasto';
 
+/** El gasto cruzó el umbral ("cerca") o el límite ("excedido"). No bloquea el registro. */
 export interface AvisoPresupuesto {
+  categoria_id: string;
   categoria: string;
+  tipo: 'cerca' | 'excedido';
   gastado: string;
   limite: string;
+  moneda: string;
   excedido?: string;
 }
 

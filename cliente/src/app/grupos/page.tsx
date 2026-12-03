@@ -16,7 +16,7 @@ import {
 } from '../../services/socialService';
 import { listarMonedas, MonedaCatalogo } from '../../services/cambioService';
 import { obtenerCuentas, Cuenta } from '../../services/pingService';
-import { elegirCategoriaGrupo } from '../../services/socialService';
+import { elegirCategoriaGrupo, obtenerCategoriaGrupo } from '../../services/socialService';
 import { listarCategorias, type Categoria } from '../../services/categoriasService';
 import {
   EstadoSincronizacion,
@@ -204,7 +204,7 @@ export default function GruposPage() {
       setDetalleGrupo(detalle);
       const cuentaGuardada = await obtenerCuentaGrupo(id);
       setCuentaGrupoActual(cuentaGuardada);
-      setCategoriaGrupoActual(detalle.grupo.categoria_id ?? '');
+      setCategoriaGrupoActual(await obtenerCategoriaGrupo(id));
       
     } catch (err: any) {
       await manejarErrorContrato(err);

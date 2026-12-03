@@ -802,6 +802,7 @@ dependencies = [
  "rust_decimal",
  "serde",
  "serde_json",
+ "sugerencia",
  "tauri",
  "tauri-build",
  "tauri-plugin-log",

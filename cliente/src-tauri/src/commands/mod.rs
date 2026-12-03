@@ -1,4 +1,5 @@
 pub mod cambio;
+pub mod categorias;
 pub mod cuentas;
 pub mod libro;
 pub mod movimientos;

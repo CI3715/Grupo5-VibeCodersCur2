@@ -211,6 +211,12 @@ export async function responderInvitacionGrupo(grupoId: string, aceptar: boolean
   await invoke('responder_invitacion_grupo', { grupo_id: grupoId, aceptar });
 }
 
+/** Categoría local elegida para los gastos del grupo; '' es "Otros gastos". */
+export async function obtenerCategoriaGrupo(grupoId: string): Promise<string> {
+  const res = await invoke<string | null>('obtener_categoria_grupo', { grupo_id: grupoId });
+  return res ?? '';
+}
+
 export async function elegirCategoriaGrupo(grupoId: string, categoriaId: string): Promise<void> {
   await invoke('elegir_categoria_grupo', {
     grupo_id: grupoId,

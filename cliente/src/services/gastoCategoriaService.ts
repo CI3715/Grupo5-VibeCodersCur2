@@ -4,7 +4,10 @@ import type { EstadoPresupuesto } from './presupuestosService';
 export interface SubcategoriaGastoItem {
   categoria_id: string;
   categoria: string;
-  total: string;
+  /** En moneda base; null si falta una tasa (ver tasa_faltante). */
+  total: string | null;
+  moneda: string;
+  tasa_faltante?: string;
   limite?: string;
   estado?: EstadoPresupuesto;
   archivada?: boolean;
@@ -13,7 +16,10 @@ export interface SubcategoriaGastoItem {
 export interface GastoCategoriaItem {
   categoria_id: string;
   categoria: string;
-  total: string;
+  /** En moneda base; null si falta una tasa (ver tasa_faltante). */
+  total: string | null;
+  moneda: string;
+  tasa_faltante?: string;
   limite?: string;
   estado?: EstadoPresupuesto;
   archivada?: boolean;
