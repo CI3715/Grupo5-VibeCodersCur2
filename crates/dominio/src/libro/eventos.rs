@@ -201,6 +201,10 @@ pub struct GastoDeGrupoAplicado {
     pub origen_id: String,
     pub cuenta_id: String,
     pub grupo_id: String,
+    /// Categoría local elegida al aplicar la parte; si no había una,
+    /// se usa "Otros gastos".
+    #[serde(default = "categoria_otros_gastos")]
+    pub categoria_id: String,
     pub grupo_nombre: String,
     pub gasto_id: String,
     pub concepto: String,
@@ -211,6 +215,10 @@ pub struct GastoDeGrupoAplicado {
     pub con_residuo: bool,
 }
 
+fn categoria_otros_gastos() -> String {
+    "cat-otros-gastos".to_string()
+}
+
 impl GastoDeGrupoAplicado {
     pub const TIPO: &str = "GastoDeGrupoAplicado";
 }
@@ -218,6 +226,25 @@ impl GastoDeGrupoAplicado {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gasto_de_grupo_antiguo_sin_categoria_usa_otros_gastos() {
+        let json = serde_json::json!({
+            "origen_id": "cambio-1",
+            "cuenta_id": "cuenta-1",
+            "grupo_id": "grupo-1",
+            "grupo_nombre": "Viaje",
+            "gasto_id": "gasto-1",
+            "concepto": "Cena",
+            "monto": "10.00",
+            "fecha": "2026-11-20",
+            "con_residuo": false
+        });
+
+        let evento: GastoDeGrupoAplicado = serde_json::from_value(json).unwrap();
+
+        assert_eq!(evento.categoria_id, "cat-otros-gastos");
+    }
 
     #[test]
     fn se_guarda_con_esta_forma_en_json() {

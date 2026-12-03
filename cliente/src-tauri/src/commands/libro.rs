@@ -745,6 +745,7 @@ mod nucleo {
                 no_vacio(&d.origen_id)
                     && no_vacio(&d.cuenta_id)
                     && no_vacio(&d.grupo_id)
+                    && no_vacio(&d.categoria_id)
                     && no_vacio(&d.grupo_nombre)
                     && no_vacio(&d.gasto_id)
                     && no_vacio(&d.concepto)
@@ -1339,6 +1340,7 @@ mod tests {
                     origen_id: "cambio-1".into(),
                     cuenta_id: "c-1".into(),
                     grupo_id: "g-1".into(),
+                    categoria_id: "cat-otros-gastos".into(),
                     grupo_nombre: "Viaje".into(),
                     gasto_id: "gasto-1".into(),
                     concepto: "Cena".into(),

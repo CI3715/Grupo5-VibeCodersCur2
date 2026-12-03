@@ -434,6 +434,7 @@ mod tests {
                 origen_id: "evento-servidor-1".to_string(),
                 cuenta_id: "efectivo-usd".to_string(),
                 grupo_id: "grupo-1".to_string(),
+                categoria_id: "cat-otros-gastos".to_string(),
                 grupo_nombre: "Viaje a Mérida".to_string(),
                 gasto_id: "gasto-hotel".to_string(),
                 concepto: "Hotel".to_string(),

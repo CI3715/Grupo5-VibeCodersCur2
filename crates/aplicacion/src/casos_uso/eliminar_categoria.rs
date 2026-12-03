@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use crate::puertos::{
     AlmacenEventos, DatosEvento, EventoLibro, GeneradorIds, IdentificadorDispositivo, Reloj,
 };
@@ -120,30 +118,16 @@ where
             return Err(ErrorEliminarCategoria::TieneMovimientos);
         }
 
-        // Obtenemos los grupos que realmente tienen gastos
-        // aplicados al libro personal.
-        let grupos_con_gastos: HashSet<&str> = eventos
-            .iter()
-            .filter_map(|evento| match &evento.datos {
-                DatosEvento::GastoDeGrupoAplicado(datos) => Some(datos.grupo_id.as_str()),
-                _ => None,
-            })
-            .collect();
+        // La categoría utilizada por una parte de grupo queda guardada en su
+        // evento, para conservar el informe histórico aunque cambie la
+        // asignación actual del grupo.
+        let tiene_gastos_de_grupo = eventos.iter().any(|evento| match &evento.datos {
+            DatosEvento::GastoDeGrupoAplicado(datos) => datos.categoria_id == categoria_id,
+            _ => false,
+        });
 
-        // Revisamos la categoría asignada a cada grupo.
-        for grupo_id in grupos_con_gastos {
-            let asignada = self
-                .almacen
-                .categoria_de_grupo(grupo_id)
-                .map_err(ErrorEliminarCategoria::Almacen)?;
-
-            // Sin asignación explícita, se utiliza la categoría
-            // de fábrica "Otros gastos".
-            let categoria_efectiva = asignada.as_deref().unwrap_or("cat-otros-gastos");
-
-            if categoria_efectiva == categoria_id {
-                return Err(ErrorEliminarCategoria::TieneMovimientos);
-            }
+        if tiene_gastos_de_grupo {
+            return Err(ErrorEliminarCategoria::TieneMovimientos);
         }
 
         // Un presupuesto usado alguna vez impide eliminar,
@@ -348,10 +332,7 @@ mod tests {
 
     #[test]
     fn gastos_de_grupo_impiden_eliminar_su_categoria() {
-        for (categoria_id, asignada) in [
-            ("cat-transporte", Some("cat-transporte")),
-            ("cat-otros-gastos", None),
-        ] {
+        for categoria_id in ["cat-transporte", "cat-otros-gastos"] {
             let mut almacen = AlmacenEventosMemoria::nuevo();
 
             almacen
@@ -361,6 +342,7 @@ mod tests {
                         origen_id: "origen-1".to_string(),
                         cuenta_id: "cuenta-1".to_string(),
                         grupo_id: "grupo-viaje".to_string(),
+                        categoria_id: categoria_id.to_string(),
                         grupo_nombre: "Viaje".to_string(),
                         gasto_id: "gasto-1".to_string(),
                         concepto: "Cena".to_string(),
@@ -370,8 +352,6 @@ mod tests {
                     }),
                 ))
                 .unwrap();
-
-            almacen.asignar_categoria_a_grupo("grupo-viaje", asignada);
 
             let reloj = RelojFalso::nuevo("2026-12-03T10:00:00Z");
             let ids = GeneradorIdsFalso::nuevo(vec![]);

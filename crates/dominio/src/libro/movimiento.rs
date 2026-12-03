@@ -69,9 +69,8 @@ pub struct Movimiento {
 }
 
 impl Movimiento {
-    /// Reconstruye un gasto aplicado desde un evento de grupo. La categoría
-    /// se reserva porque la clasificación viene del gasto compartido, no del
-    /// catálogo personal de categorías.
+    /// Reconstruye un gasto aplicado desde un evento de grupo, conservando
+    /// la categoría local seleccionada al sincronizarlo.
     pub fn desde_gasto_de_grupo(
         evento: &GastoDeGrupoAplicado,
         cuenta: &Cuenta,
@@ -88,7 +87,7 @@ impl Movimiento {
             tipo: TipoMovimiento::Gasto,
             monto,
             fecha: Fecha::desde_texto(&evento.fecha)?,
-            categoria_id: IdCategoria::nuevo("gasto-de-grupo"),
+            categoria_id: IdCategoria::nuevo(&evento.categoria_id),
         })
     }
 

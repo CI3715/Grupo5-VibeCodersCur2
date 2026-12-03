@@ -168,8 +168,7 @@ where
         }
 
         let tasas = tasas_activas(&eventos, &catalogo)?;
-        let gastos = extraer_gastos(
-            self.almacen,
+        let gastos = extraer_gastos::<A::Error>(
             &eventos,
             mes,
             cuenta_id,
@@ -440,17 +439,15 @@ fn tasas_activas<E>(
         .collect()
 }
 
-fn extraer_gastos<A: AlmacenEventos>(
-    almacen: &A,
+fn extraer_gastos<E>(
     eventos: &[EventoLibro],
     mes: &str,
     cuenta_filtro: Option<&str>,
     cuentas: &HashMap<String, Cuenta>,
     catalogo: &[dominio::cambio::Moneda],
     categorias: &HashMap<String, CategoriaProyectada>,
-) -> Result<Vec<Gasto>, ErrorConsultarAvance<A::Error>> {
+) -> Result<Vec<Gasto>, ErrorConsultarAvance<E>> {
     let mut gastos = Vec::new();
-    let mut grupos_vistos: HashMap<String, Option<String>> = HashMap::new();
     let mut correcciones: HashMap<&str, &dominio::libro::MovimientoCorregido> = HashMap::new();
     for evento in eventos {
         if let DatosEvento::MovimientoCorregido(datos) = &evento.datos {
@@ -508,16 +505,10 @@ fn extraer_gastos<A: AlmacenEventos>(
                 })?;
                 let movimiento = Movimiento::desde_gasto_de_grupo(datos, cuenta)
                     .map_err(ErrorConsultarAvance::Movimiento)?;
-                let categoria_id = if let Some(categoria) = grupos_vistos.get(&datos.grupo_id) {
-                    categoria
-                        .clone()
-                        .unwrap_or_else(|| CATEGORIA_OTROS_GASTOS.to_string())
+                let categoria_id = if datos.categoria_id.is_empty() {
+                    CATEGORIA_OTROS_GASTOS
                 } else {
-                    let categoria = almacen
-                        .categoria_de_grupo(&datos.grupo_id)
-                        .map_err(ErrorConsultarAvance::Almacen)?;
-                    grupos_vistos.insert(datos.grupo_id.clone(), categoria.clone());
-                    categoria.unwrap_or_else(|| CATEGORIA_OTROS_GASTOS.to_string())
+                    datos.categoria_id.as_str()
                 };
                 let categoria_id = validar_categoria(&categoria_id, categorias)?;
 
@@ -784,6 +775,121 @@ mod tests {
     }
 
     #[test]
+    fn tabla_del_ejemplo_calcula_porcentajes_exceso_y_cruces_de_aviso() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        almacen.guardar(cuenta("c-1", "USD")).unwrap();
+        almacen
+            .guardar(presupuesto("cat-alimentacion", "60000", "USD"))
+            .unwrap();
+
+        let casos = [
+            (
+                "m-1",
+                "20000",
+                "2026-11-01",
+                "20000.00",
+                "33",
+                EstadoPresupuesto::EnOrden,
+                AvisoPresupuesto::Ninguno,
+                "0",
+            ),
+            (
+                "m-2",
+                "26610",
+                "2026-11-02",
+                "46610.00",
+                "78",
+                EstadoPresupuesto::EnOrden,
+                AvisoPresupuesto::Ninguno,
+                "0",
+            ),
+            (
+                "m-3",
+                "5000",
+                "2026-11-03",
+                "51610.00",
+                "86",
+                EstadoPresupuesto::CercaDelLimite,
+                AvisoPresupuesto::CercaDelLimite,
+                "0",
+            ),
+            (
+                "m-4",
+                "9000",
+                "2026-11-04",
+                "60610.00",
+                "101",
+                EstadoPresupuesto::Excedido,
+                AvisoPresupuesto::Excedido,
+                "610.00",
+            ),
+        ];
+        let mut gastado = Decimal::ZERO;
+
+        for (id, monto, fecha, gastado_esperado, porcentaje, estado, aviso, excedido) in casos {
+            almacen
+                .guardar(gasto(id, "c-1", "cat-alimentacion", monto, fecha))
+                .unwrap();
+            gastado += Decimal::from_str(monto).unwrap();
+            let avance = consultar(&almacen, None)
+                .presupuestos
+                .into_iter()
+                .find(|avance| avance.categoria_id == "cat-alimentacion")
+                .unwrap();
+            assert_eq!(avance.gastado.as_deref(), Some(gastado_esperado));
+            assert_eq!(avance.porcentaje.as_deref(), Some(porcentaje));
+            assert_eq!(avance.estado, Some(estado));
+            assert_eq!(avance.aviso, Some(aviso));
+            assert_eq!(avance.excedido.as_deref(), Some(excedido));
+        }
+    }
+
+    #[test]
+    fn el_umbral_se_compara_sin_redondear_el_gastado() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        for e in [
+            cuenta("c-1", "USD"),
+            presupuesto("cat-alimentacion", "60000", "USD"),
+            gasto(
+                "m-justo",
+                "c-1",
+                "cat-alimentacion",
+                "47999.99",
+                "2026-11-01",
+            ),
+        ] {
+            almacen.guardar(e).unwrap();
+        }
+
+        let antes = consultar(&almacen, None)
+            .presupuestos
+            .into_iter()
+            .find(|avance| avance.categoria_id == "cat-alimentacion")
+            .unwrap();
+        assert_eq!(antes.porcentaje.as_deref(), Some("80"));
+        assert_eq!(antes.estado, Some(EstadoPresupuesto::EnOrden));
+        assert_eq!(antes.aviso, Some(AvisoPresupuesto::Ninguno));
+
+        almacen
+            .guardar(gasto(
+                "m-umbral",
+                "c-1",
+                "cat-alimentacion",
+                "0.01",
+                "2026-11-02",
+            ))
+            .unwrap();
+        let en_umbral = consultar(&almacen, None)
+            .presupuestos
+            .into_iter()
+            .find(|avance| avance.categoria_id == "cat-alimentacion")
+            .unwrap();
+        assert_eq!(en_umbral.gastado.as_deref(), Some("48000.00"));
+        assert_eq!(en_umbral.estado, Some(EstadoPresupuesto::CercaDelLimite));
+        assert_eq!(en_umbral.aviso, Some(AvisoPresupuesto::CercaDelLimite));
+    }
+
+    #[test]
     fn ajustes_se_imputan_al_gasto_original_y_se_ignoran_ingresos() {
         let mut almacen = AlmacenEventosMemoria::nuevo();
         for e in [
@@ -797,7 +903,7 @@ mod tests {
                     movimiento_id: "m-1".to_string(),
                     monto_correcto: "60".to_string(),
                     diferencia: "40".to_string(),
-                    fecha: "2026-11-02".to_string(),
+                    fecha: "2026-12-02".to_string(),
                 }),
             ),
             evento(
@@ -830,6 +936,15 @@ mod tests {
                 total: "60.00".to_string(),
             }]
         );
+        let diciembre = ConsultarAvancePresupuestario::nuevo(&almacen)
+            .ejecutar("2026-12", None)
+            .unwrap();
+        assert!(
+            diciembre
+                .gastos_por_categoria
+                .iter()
+                .all(|categoria| categoria.categoria_id != "cat-alimentacion")
+        );
         assert!(
             informe
                 .gastos_por_categoria
@@ -851,6 +966,7 @@ mod tests {
                     origen_id: "origen-1".to_string(),
                     cuenta_id: "c-1".to_string(),
                     grupo_id: "grupo-viajes".to_string(),
+                    categoria_id: "cat-viajes".to_string(),
                     grupo_nombre: "Viajes".to_string(),
                     gasto_id: "g-1".to_string(),
                     concepto: "Hotel".to_string(),
@@ -863,8 +979,6 @@ mod tests {
         ] {
             almacen.guardar(e).unwrap();
         }
-        almacen.asignar_categoria_a_grupo("grupo-viajes", Some("cat-viajes"));
-
         let filtrado = consultar(&almacen, Some("c-1"));
         assert_eq!(
             filtrado
@@ -883,8 +997,28 @@ mod tests {
                 .all(|categoria| categoria.categoria_id != "cat-alimentacion")
         );
 
-        almacen.asignar_categoria_a_grupo("grupo-viajes", None);
-        let por_defecto = consultar(&almacen, Some("c-1"));
+        let mut almacen_sin_categoria = AlmacenEventosMemoria::nuevo();
+        for e in [
+            cuenta("c-1", "USD"),
+            evento(
+                "grupo-2",
+                DatosEvento::GastoDeGrupoAplicado(GastoDeGrupoAplicado {
+                    origen_id: "origen-2".to_string(),
+                    cuenta_id: "c-1".to_string(),
+                    grupo_id: "grupo-sin-categoria".to_string(),
+                    categoria_id: "cat-otros-gastos".to_string(),
+                    grupo_nombre: "Grupo sin categoría".to_string(),
+                    gasto_id: "g-2".to_string(),
+                    concepto: "Compra".to_string(),
+                    monto: "20".to_string(),
+                    fecha: "2026-11-02".to_string(),
+                    con_residuo: false,
+                }),
+            ),
+        ] {
+            almacen_sin_categoria.guardar(e).unwrap();
+        }
+        let por_defecto = consultar(&almacen_sin_categoria, Some("c-1"));
         assert!(
             por_defecto
                 .gastos_por_categoria
@@ -944,6 +1078,53 @@ mod tests {
         assert_eq!(alimentos.tasas_faltantes[0].movimiento_id, "m-sin-tasa");
         assert_eq!(alimentos.tasas_faltantes[0].origen, "VES");
         assert_eq!(alimentos.tasas_faltantes[0].destino, "USD");
+    }
+
+    #[test]
+    fn una_tasa_del_20_de_noviembre_no_revalora_la_pizza_del_10() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        for e in [
+            cuenta("c-usd", "USD"),
+            gasto("pizza", "c-usd", "cat-alimentacion", "30", "2026-11-10"),
+            evento(
+                "base-ves",
+                DatosEvento::MonedaBaseCambiada(MonedaBaseCambiada {
+                    codigo: "VES".to_string(),
+                }),
+            ),
+            evento(
+                "tasa-01",
+                DatosEvento::TasaRegistrada(TasaRegistrada {
+                    tasa_id: "t-01".to_string(),
+                    origen: "USD".to_string(),
+                    destino: "VES".to_string(),
+                    valor: "887".to_string(),
+                    fecha: "2026-11-01".to_string(),
+                    fuente: "test".to_string(),
+                }),
+            ),
+            evento(
+                "tasa-20",
+                DatosEvento::TasaRegistrada(TasaRegistrada {
+                    tasa_id: "t-20".to_string(),
+                    origen: "USD".to_string(),
+                    destino: "VES".to_string(),
+                    valor: "900".to_string(),
+                    fecha: "2026-11-20".to_string(),
+                    fuente: "test".to_string(),
+                }),
+            ),
+        ] {
+            almacen.guardar(e).unwrap();
+        }
+
+        let informe = consultar(&almacen, None);
+        let alimentos = informe
+            .gastos_por_categoria
+            .iter()
+            .find(|categoria| categoria.categoria_id == "cat-alimentacion")
+            .unwrap();
+        assert_eq!(alimentos.total_en_moneda_base.as_deref(), Some("26610.00"));
     }
 
     #[test]
