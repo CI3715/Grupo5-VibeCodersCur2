@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::diccionario;
 use crate::normalizar::{normalizar, palabras_de};
 use crate::tipos::{CategoriaActiva, GastoHistorial, Sugerencia};
 
@@ -76,15 +77,26 @@ impl IndiceSugerencias {
         }
 
         // Paso 2: suma de palabras compartidas por categoria
+        let palabras = palabras_de(&normalizado);
         let mut puntajes: HashMap<&str, Uso> = HashMap::new();
-        for palabra in palabras_de(&normalizado) {
-            for (id, uso) in self.por_palabra.get(&palabra).into_iter().flatten() {
+        for palabra in &palabras {
+            for (id, uso) in self.por_palabra.get(palabra).into_iter().flatten() {
                 let puntaje = puntajes.entry(id.as_str()).or_default();
                 puntaje.veces += uso.veces;
                 puntaje.ultimo = puntaje.ultimo.max(uso.ultimo);
             }
         }
-        self.elegir(puntajes.into_iter(), &activas)
+        if let Some(sugerencia) = self.elegir(puntajes.into_iter(), &activas) {
+            return Some(sugerencia);
+        }
+
+        // Paso 3: diccionario de fabrica
+        let (categoria, palabra) = diccionario::buscar(&palabras, &activas)?;
+        Some(Sugerencia {
+            categoria_id: categoria.id.clone(),
+            ruta: ruta(categoria, &activas),
+            motivo: format!("por la palabra '{palabra}'"),
+        })
     }
 
     // Gana la activa con mas coincidencias; empate: la coincidencia mas reciente
@@ -158,6 +170,7 @@ mod tests {
             categoria("cat-transporte", "Transporte", None),
             categoria("sub-gasolina", "Gasolina", Some("cat-transporte")),
             categoria("cat-hogar", "Hogar", None),
+            categoria("cat-salud", "Salud", None),
         ]
     }
 
@@ -340,9 +353,9 @@ mod tests {
 
     #[test]
     fn nunca_sugiere_una_archivada() {
-        let indice = IndiceSugerencias::construir([gasto("Mercado", "cat-hogar")]);
+        let indice = IndiceSugerencias::construir([gasto("Bombillos", "cat-hogar")]);
 
-        assert_eq!(indice.sugerir("mercado", &sin(&["cat-hogar"])), None);
+        assert_eq!(indice.sugerir("bombillos", &sin(&["cat-hogar"])), None);
     }
 
     #[test]
@@ -355,7 +368,7 @@ mod tests {
         assert_eq!(sugerida(&indice, "regalo para ana"), None);
         assert_eq!(sugerida(&indice, "merc"), None);
         assert_eq!(sugerida(&indice, "  ¡!  "), None);
-        assert_eq!(sugerida(&IndiceSugerencias::construir([]), "mercado"), None);
+        assert_eq!(sugerida(&IndiceSugerencias::construir([]), "regalo"), None);
     }
 
     #[test]
@@ -363,7 +376,46 @@ mod tests {
         let indice = IndiceSugerencias::construir([gasto("Pizza con amigos", "sub-restaurantes")]);
 
         assert_eq!(sugerida(&indice, "con"), None);
-        assert_eq!(sugerida(&indice, "cine con amigas"), None);
+        assert_eq!(sugerida(&indice, "bicicleta con amigas"), None);
+    }
+
+    #[test]
+    fn sin_historial_decide_el_diccionario() {
+        let indice = IndiceSugerencias::construir([]);
+
+        assert_eq!(
+            indice.sugerir("Farmacia", &categorias()),
+            Some(Sugerencia {
+                categoria_id: "cat-salud".to_string(),
+                ruta: "Salud".to_string(),
+                motivo: "por la palabra 'farmacia'".to_string(),
+            })
+        );
+        assert_eq!(
+            indice.sugerir("mercado", &categorias()).unwrap().ruta,
+            "Alimentación > Mercado"
+        );
+    }
+
+    #[test]
+    fn el_historial_le_gana_al_diccionario() {
+        let indice = IndiceSugerencias::construir([
+            gasto("Farmacia", "cat-hogar"),
+            gasto("Gasolina de la planta", "cat-hogar"),
+        ]);
+
+        assert_eq!(sugerida(&indice, "farmacia").as_deref(), Some("cat-hogar"));
+        assert_eq!(sugerida(&indice, "gasolina").as_deref(), Some("cat-hogar"));
+    }
+
+    #[test]
+    fn si_el_historial_solo_tiene_archivadas_decide_el_diccionario() {
+        let indice = IndiceSugerencias::construir([gasto("Farmacia", "cat-hogar")]);
+
+        let sugerencia = indice.sugerir("farmacia", &sin(&["cat-hogar"])).unwrap();
+
+        assert_eq!(sugerencia.categoria_id, "cat-salud");
+        assert_eq!(sugerencia.motivo, "por la palabra 'farmacia'");
     }
 
     #[test]

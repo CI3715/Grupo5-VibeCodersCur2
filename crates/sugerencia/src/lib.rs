@@ -21,6 +21,7 @@
 //! assert_eq!(indice.sugerir("panaderia", &categorias).unwrap().ruta, "Alimentación");
 //! ```
 
+mod diccionario;
 mod indice;
 mod normalizar;
 mod tipos;

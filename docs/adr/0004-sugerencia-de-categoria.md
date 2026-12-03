@@ -91,6 +91,7 @@ La lista solo tiene palabras gramaticales. Palabras frecuentes de compras como `
 - Si hay dos hermanas activas con ese nombre (duplicadas tras sincronizar), se elige la de menor id, para que el resultado sea determinista.
 - Si el texto tiene varias palabras clave, gana la primera que, leyendo el texto de izquierda a derecha, lleve a una categoría activa.
 - El diccionario nunca apunta a "Otros gastos" ni a categorías de ingreso.
+- La lista completa está en `crates/sugerencia/src/diccionario.rs`. Sus pruebas comprueban que cada palabra ya está normalizada, es significativa y aparece una sola vez.
 
 Con esto, en una instalación nueva, `"mercado"` ya sugiere `Alimentación > Mercado` en cuanto el usuario crea esa subcategoría, sin ningún gasto previo.
 
@@ -129,4 +130,4 @@ Construirlo es una sola pasada por el historial. Cada consulta depende de la can
 - El historial del usuario siempre le gana al diccionario: si corrige una sugerencia, la próxima vez el paso 1 o el 2 eligen su categoría antes de llegar al diccionario.
 - El crate confía en su entrada: si recibe una categoría archivada como activa o un gasto que no debía estar en el historial, lo usa. Los filtros se prueban donde se arma la entrada.
 - El índice vive en memoria y se reconstruye al abrir la aplicación. Su tamaño crece con las notas del historial.
-- Los ids de las categorías de fábrica no pueden cambiar, porque el diccionario depende de ellos. Cambiar el diccionario requiere una versión nueva de la aplicación.
+- Los ids de las categorías de fábrica no pueden cambiar, porque el diccionario depende de ellos. Una prueba del crate busca esos ids en el código de `aplicacion` y falla si alguno desaparece. Cambiar el diccionario requiere una versión nueva de la aplicación.
