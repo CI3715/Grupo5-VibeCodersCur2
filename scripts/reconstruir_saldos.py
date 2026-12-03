@@ -20,6 +20,11 @@ SIN_EFECTO_EN_SALDOS = {
     "TasaRegistrada",
     "TasaEliminada",
     "MonedaBaseCambiada",
+    "CategoriaRenombrada",
+    "CategoriaArchivada",
+    "CategoriaEliminada",
+    "PresupuestoDefinido",
+    "PresupuestoQuitado",
 }
 
 

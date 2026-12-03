@@ -37,6 +37,23 @@ class ReconstruirSaldos(unittest.TestCase):
             azar.shuffle(eventos)
             self.assertEqual(reconstruir(con_lineas(encabezado, eventos)), SALDOS_DEL_EJEMPLO)
 
+    def test_los_eventos_de_la_entrega_9_no_cambian_los_saldos(self):
+        encabezado, *eventos = lineas_del_ejemplo()
+        datos = {
+            "CategoriaCreada": '{"categoria_id":"sub-mercado","nombre":"Mercado","tipo":"gasto","padre_id":"cat-alimentacion"}',
+            "CategoriaRenombrada": '{"categoria_id":"sub-mercado","nombre":"Supermercado"}',
+            "CategoriaArchivada": '{"categoria_id":"sub-mercado"}',
+            "CategoriaEliminada": '{"categoria_id":"sub-mercado"}',
+            "PresupuestoDefinido": '{"categoria_id":"cat-alimentacion","limite":"60000.00","moneda":"VES","umbral":"0.8","desde_mes":"2026-11"}',
+            "PresupuestoQuitado": '{"categoria_id":"cat-alimentacion","desde_mes":"2026-12"}',
+        }
+        for i, (tipo, d) in enumerate(datos.items()):
+            eventos.append(
+                f'{{"id":"e9-{i}","tipo":"{tipo}","registrado_en":"2026-11-30T10:0{i}:00+00:00","dispositivo":"laptop","datos":{d}}}'
+            )
+        encabezado = encabezado.replace('"eventos":17', f'"eventos":{len(eventos)}')
+        self.assertEqual(reconstruir(con_lineas(encabezado, eventos)), SALDOS_DEL_EJEMPLO)
+
     def test_desde_la_linea_de_comandos(self):
         salida = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), str(EJEMPLO)],
