@@ -30,6 +30,7 @@ pub fn run() {
         commands::movimientos::registrar_movimiento,
         commands::movimientos::corregir_movimiento,
         commands::movimientos::detalle_cuenta,
+        commands::presupuestos::consultar_avance_presupuestario,
         commands::cambio::crear_moneda,
         commands::cambio::registrar_tasa,
         commands::cambio::eliminar_tasa,

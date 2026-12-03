@@ -1261,6 +1261,7 @@ mod tests {
                     categoria_id: "cat-1".into(),
                     nombre: "Comida".into(),
                     tipo: TipoMovimiento::Gasto,
+                    padre_id: None,
                 }),
             },
             EventoLibro {

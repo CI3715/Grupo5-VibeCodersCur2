@@ -421,32 +421,18 @@ pub fn valorar_monto_en_moneda_base(
         return Ok(monto.cantidad());
     }
 
-    let directas: Vec<Tasa> = tasas
-        .iter()
-        .filter(|tasa| {
-            tasa.origen().codigo() == moneda_origen.codigo()
-                && tasa.destino().codigo() == moneda_base.codigo()
-        })
-        .cloned()
-        .collect();
-
-    if let Some(tasa) = seleccionar_tasa_vigente(&directas, fecha) {
+    if let Some(tasa) =
+        tasa_vigente_para_par(tasas, moneda_origen.codigo(), moneda_base.codigo(), fecha)
+    {
         return monto
             .cantidad()
             .checked_mul(tasa.valor())
             .ok_or(ErrorConversion::Monto(ErrorMonto::Desbordamiento));
     }
 
-    let inversas: Vec<Tasa> = tasas
-        .iter()
-        .filter(|tasa| {
-            tasa.origen().codigo() == moneda_base.codigo()
-                && tasa.destino().codigo() == moneda_origen.codigo()
-        })
-        .cloned()
-        .collect();
-
-    if let Some(tasa) = seleccionar_tasa_vigente(&inversas, fecha) {
+    if let Some(tasa) =
+        tasa_vigente_para_par(tasas, moneda_base.codigo(), moneda_origen.codigo(), fecha)
+    {
         return monto
             .cantidad()
             .checked_div(tasa.valor())
@@ -457,6 +443,25 @@ pub fn valorar_monto_en_moneda_base(
         origen: moneda_origen.codigo().to_string(),
         destino: moneda_base.codigo().to_string(),
     })
+}
+
+fn tasa_vigente_para_par<'a>(
+    tasas: &'a [Tasa],
+    origen: &str,
+    destino: &str,
+    fecha: Fecha,
+) -> Option<&'a Tasa> {
+    let mut seleccionada: Option<&Tasa> = None;
+    for tasa in tasas.iter().filter(|tasa| {
+        tasa.origen().codigo() == origen
+            && tasa.destino().codigo() == destino
+            && tasa.fecha() <= fecha
+    }) {
+        if seleccionada.is_none_or(|actual| tasa.fecha() >= actual.fecha()) {
+            seleccionada = Some(tasa);
+        }
+    }
+    seleccionada
 }
 
 /// Consolida varios subtotales en una moneda base.
