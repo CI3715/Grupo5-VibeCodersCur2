@@ -23,7 +23,8 @@ pub use eventos::{
 pub use fecha::Fecha;
 pub use movimiento::{IdMovimiento, Movimiento};
 pub use presupuesto::{
-    ErrorEstadoPresupuesto, EstadoPresupuesto, estado_presupuesto, monto_excedido_presupuesto,
+    AvisoPresupuesto, ErrorEstadoPresupuesto, EstadoPresupuesto, aviso_por_cruce_presupuestario,
+    estado_presupuesto, monto_excedido_presupuesto,
 };
 pub use saldo::{ComposicionSaldo, calcular_saldo};
 pub use tipo_cuenta::TipoCuenta;

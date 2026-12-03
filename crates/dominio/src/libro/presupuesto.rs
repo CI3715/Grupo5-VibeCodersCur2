@@ -8,6 +8,13 @@ pub enum EstadoPresupuesto {
     Excedido,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AvisoPresupuesto {
+    Ninguno,
+    CercaDelLimite,
+    Excedido,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ErrorEstadoPresupuesto {
     #[error("El gasto acumulado no puede ser negativo.")]
@@ -73,6 +80,22 @@ pub fn monto_excedido_presupuesto(
         .ok_or(ErrorEstadoPresupuesto::Desbordamiento)
 }
 
+pub fn aviso_por_cruce_presupuestario(
+    estado_anterior: EstadoPresupuesto,
+    estado_posterior: EstadoPresupuesto,
+) -> AvisoPresupuesto {
+    match (estado_anterior, estado_posterior) {
+        (EstadoPresupuesto::EnOrden, EstadoPresupuesto::CercaDelLimite) => {
+            AvisoPresupuesto::CercaDelLimite
+        }
+        (
+            EstadoPresupuesto::EnOrden | EstadoPresupuesto::CercaDelLimite,
+            EstadoPresupuesto::Excedido,
+        ) => AvisoPresupuesto::Excedido,
+        _ => AvisoPresupuesto::Ninguno,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,6 +159,36 @@ mod tests {
         assert_eq!(
             monto_excedido_presupuesto(dec!(59999.99), dec!(60000)).unwrap(),
             Decimal::ZERO
+        );
+    }
+
+    #[test]
+    fn avisa_solo_al_cruzar_un_estado_y_prioriza_el_mas_grave() {
+        use EstadoPresupuesto::{CercaDelLimite, EnOrden, Excedido};
+
+        assert_eq!(
+            aviso_por_cruce_presupuestario(EnOrden, CercaDelLimite),
+            AvisoPresupuesto::CercaDelLimite
+        );
+        assert_eq!(
+            aviso_por_cruce_presupuestario(CercaDelLimite, Excedido),
+            AvisoPresupuesto::Excedido
+        );
+        assert_eq!(
+            aviso_por_cruce_presupuestario(EnOrden, Excedido),
+            AvisoPresupuesto::Excedido
+        );
+        assert_eq!(
+            aviso_por_cruce_presupuestario(CercaDelLimite, CercaDelLimite),
+            AvisoPresupuesto::Ninguno
+        );
+        assert_eq!(
+            aviso_por_cruce_presupuestario(Excedido, Excedido),
+            AvisoPresupuesto::Ninguno
+        );
+        assert_eq!(
+            aviso_por_cruce_presupuestario(CercaDelLimite, EnOrden),
+            AvisoPresupuesto::Ninguno
         );
     }
 }
