@@ -23,8 +23,20 @@ pub enum ErrorEstadoPresupuesto {
     LimiteNoPositivo,
     #[error("El umbral debe estar entre 1% y 99%.")]
     UmbralFueraDeRango,
-    #[error("No se pudo comparar el avance del presupuesto por desbordamiento.")]
+    #[error("No se pudo calcular el avance del presupuesto por desbordamiento.")]
     Desbordamiento,
+}
+
+pub fn porcentaje_presupuesto(
+    gastado: Decimal,
+    limite: Decimal,
+) -> Result<Decimal, ErrorEstadoPresupuesto> {
+    validar_gastado_y_limite(gastado, limite)?;
+    gastado
+        .checked_div(limite)
+        .and_then(|proporcion| proporcion.checked_mul(Decimal::ONE_HUNDRED))
+        .map(|porcentaje| porcentaje.round_dp(0))
+        .ok_or(ErrorEstadoPresupuesto::Desbordamiento)
 }
 
 pub fn estado_presupuesto(
@@ -32,12 +44,7 @@ pub fn estado_presupuesto(
     limite: Decimal,
     umbral_porcentaje: Decimal,
 ) -> Result<EstadoPresupuesto, ErrorEstadoPresupuesto> {
-    if gastado < Decimal::ZERO {
-        return Err(ErrorEstadoPresupuesto::GastoNegativo);
-    }
-    if limite <= Decimal::ZERO {
-        return Err(ErrorEstadoPresupuesto::LimiteNoPositivo);
-    }
+    validar_gastado_y_limite(gastado, limite)?;
     if umbral_porcentaje < Decimal::ONE || umbral_porcentaje > Decimal::from(99) {
         return Err(ErrorEstadoPresupuesto::UmbralFueraDeRango);
     }
@@ -60,16 +67,24 @@ pub fn estado_presupuesto(
     }
 }
 
-pub fn monto_excedido_presupuesto(
+fn validar_gastado_y_limite(
     gastado: Decimal,
     limite: Decimal,
-) -> Result<Decimal, ErrorEstadoPresupuesto> {
+) -> Result<(), ErrorEstadoPresupuesto> {
     if gastado < Decimal::ZERO {
         return Err(ErrorEstadoPresupuesto::GastoNegativo);
     }
     if limite <= Decimal::ZERO {
         return Err(ErrorEstadoPresupuesto::LimiteNoPositivo);
     }
+    Ok(())
+}
+
+pub fn monto_excedido_presupuesto(
+    gastado: Decimal,
+    limite: Decimal,
+) -> Result<Decimal, ErrorEstadoPresupuesto> {
+    validar_gastado_y_limite(gastado, limite)?;
 
     if gastado <= limite {
         return Ok(Decimal::ZERO);
@@ -116,6 +131,33 @@ mod tests {
                 esperado
             );
         }
+    }
+
+    #[test]
+    fn redondea_el_porcentaje_solo_para_mostrar() {
+        let casos = [
+            (dec!(20000), dec!(33)),
+            (dec!(46610), dec!(78)),
+            (dec!(51610), dec!(86)),
+            (dec!(60610), dec!(101)),
+        ];
+
+        for (gastado, esperado) in casos {
+            assert_eq!(
+                porcentaje_presupuesto(gastado, dec!(60000)).unwrap(),
+                esperado
+            );
+        }
+
+        let justo_debajo = dec!(47999.99);
+        assert_eq!(
+            porcentaje_presupuesto(justo_debajo, dec!(60000)).unwrap(),
+            dec!(80)
+        );
+        assert_eq!(
+            estado_presupuesto(justo_debajo, dec!(60000), dec!(80)).unwrap(),
+            EstadoPresupuesto::EnOrden
+        );
     }
 
     #[test]
