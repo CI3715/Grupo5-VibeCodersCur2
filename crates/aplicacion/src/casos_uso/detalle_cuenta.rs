@@ -5,8 +5,9 @@ use dominio::libro::{
     Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Movimiento, TipoMovimiento, calcular_saldo,
 };
 
-use super::categorias::{categorias_disponibles, codigo_tipo};
+use super::categorias::codigo_tipo;
 use super::monedas::monedas_disponibles;
+use super::proyeccion_categorias::proyectar_categorias;
 
 /// Movimiento preparado para mostrarse en el detalle de una cuenta.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,8 +135,9 @@ where
         let composicion =
             calcular_saldo(&cuenta, &movimientos, &ajustes).map_err(ErrorDetalleCuenta::Monto)?;
 
-        // Categorías disponibles para mostrar sus nombres.
-        let categorias = categorias_disponibles(&eventos);
+        // Reconstruimos los nombres actuales, incluyendo categorías
+        // renombradas, archivadas y eliminadas con historial.
+        let categorias = proyectar_categorias(&eventos);
 
         // Guardamos también el momento del evento para ordenar correctamente
         // dos movimientos que tengan la misma fecha.
@@ -149,8 +151,8 @@ where
 
                     let categoria = categorias
                         .iter()
-                        .find(|categoria| categoria.id() == movimiento.categoria_id())
-                        .map(|categoria| categoria.nombre().to_string())
+                        .find(|categoria| categoria.id == movimiento.categoria_id().valor())
+                        .map(|categoria| categoria.nombre.clone())
                         .unwrap_or_else(|| movimiento.categoria_id().valor().to_string());
 
                     let corregido = ajustes
@@ -186,9 +188,9 @@ where
                         .and_then(|movimiento| {
                             categorias
                                 .iter()
-                                .find(|categoria| categoria.id() == movimiento.categoria_id())
+                                .find(|categoria| categoria.id == movimiento.categoria_id().valor())
                         })
-                        .map(|categoria| categoria.nombre().to_string())
+                        .map(|categoria| categoria.nombre.clone())
                         .unwrap_or_else(|| "Ajuste".to_string());
 
                     detalle.push((
@@ -290,8 +292,8 @@ mod tests {
     use crate::puertos::{AlmacenEventos, DatosEvento, EventoLibro};
 
     use dominio::libro::{
-        CuentaCreada, GastoDeGrupoAplicado, MovimientoCorregido, MovimientoRegistrado, TipoCuenta,
-        TipoMovimiento,
+        CategoriaArchivada, CategoriaRenombrada, CuentaCreada, GastoDeGrupoAplicado,
+        MovimientoCorregido, MovimientoRegistrado, TipoCuenta, TipoMovimiento,
     };
 
     fn guardar_evento(
@@ -449,5 +451,63 @@ mod tests {
         let hotel = &detalle.movimientos[0];
         assert!(hotel.es_gasto_grupo);
         assert_eq!(hotel.categoria, "Viaje a Mérida · Hotel");
+    }
+
+    #[test]
+    fn historial_muestra_nombre_actual_de_categoria_archivada() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+
+        guardar_evento(
+            &mut almacen,
+            "e-cuenta",
+            "2026-12-01T08:00:00Z",
+            DatosEvento::CuentaCreada(CuentaCreada {
+                cuenta_id: "cuenta-1".to_string(),
+                nombre: "Billetera".to_string(),
+                tipo: TipoCuenta::Billetera,
+                moneda: "USD".to_string(),
+                saldo_inicial: "100.00".to_string(),
+            }),
+        );
+
+        guardar_evento(
+            &mut almacen,
+            "e-movimiento",
+            "2026-12-01T09:00:00Z",
+            DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+                movimiento_id: "mov-1".to_string(),
+                cuenta_id: "cuenta-1".to_string(),
+                tipo: TipoMovimiento::Gasto,
+                monto: "20.00".to_string(),
+                fecha: "2026-12-01".to_string(),
+                categoria_id: "cat-alimentacion".to_string(),
+                nota: None,
+            }),
+        );
+
+        guardar_evento(
+            &mut almacen,
+            "e-renombrar",
+            "2026-12-02T10:00:00Z",
+            DatosEvento::CategoriaRenombrada(CategoriaRenombrada {
+                categoria_id: "cat-alimentacion".to_string(),
+                nombre: "Comida".to_string(),
+            }),
+        );
+
+        guardar_evento(
+            &mut almacen,
+            "e-archivar",
+            "2026-12-03T10:00:00Z",
+            DatosEvento::CategoriaArchivada(CategoriaArchivada {
+                categoria_id: "cat-alimentacion".to_string(),
+            }),
+        );
+
+        let resultado = DetalleCuenta::nuevo(&almacen).ejecutar("cuenta-1").unwrap();
+
+        assert_eq!(resultado.movimientos.len(), 1);
+        assert_eq!(resultado.movimientos[0].categoria, "Comida");
+        assert_eq!(resultado.saldo_actual, "80.00");
     }
 }

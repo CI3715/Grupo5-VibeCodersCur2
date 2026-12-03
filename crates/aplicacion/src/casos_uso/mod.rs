@@ -7,7 +7,9 @@ mod corregir_movimiento;
 mod crear_categoria;
 mod crear_cuenta;
 mod crear_moneda;
+mod definir_presupuesto;
 mod detalle_cuenta;
+mod eliminar_categoria;
 mod eliminar_tasa;
 mod listar_categorias;
 mod listar_cuentas;
@@ -16,6 +18,8 @@ mod listar_tasas;
 mod monedas;
 mod obtener_moneda_base;
 mod proyeccion_categorias;
+mod proyeccion_presupuestos;
+mod quitar_presupuesto;
 mod registrar_movimiento;
 mod registrar_tasa;
 mod renombrar_categoria;
@@ -84,3 +88,13 @@ pub use sincronizar_libro::{
 pub use archivar_categoria::{ArchivarCategoria, ErrorArchivarCategoria};
 
 pub use renombrar_categoria::{ErrorRenombrarCategoria, RenombrarCategoria};
+
+pub use proyeccion_presupuestos::{PresupuestoVigente, proyectar_presupuestos};
+
+pub use definir_presupuesto::{
+    DefinirPresupuesto, ErrorDefinirPresupuesto, SolicitudDefinirPresupuesto,
+};
+
+pub use quitar_presupuesto::{ErrorQuitarPresupuesto, QuitarPresupuesto};
+
+pub use eliminar_categoria::{EliminarCategoria, ErrorEliminarCategoria};

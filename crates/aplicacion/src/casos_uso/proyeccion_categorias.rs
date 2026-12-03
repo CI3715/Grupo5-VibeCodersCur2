@@ -102,18 +102,42 @@ pub fn proyectar_categorias(eventos: &[EventoLibro]) -> Vec<CategoriaProyectada>
         }
     }
 
-    // Detectamos categorías eliminadas que todavía tienen movimientos.
-    // Esos movimientos deben conservar su referencia histórica.
-    let usadas: HashSet<&str> = eventos
-        .iter()
-        .filter_map(|evento| match &evento.datos {
-            DatosEvento::MovimientoRegistrado(datos) => Some(datos.categoria_id.as_str()),
-            _ => None,
-        })
-        .collect();
+    // Identificamos las categorías que tienen referencias históricas.
+    // No importa si el movimiento o presupuesto llegó después
+    // de la eliminación por una sincronización.
+    let mut referenciadas: HashSet<String> = HashSet::new();
 
+    for evento in eventos {
+        match &evento.datos {
+            DatosEvento::MovimientoRegistrado(datos) => {
+                referenciadas.insert(datos.categoria_id.clone());
+            }
+
+            DatosEvento::PresupuestoDefinido(datos) => {
+                referenciadas.insert(datos.categoria_id.clone());
+            }
+
+            DatosEvento::PresupuestoQuitado(datos) => {
+                referenciadas.insert(datos.categoria_id.clone());
+            }
+
+            _ => {}
+        }
+    }
+
+    // Una subcategoría también conserva una referencia a su padre.
+    for categoria in categorias.values() {
+        if let Some(padre_id) = &categoria.padre_id {
+            if !categoria.eliminada || referenciadas.contains(&categoria.id) {
+                referenciadas.insert(padre_id.clone());
+            }
+        }
+    }
+
+    // Si se eliminó una categoría que todavía tiene referencias,
+    // la conservamos como archivada para proteger el historial.
     for categoria in categorias.values_mut() {
-        if categoria.eliminada && usadas.contains(categoria.id.as_str()) {
+        if categoria.eliminada && referenciadas.contains(&categoria.id) {
             categoria.archivada = true;
         }
     }

@@ -220,6 +220,10 @@ impl AlmacenEventos for AlmacenEventosSqlite {
 
         AlmacenEventosSqlite::importar(self, &filas)
     }
+
+    fn categoria_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error> {
+        AlmacenEventosSqlite::categoria_de_grupo(self, grupo_id)
+    }
 }
 
 #[cfg(test)]

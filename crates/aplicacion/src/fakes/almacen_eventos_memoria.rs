@@ -20,12 +20,25 @@ pub struct AlmacenEventosMemoria {
     eventos_enviados: HashSet<String>,
     destino_libro: Option<DestinoLibro>,
     ultima_sincronizacion_libro: Option<String>,
+    categorias_por_grupo: HashMap<String, String>,
 }
 
 /// Crea un almacén de eventos vacío.
 impl AlmacenEventosMemoria {
     pub fn nuevo() -> Self {
         Self::default()
+    }
+
+    pub fn asignar_categoria_a_grupo(&mut self, grupo_id: &str, categoria_id: Option<&str>) {
+        match categoria_id {
+            Some(id) => {
+                self.categorias_por_grupo
+                    .insert(grupo_id.to_string(), id.to_string());
+            }
+            None => {
+                self.categorias_por_grupo.remove(grupo_id);
+            }
+        }
     }
 }
 
@@ -138,6 +151,10 @@ impl AlmacenEventos for AlmacenEventosMemoria {
 
     fn cuenta_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error> {
         Ok(self.cuentas_por_grupo.get(grupo_id).cloned())
+    }
+
+    fn categoria_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error> {
+        Ok(self.categorias_por_grupo.get(grupo_id).cloned())
     }
 }
 

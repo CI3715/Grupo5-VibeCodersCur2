@@ -216,4 +216,8 @@ pub trait AlmacenEventos {
 
     /// Cuenta personal elegida para el grupo, si existe.
     fn cuenta_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error>;
+
+    /// Categoría local asignada a un grupo, si existe.
+    /// None significa que se usa "Otros gastos" por defecto.
+    fn categoria_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error>;
 }
