@@ -9,15 +9,19 @@ use crate::tipos::{CategoriaActiva, GastoHistorial, Sugerencia};
 pub struct IndiceSugerencias {
     /// Nota original de cada gasto, por posicion en el historial.
     notas: Vec<String>,
-    /// Texto normalizado -> categoria -> uso.
-    exactos: HashMap<String, HashMap<String, Uso>>,
-    /// Palabra significativa -> categoria -> uso.
-    por_palabra: HashMap<String, HashMap<String, Uso>>,
+    /// Ids de categoria del historial; `Uso::categoria` es su posicion aqui.
+    categorias: Vec<String>,
+    numeros: HashMap<String, usize>,
+    /// Texto normalizado -> uso de cada categoria.
+    exactos: HashMap<String, Vec<Uso>>,
+    /// Palabra significativa -> uso de cada categoria.
+    por_palabra: HashMap<String, Vec<Uso>>,
 }
 
-/// Cuantos gastos coinciden y la posicion del mas reciente.
-#[derive(Debug, Clone, Copy, Default)]
+/// Cuantos gastos de la categoria coinciden y la posicion del mas reciente.
+#[derive(Debug, Clone, Copy)]
 struct Uso {
+    categoria: usize,
     veces: usize,
     ultimo: usize,
 }
@@ -27,6 +31,8 @@ impl IndiceSugerencias {
     pub fn construir(historial: impl IntoIterator<Item = GastoHistorial>) -> IndiceSugerencias {
         let mut indice = IndiceSugerencias {
             notas: Vec::new(),
+            categorias: Vec::new(),
+            numeros: HashMap::new(),
             exactos: HashMap::new(),
             por_palabra: HashMap::new(),
         };
@@ -38,20 +44,20 @@ impl IndiceSugerencias {
 
     /// Agrega un gasto como el mas reciente.
     pub fn agregar(&mut self, gasto: GastoHistorial) {
-        let normalizado = normalizar(&gasto.nota);
+        let categoria = self.numero(gasto.categoria_id);
         let posicion = self.notas.len();
+        let normalizado = normalizar(&gasto.nota);
+
         for palabra in palabras_de(&normalizado) {
-            contar(
-                &mut self.por_palabra,
-                palabra,
-                &gasto.categoria_id,
-                posicion,
-            );
+            let usos = match self.por_palabra.get_mut(palabra) {
+                Some(usos) => usos,
+                None => self.por_palabra.entry(palabra.to_string()).or_default(),
+            };
+            contar(usos, categoria, posicion);
         }
         contar(
-            &mut self.exactos,
-            normalizado,
-            &gasto.categoria_id,
+            self.exactos.entry(normalizado).or_default(),
+            categoria,
             posicion,
         );
         self.notas.push(gasto.nota.trim().to_string());
@@ -69,24 +75,27 @@ impl IndiceSugerencias {
             .collect();
 
         // Paso 1: coincidencia exacta
-        if let Some(usos) = self.exactos.get(&normalizado) {
-            let candidatas = usos.iter().map(|(id, uso)| (id.as_str(), *uso));
-            if let Some(sugerencia) = self.elegir(candidatas, &activas) {
-                return Some(sugerencia);
-            }
+        if let Some(usos) = self.exactos.get(&normalizado)
+            && let Some(sugerencia) = self.elegir(usos.iter().copied(), &activas)
+        {
+            return Some(sugerencia);
         }
 
         // Paso 2: suma de palabras compartidas por categoria
         let palabras = palabras_de(&normalizado);
-        let mut puntajes: HashMap<&str, Uso> = HashMap::new();
+        let mut puntajes: HashMap<usize, Uso> = HashMap::new();
         for palabra in &palabras {
-            for (id, uso) in self.por_palabra.get(palabra).into_iter().flatten() {
-                let puntaje = puntajes.entry(id.as_str()).or_default();
+            for uso in self.por_palabra.get(*palabra).into_iter().flatten() {
+                let puntaje = puntajes.entry(uso.categoria).or_insert(Uso {
+                    categoria: uso.categoria,
+                    veces: 0,
+                    ultimo: 0,
+                });
                 puntaje.veces += uso.veces;
                 puntaje.ultimo = puntaje.ultimo.max(uso.ultimo);
             }
         }
-        if let Some(sugerencia) = self.elegir(puntajes.into_iter(), &activas) {
+        if let Some(sugerencia) = self.elegir(puntajes.into_values(), &activas) {
             return Some(sugerencia);
         }
 
@@ -99,14 +108,27 @@ impl IndiceSugerencias {
         })
     }
 
+    fn numero(&mut self, categoria_id: String) -> usize {
+        if let Some(numero) = self.numeros.get(&categoria_id) {
+            return *numero;
+        }
+        let numero = self.categorias.len();
+        self.categorias.push(categoria_id.clone());
+        self.numeros.insert(categoria_id, numero);
+        numero
+    }
+
     // Gana la activa con mas coincidencias; empate: la coincidencia mas reciente
-    fn elegir<'a>(
+    fn elegir(
         &self,
-        candidatas: impl Iterator<Item = (&'a str, Uso)>,
+        candidatas: impl Iterator<Item = Uso>,
         activas: &HashMap<&str, &CategoriaActiva>,
     ) -> Option<Sugerencia> {
         let (categoria, uso) = candidatas
-            .filter_map(|(id, uso)| activas.get(id).map(|categoria| (*categoria, uso)))
+            .filter_map(|uso| {
+                let id = self.categorias[uso.categoria].as_str();
+                activas.get(id).map(|categoria| (*categoria, uso))
+            })
             .max_by_key(|(_, uso)| (uso.veces, uso.ultimo))?;
 
         Some(Sugerencia {
@@ -117,19 +139,18 @@ impl IndiceSugerencias {
     }
 }
 
-fn contar(
-    tabla: &mut HashMap<String, HashMap<String, Uso>>,
-    clave: String,
-    categoria_id: &str,
-    posicion: usize,
-) {
-    let usos = tabla.entry(clave).or_default();
-    let uso = match usos.get_mut(categoria_id) {
-        Some(uso) => uso,
-        None => usos.entry(categoria_id.to_string()).or_default(),
-    };
-    uso.veces += 1;
-    uso.ultimo = posicion;
+fn contar(usos: &mut Vec<Uso>, categoria: usize, posicion: usize) {
+    match usos.iter_mut().find(|uso| uso.categoria == categoria) {
+        Some(uso) => {
+            uso.veces += 1;
+            uso.ultimo = posicion;
+        }
+        None => usos.push(Uso {
+            categoria,
+            veces: 1,
+            ultimo: posicion,
+        }),
+    }
 }
 
 fn ruta(categoria: &CategoriaActiva, activas: &HashMap<&str, &CategoriaActiva>) -> String {

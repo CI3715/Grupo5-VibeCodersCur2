@@ -187,12 +187,12 @@ const DICCIONARIO: &[Destino] = &[
 
 /// Primera palabra del texto que lleva a una categoria activa.
 pub(crate) fn buscar<'a>(
-    palabras: &[String],
+    palabras: &[&str],
     activas: &HashMap<&str, &'a CategoriaActiva>,
 ) -> Option<(&'a CategoriaActiva, &'static str)> {
     palabras.iter().find_map(|palabra| {
         DICCIONARIO.iter().find_map(|destino| {
-            let clave = destino.palabras.iter().find(|clave| **clave == palabra)?;
+            let clave = destino.palabras.iter().find(|clave| *clave == palabra)?;
             resolver(destino, activas).map(|categoria| (categoria, *clave))
         })
     })

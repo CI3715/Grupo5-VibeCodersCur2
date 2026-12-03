@@ -111,7 +111,17 @@ El índice guarda dos tablas en memoria:
 - texto normalizado → categoría → (cantidad de gastos, gasto más reciente);
 - palabra significativa → categoría → (cantidad de gastos, gasto más reciente).
 
-Construirlo es una sola pasada por el historial. Cada consulta depende de la cantidad de palabras del texto y de categorías, no del tamaño del historial, y `agregar` solo actualiza las entradas del gasto nuevo. Se mide con una prueba de 50.000 gastos generados. El debounce mientras se escribe lo pone el comando, no el crate.
+Construirlo es una sola pasada por el historial. Cada consulta depende de la cantidad de palabras del texto y de categorías, no del tamaño del historial, y `agregar` solo actualiza las entradas del gasto nuevo. Los ids de categoría se guardan una sola vez y cada clave tiene una lista corta de usos, no otro mapa, para reservar poca memoria al construir. El debounce mientras se escribe lo pone el comando, no el crate.
+
+**Medición** (`tests/rendimiento_50000.rs`, Ryzen 5 5500U): 50.000 gastos generados de 1 a 4 palabras, 60 categorías y 89 consultas, una por cada tecla de cinco notas.
+
+| | Release | Debug |
+| --- | --- | --- |
+| Construir el índice | unos 90 ms | unos 440 ms |
+| Peor consulta | unos 30 µs | unos 190 µs |
+| Agregar un gasto | unos 2 µs | unos 20 µs |
+
+La prueba exige que cada consulta y `agregar` tarden menos de 200 ms, y en release también construir. Construir es lo único que se acerca a la meta, así que el índice se arma al abrir la aplicación, o en segundo plano, y no al escribir la primera letra. En un teléfono se espera un tiempo varias veces mayor (no medido).
 
 ## Alternativas consideradas
 

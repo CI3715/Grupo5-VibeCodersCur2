@@ -49,16 +49,19 @@ pub fn normalizar(texto: &str) -> String {
 /// ```
 pub fn palabras_significativas(texto: &str) -> Vec<String> {
     palabras_de(&normalizar(texto))
+        .into_iter()
+        .map(str::to_string)
+        .collect()
 }
 
 /// Igual que `palabras_significativas`, con el texto ya normalizado.
-pub(crate) fn palabras_de(normalizado: &str) -> Vec<String> {
-    let mut palabras: Vec<String> = Vec::new();
+pub(crate) fn palabras_de(normalizado: &str) -> Vec<&str> {
+    let mut palabras: Vec<&str> = Vec::new();
     for palabra in normalizado.split(' ') {
         let significativa =
             palabra.chars().count() >= MINIMO_LETRAS && !PALABRAS_VACIAS.contains(&palabra);
-        if significativa && !palabras.iter().any(|vista| vista == palabra) {
-            palabras.push(palabra.to_string());
+        if significativa && !palabras.contains(&palabra) {
+            palabras.push(palabra);
         }
     }
     palabras
