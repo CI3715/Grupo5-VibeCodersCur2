@@ -91,14 +91,22 @@ pub fn listar_categorias(
     listar(&servicios)
 }
 
-/// `invoke('crear_categoria', { nombre, tipo })`.
+/// `invoke('crear_categoria', { nombre, tipo?, padre_id? })`.
 #[tauri::command(rename_all = "snake_case")]
 pub fn crear_categoria(
     servicios: State<'_, Servicios>,
     nombre: String,
-    tipo: String,
+    tipo: Option<String>,
+    padre_id: Option<String>,
 ) -> Result<CategoriaDto, ErrorCampoDto> {
-    crear(&servicios, SolicitudCrearCategoria { nombre, tipo })
+    crear(
+        &servicios,
+        SolicitudCrearCategoria {
+            nombre,
+            tipo: tipo.unwrap_or_default(),
+            padre_id,
+        },
+    )
 }
 
 /// `invoke('registrar_movimiento', { cuenta_id, tipo, categoria_id, monto, fecha, nota })`.
@@ -164,7 +172,11 @@ fn listar(servicios: &Servicios) -> Result<Vec<CategoriaDto>, ErrorCampoDto> {
 
     Ok(categorias
         .into_iter()
-        .map(|CategoriaListada { id, nombre, tipo }| CategoriaDto { id, nombre, tipo })
+        .map(
+            |CategoriaListada {
+                 id, nombre, tipo, ..
+             }| CategoriaDto { id, nombre, tipo },
+        )
         .collect())
 }
 
@@ -195,6 +207,19 @@ fn crear(
             }
             ErrorCrearCategoria::TipoDesconocido { .. } => {
                 "Elige si la categoría es de ingreso o de gasto.".to_string()
+            }
+            ErrorCrearCategoria::PadreNoExiste => {
+                "La categoría principal seleccionada no existe.".to_string()
+            }
+            ErrorCrearCategoria::PadreNoDisponible => {
+                "No puedes crear subcategorías dentro de una categoría archivada o eliminada."
+                    .to_string()
+            }
+            ErrorCrearCategoria::TercerNivel => {
+                "Solo se permiten categorías y subcategorías, no un tercer nivel.".to_string()
+            }
+            ErrorCrearCategoria::TipoDistintoAlPadre => {
+                "La subcategoría debe tener el mismo tipo que su categoría principal.".to_string()
             }
             ErrorCrearCategoria::Almacen(e) => {
                 return ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR);
@@ -583,6 +608,7 @@ mod tests {
             SolicitudCrearCategoria {
                 nombre: "Mascotas".to_string(),
                 tipo: "gasto".to_string(),
+                padre_id: None,
             },
         )
         .unwrap();
@@ -598,6 +624,7 @@ mod tests {
             SolicitudCrearCategoria {
                 nombre: "mascotas".to_string(),
                 tipo: "gasto".to_string(),
+                padre_id: None,
             },
         )
         .unwrap_err();
@@ -608,6 +635,7 @@ mod tests {
             SolicitudCrearCategoria {
                 nombre: "Mascotas".to_string(),
                 tipo: "ingreso".to_string(),
+                padre_id: None,
             },
         )
         .expect("el mismo nombre en otro tipo sí se permite");
@@ -705,5 +733,127 @@ mod tests {
                 .iter()
                 .any(|m| m["es_ajuste"] == true && m["monto"] == "+450.00")
         );
+    }
+
+    #[test]
+    fn subcategoria_hereda_el_tipo_del_padre() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        let reloj = RelojFalso::nuevo("2026-12-03T10:00:00Z");
+        let generador = GeneradorIdsFalso::nuevo(vec![
+            "cat-mercado".to_string(),
+            "evento-mercado".to_string(),
+        ]);
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("laptop");
+
+        let categoria = CrearCategoria::nuevo(&mut almacen, &reloj, &generador, &dispositivo)
+            .ejecutar(SolicitudCrearCategoria {
+                nombre: "Mercado".to_string(),
+                tipo: String::new(),
+                padre_id: Some("cat-alimentacion".to_string()),
+            })
+            .unwrap();
+
+        assert_eq!(categoria.padre_id(), Some("cat-alimentacion"));
+        assert_eq!(categoria.tipo(), dominio::libro::TipoMovimiento::Gasto);
+
+        let eventos = almacen.listar().unwrap();
+
+        let DatosEvento::CategoriaCreada(datos) = &eventos[0].datos else {
+            panic!("Se esperaba CategoriaCreada");
+        };
+
+        assert_eq!(datos.padre_id.as_deref(), Some("cat-alimentacion"));
+    }
+
+    #[test]
+    fn rechaza_crear_un_tercer_nivel() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        let reloj = RelojFalso::nuevo("2026-12-03T10:00:00Z");
+        let generador = GeneradorIdsFalso::nuevo(vec![
+            "cat-mercado".to_string(),
+            "evento-mercado".to_string(),
+        ]);
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("laptop");
+
+        let mut caso = CrearCategoria::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+        caso.ejecutar(SolicitudCrearCategoria {
+            nombre: "Mercado".to_string(),
+            tipo: String::new(),
+            padre_id: Some("cat-alimentacion".to_string()),
+        })
+        .unwrap();
+
+        let error = caso
+            .ejecutar(SolicitudCrearCategoria {
+                nombre: "Frutas".to_string(),
+                tipo: String::new(),
+                padre_id: Some("cat-mercado".to_string()),
+            })
+            .unwrap_err();
+
+        assert!(matches!(error, ErrorCrearCategoria::TercerNivel));
+    }
+
+    #[test]
+    fn rechaza_subcategoria_de_tipo_distinto_al_padre() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        let reloj = RelojFalso::nuevo("2026-12-03T10:00:00Z");
+        let generador = GeneradorIdsFalso::nuevo(vec![]);
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("laptop");
+
+        let error = CrearCategoria::nuevo(&mut almacen, &reloj, &generador, &dispositivo)
+            .ejecutar(SolicitudCrearCategoria {
+                nombre: "Mercado".to_string(),
+                tipo: "ingreso".to_string(),
+                padre_id: Some("cat-alimentacion".to_string()),
+            })
+            .unwrap_err();
+
+        assert!(matches!(error, ErrorCrearCategoria::TipoDistintoAlPadre));
+    }
+
+    #[test]
+    fn permite_mismo_nombre_en_padres_distintos() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        let reloj = RelojFalso::nuevo("2026-12-03T10:00:00Z");
+        let generador = GeneradorIdsFalso::nuevo(vec![
+            "cat-cafe-1".to_string(),
+            "evento-cafe-1".to_string(),
+            "cat-cafe-2".to_string(),
+            "evento-cafe-2".to_string(),
+        ]);
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("laptop");
+
+        let mut caso = CrearCategoria::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+        caso.ejecutar(SolicitudCrearCategoria {
+            nombre: "Café".to_string(),
+            tipo: String::new(),
+            padre_id: Some("cat-alimentacion".to_string()),
+        })
+        .unwrap();
+
+        let repetida = caso.ejecutar(SolicitudCrearCategoria {
+            nombre: "CAFE".to_string(),
+            tipo: String::new(),
+            padre_id: Some("cat-alimentacion".to_string()),
+        });
+
+        assert!(matches!(
+            repetida,
+            Err(ErrorCrearCategoria::NombreRepetido { .. })
+        ));
+
+        // El mismo nombre bajo otro padre sí está permitido.
+        let otra = caso
+            .ejecutar(SolicitudCrearCategoria {
+                nombre: "Cafe".to_string(),
+                tipo: String::new(),
+                padre_id: Some("cat-transporte".to_string()),
+            })
+            .unwrap();
+
+        assert_eq!(otra.padre_id(), Some("cat-transporte"));
     }
 }

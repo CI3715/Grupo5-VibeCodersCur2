@@ -1,3 +1,4 @@
+mod archivar_categoria;
 mod cambiar_moneda_base;
 mod cambios_grupo;
 mod categorias;
@@ -14,8 +15,10 @@ mod listar_monedas;
 mod listar_tasas;
 mod monedas;
 mod obtener_moneda_base;
+mod proyeccion_categorias;
 mod registrar_movimiento;
 mod registrar_tasa;
+mod renombrar_categoria;
 mod sesion;
 mod sincronizar_libro;
 
@@ -77,3 +80,7 @@ pub use sesion::{
 pub use sincronizar_libro::{
     ErrorSincronizarLibro, ResultadoSincronizacionLibro, SincronizarLibro,
 };
+
+pub use archivar_categoria::{ArchivarCategoria, ErrorArchivarCategoria};
+
+pub use renombrar_categoria::{ErrorRenombrarCategoria, RenombrarCategoria};

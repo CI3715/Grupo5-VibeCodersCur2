@@ -4,12 +4,14 @@ use crate::puertos::{
 
 use dominio::libro::{Categoria, IdCategoria};
 
-use super::categorias::{categorias_de_fabrica, tipo_desde_codigo};
+use super::categorias::tipo_desde_codigo;
+use super::proyeccion_categorias::{normalizar_nombre, proyectar_categorias};
 
 /// Datos necesarios para crear una categoría personalizada.
 pub struct SolicitudCrearCategoria {
     pub nombre: String,
     pub tipo: String,
+    pub padre_id: Option<String>,
 }
 
 /// Errores que puede producir el caso de uso CrearCategoria.
@@ -18,16 +20,21 @@ pub enum ErrorCrearCategoria<E> {
     NombreVacio,
     NombreRepetido { nombre: String },
     TipoDesconocido { tipo: String },
+    PadreNoExiste,
+    PadreNoDisponible,
+    TercerNivel,
+    TipoDistintoAlPadre,
     Almacen(E),
 }
 
 impl<E> ErrorCrearCategoria<E> {
-    /// Indica qué campo del formulario produjo el error.
     pub fn campo(&self) -> Option<&str> {
         match self {
             Self::NombreVacio | Self::NombreRepetido { .. } => Some("nombre"),
 
-            Self::TipoDesconocido { .. } => Some("tipo"),
+            Self::TipoDesconocido { .. } | Self::TipoDistintoAlPadre => Some("tipo"),
+
+            Self::PadreNoExiste | Self::PadreNoDisponible | Self::TercerNivel => Some("padre_id"),
 
             Self::Almacen(_) => None,
         }
@@ -81,41 +88,80 @@ where
             return Err(ErrorCrearCategoria::NombreVacio);
         }
 
-        let tipo = tipo_desde_codigo(&solicitud.tipo).ok_or_else(|| {
-            ErrorCrearCategoria::TipoDesconocido {
-                tipo: solicitud.tipo.clone(),
-            }
-        })?;
-
         let eventos = self
             .almacen
             .listar()
             .map_err(ErrorCrearCategoria::Almacen)?;
 
-        // Se consideran tanto las categorías de fábrica como
-        // las categorías personalizadas ya creadas.
-        let repetida_de_fabrica = categorias_de_fabrica().iter().any(|categoria| {
-            categoria.tipo() == tipo && categoria.nombre().to_lowercase() == nombre.to_lowercase()
-        });
+        let categorias = proyectar_categorias(&eventos);
 
-        let repetida_personalizada = eventos.iter().any(|evento| match &evento.datos {
-            DatosEvento::CategoriaCreada(datos) => {
-                datos.tipo == tipo && datos.nombre.to_lowercase() == nombre.to_lowercase()
+        let padre_id = solicitud.padre_id.as_ref().map(|id| id.trim().to_string());
+
+        // El tipo es opcional solamente para subcategorías.
+        let tipo_solicitado = if solicitud.tipo.trim().is_empty() {
+            None
+        } else {
+            Some(tipo_desde_codigo(&solicitud.tipo).ok_or_else(|| {
+                ErrorCrearCategoria::TipoDesconocido {
+                    tipo: solicitud.tipo.clone(),
+                }
+            })?)
+        };
+
+        let tipo = match padre_id.as_deref() {
+            Some(id_padre) => {
+                let padre = categorias
+                    .iter()
+                    .find(|c| c.id == id_padre)
+                    .ok_or(ErrorCrearCategoria::PadreNoExiste)?;
+
+                if padre.archivada || padre.eliminada {
+                    return Err(ErrorCrearCategoria::PadreNoDisponible);
+                }
+
+                // No permitimos subcategorías de subcategorías.
+                if padre.padre_id.is_some() {
+                    return Err(ErrorCrearCategoria::TercerNivel);
+                }
+
+                // Si el usuario indicó un tipo, debe coincidir.
+                if let Some(tipo) = tipo_solicitado {
+                    if tipo != padre.tipo {
+                        return Err(ErrorCrearCategoria::TipoDistintoAlPadre);
+                    }
+                }
+
+                // La subcategoría hereda el tipo.
+                padre.tipo
             }
 
-            _ => false,
+            None => tipo_solicitado.ok_or_else(|| ErrorCrearCategoria::TipoDesconocido {
+                tipo: solicitud.tipo.clone(),
+            })?,
+        };
+
+        // Comparamos nombres entre hermanas, no entre todas
+        // las categorías del libro.
+        let nombre_normalizado = normalizar_nombre(nombre);
+
+        let repetida = categorias.iter().any(|categoria| {
+            !categoria.archivada
+                && !categoria.eliminada
+                && categoria.padre_id == padre_id
+                && normalizar_nombre(&categoria.nombre) == nombre_normalizado
         });
 
-        if repetida_de_fabrica || repetida_personalizada {
+        if repetida {
             return Err(ErrorCrearCategoria::NombreRepetido {
                 nombre: nombre.to_string(),
             });
         }
 
-        let categoria = Categoria::nueva(
+        let categoria = Categoria::nueva_con_padre(
             IdCategoria::nuevo(&self.generador_ids.generar()),
             nombre,
             tipo,
+            padre_id,
         );
 
         let evento = EventoLibro {
@@ -160,6 +206,7 @@ mod tests {
             caso.ejecutar(SolicitudCrearCategoria {
                 nombre: "Mascotas".to_string(),
                 tipo: "gasto".to_string(),
+                padre_id: None,
             })
             .unwrap()
         };
@@ -196,6 +243,7 @@ mod tests {
             caso.ejecutar(SolicitudCrearCategoria {
                 nombre: "Mascotas".to_string(),
                 tipo: "gasto".to_string(),
+                padre_id: None,
             })
             .unwrap();
         }
@@ -206,6 +254,7 @@ mod tests {
             caso.ejecutar(SolicitudCrearCategoria {
                 nombre: "MASCOTAS".to_string(),
                 tipo: "gasto".to_string(),
+                padre_id: None,
             })
             .unwrap_err()
         };
@@ -228,6 +277,7 @@ mod tests {
             caso.ejecutar(SolicitudCrearCategoria {
                 nombre: "   ".to_string(),
                 tipo: "gasto".to_string(),
+                padre_id: None,
             })
             .unwrap_err()
         };

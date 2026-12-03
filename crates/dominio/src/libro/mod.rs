@@ -18,7 +18,7 @@ pub use error::{ErrorCuenta, ErrorMovimiento};
 pub use eventos::{
     CategoriaArchivada, CategoriaCreada, CategoriaEliminada, CategoriaRenombrada, CuentaCreada,
     GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
-    TasaEliminada, TasaRegistrada,
+    PresupuestoDefinido, PresupuestoQuitado, TasaEliminada, TasaRegistrada,
 };
 pub use fecha::Fecha;
 pub use movimiento::{IdMovimiento, Movimiento};

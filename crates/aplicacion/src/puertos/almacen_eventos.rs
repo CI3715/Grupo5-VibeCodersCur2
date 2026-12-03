@@ -2,7 +2,7 @@ use dominio::cambio::MonedaCreada;
 use dominio::libro::{
     CategoriaArchivada, CategoriaCreada, CategoriaEliminada, CategoriaRenombrada, CuentaCreada,
     GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
-    TasaEliminada, TasaRegistrada,
+    PresupuestoDefinido, PresupuestoQuitado, TasaEliminada, TasaRegistrada,
 };
 
 /// Datos específicos de cualquiera de los eventos que forman parte
@@ -18,14 +18,14 @@ pub enum DatosEvento {
     CategoriaRenombrada(CategoriaRenombrada),
     CategoriaArchivada(CategoriaArchivada),
     CategoriaEliminada(CategoriaEliminada),
+    PresupuestoDefinido(PresupuestoDefinido),
+    PresupuestoQuitado(PresupuestoQuitado),
     MovimientoRegistrado(MovimientoRegistrado),
     MovimientoCorregido(MovimientoCorregido),
-
     TasaRegistrada(TasaRegistrada),
     TasaEliminada(TasaEliminada),
     MonedaBaseCambiada(MonedaBaseCambiada),
     MonedaCreada(MonedaCreada),
-
     /// Una parte de gasto de grupo ya aplicada localmente.
     GastoDeGrupoAplicado(GastoDeGrupoAplicado),
 }
@@ -40,6 +40,8 @@ impl DatosEvento {
             DatosEvento::CategoriaRenombrada(_) => CategoriaRenombrada::TIPO,
             DatosEvento::CategoriaArchivada(_) => CategoriaArchivada::TIPO,
             DatosEvento::CategoriaEliminada(_) => CategoriaEliminada::TIPO,
+            DatosEvento::PresupuestoDefinido(_) => PresupuestoDefinido::TIPO,
+            DatosEvento::PresupuestoQuitado(_) => PresupuestoQuitado::TIPO,
             DatosEvento::MovimientoRegistrado(_) => MovimientoRegistrado::TIPO,
             DatosEvento::MovimientoCorregido(_) => MovimientoCorregido::TIPO,
             DatosEvento::TasaRegistrada(_) => TasaRegistrada::TIPO,
@@ -61,6 +63,7 @@ impl DatosEvento {
             | DatosEvento::CategoriaRenombrada(_)
             | DatosEvento::CategoriaArchivada(_)
             | DatosEvento::CategoriaEliminada(_) => None,
+            DatosEvento::PresupuestoDefinido(_) | DatosEvento::PresupuestoQuitado(_) => None,
             DatosEvento::MovimientoRegistrado(evento) => Some(&evento.cuenta_id),
             DatosEvento::MovimientoCorregido(evento) => Some(&evento.cuenta_id),
             DatosEvento::TasaRegistrada(_)
