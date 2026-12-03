@@ -25,6 +25,37 @@ pub struct CategoriaCreada {
     pub categoria_id: String,
     pub nombre: String,
     pub tipo: TipoMovimiento,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padre_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoriaRenombrada {
+    pub categoria_id: String,
+    pub nombre: String,
+}
+
+impl CategoriaRenombrada {
+    pub const TIPO: &str = "CategoriaRenombrada";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoriaArchivada {
+    pub categoria_id: String,
+}
+
+impl CategoriaArchivada {
+    pub const TIPO: &str = "CategoriaArchivada";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoriaEliminada {
+    pub categoria_id: String,
+}
+
+impl CategoriaEliminada {
+    pub const TIPO: &str = "CategoriaEliminada";
 }
 
 impl CategoriaCreada {

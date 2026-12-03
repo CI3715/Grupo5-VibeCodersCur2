@@ -35,8 +35,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use cifrado::{ErrorCifrado, ParametrosKdf};
 use dominio::cambio::MonedaCreada;
 use dominio::libro::{
-    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
-    MovimientoRegistrado, TasaEliminada, TasaRegistrada,
+    CategoriaArchivada, CategoriaCreada, CategoriaEliminada, CategoriaRenombrada, CuentaCreada,
+    GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    TasaEliminada, TasaRegistrada,
 };
 use infraestructura::sqlite_eventos::AlmacenEventosSqlite;
 use infraestructura::transporte_carpeta::TransporteCarpeta;
@@ -444,6 +445,13 @@ mod nucleo {
         let (tipo, datos) = match evento.datos {
             DatosEvento::CuentaCreada(datos) => (CuentaCreada::TIPO, a_valor(&datos)?),
             DatosEvento::CategoriaCreada(datos) => (CategoriaCreada::TIPO, a_valor(&datos)?),
+            DatosEvento::CategoriaRenombrada(datos) => {
+                (CategoriaRenombrada::TIPO, a_valor(&datos)?)
+            }
+
+            DatosEvento::CategoriaArchivada(datos) => (CategoriaArchivada::TIPO, a_valor(&datos)?),
+
+            DatosEvento::CategoriaEliminada(datos) => (CategoriaEliminada::TIPO, a_valor(&datos)?),
             DatosEvento::MovimientoRegistrado(datos) => {
                 (MovimientoRegistrado::TIPO, a_valor(&datos)?)
             }
@@ -581,6 +589,17 @@ mod nucleo {
         let datos = match registro.tipo.as_str() {
             CuentaCreada::TIPO => DatosEvento::CuentaCreada(desde_valor(registro.datos)?),
             CategoriaCreada::TIPO => DatosEvento::CategoriaCreada(desde_valor(registro.datos)?),
+            CategoriaRenombrada::TIPO => {
+                DatosEvento::CategoriaRenombrada(desde_valor(registro.datos)?)
+            }
+
+            CategoriaArchivada::TIPO => {
+                DatosEvento::CategoriaArchivada(desde_valor(registro.datos)?)
+            }
+
+            CategoriaEliminada::TIPO => {
+                DatosEvento::CategoriaEliminada(desde_valor(registro.datos)?)
+            }
             MovimientoRegistrado::TIPO => {
                 DatosEvento::MovimientoRegistrado(desde_valor(registro.datos)?)
             }
@@ -628,6 +647,11 @@ mod nucleo {
                     && decimal_valido(&d.saldo_inicial)
             }
             DatosEvento::CategoriaCreada(d) => no_vacio(&d.categoria_id) && no_vacio(&d.nombre),
+            DatosEvento::CategoriaRenombrada(d) => no_vacio(&d.categoria_id) && no_vacio(&d.nombre),
+
+            DatosEvento::CategoriaArchivada(d) => no_vacio(&d.categoria_id),
+
+            DatosEvento::CategoriaEliminada(d) => no_vacio(&d.categoria_id),
             DatosEvento::MovimientoRegistrado(d) => {
                 no_vacio(&d.movimiento_id)
                     && no_vacio(&d.cuenta_id)

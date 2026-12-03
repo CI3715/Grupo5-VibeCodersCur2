@@ -16,8 +16,9 @@ pub use categoria::{Categoria, IdCategoria};
 pub use cuenta::{Cuenta, IdCuenta, buscar_moneda};
 pub use error::{ErrorCuenta, ErrorMovimiento};
 pub use eventos::{
-    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
-    MovimientoRegistrado, TasaEliminada, TasaRegistrada,
+    CategoriaArchivada, CategoriaCreada, CategoriaEliminada, CategoriaRenombrada, CuentaCreada,
+    GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    TasaEliminada, TasaRegistrada,
 };
 pub use fecha::Fecha;
 pub use movimiento::{IdMovimiento, Movimiento};

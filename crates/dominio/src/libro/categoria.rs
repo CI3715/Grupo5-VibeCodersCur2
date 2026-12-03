@@ -43,6 +43,7 @@ impl Categoria {
             categoria_id: self.id.valor().to_string(),
             nombre: self.nombre.clone(),
             tipo: self.tipo,
+            padre_id: None,
         }
     }
 

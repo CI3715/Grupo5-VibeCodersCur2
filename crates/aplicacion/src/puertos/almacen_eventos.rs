@@ -1,7 +1,8 @@
 use dominio::cambio::MonedaCreada;
 use dominio::libro::{
-    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
-    MovimientoRegistrado, TasaEliminada, TasaRegistrada,
+    CategoriaArchivada, CategoriaCreada, CategoriaEliminada, CategoriaRenombrada, CuentaCreada,
+    GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    TasaEliminada, TasaRegistrada,
 };
 
 /// Datos específicos de cualquiera de los eventos que forman parte
@@ -14,6 +15,9 @@ use dominio::libro::{
 pub enum DatosEvento {
     CuentaCreada(CuentaCreada),
     CategoriaCreada(CategoriaCreada),
+    CategoriaRenombrada(CategoriaRenombrada),
+    CategoriaArchivada(CategoriaArchivada),
+    CategoriaEliminada(CategoriaEliminada),
     MovimientoRegistrado(MovimientoRegistrado),
     MovimientoCorregido(MovimientoCorregido),
 
@@ -33,6 +37,9 @@ impl DatosEvento {
         match self {
             DatosEvento::CuentaCreada(_) => CuentaCreada::TIPO,
             DatosEvento::CategoriaCreada(_) => CategoriaCreada::TIPO,
+            DatosEvento::CategoriaRenombrada(_) => CategoriaRenombrada::TIPO,
+            DatosEvento::CategoriaArchivada(_) => CategoriaArchivada::TIPO,
+            DatosEvento::CategoriaEliminada(_) => CategoriaEliminada::TIPO,
             DatosEvento::MovimientoRegistrado(_) => MovimientoRegistrado::TIPO,
             DatosEvento::MovimientoCorregido(_) => MovimientoCorregido::TIPO,
             DatosEvento::TasaRegistrada(_) => TasaRegistrada::TIPO,
@@ -50,7 +57,10 @@ impl DatosEvento {
     pub fn cuenta_id(&self) -> Option<&str> {
         match self {
             DatosEvento::CuentaCreada(evento) => Some(&evento.cuenta_id),
-            DatosEvento::CategoriaCreada(_) => None,
+            DatosEvento::CategoriaCreada(_)
+            | DatosEvento::CategoriaRenombrada(_)
+            | DatosEvento::CategoriaArchivada(_)
+            | DatosEvento::CategoriaEliminada(_) => None,
             DatosEvento::MovimientoRegistrado(evento) => Some(&evento.cuenta_id),
             DatosEvento::MovimientoCorregido(evento) => Some(&evento.cuenta_id),
             DatosEvento::TasaRegistrada(_)

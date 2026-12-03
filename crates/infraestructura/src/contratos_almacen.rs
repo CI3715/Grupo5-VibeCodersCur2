@@ -39,6 +39,7 @@ fn evento_categoria(id: &str) -> EventoLibro {
             categoria_id: "cat-alimentacion".to_string(),
             nombre: "Alimentación".to_string(),
             tipo: TipoMovimiento::Gasto,
+            padre_id: None,
         }),
     }
 }
