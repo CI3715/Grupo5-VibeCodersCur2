@@ -410,6 +410,12 @@ mod tests {
     use super::*;
     use crate::commands::cuentas::{crear as crear_cuenta, listar as listar_cuentas};
     use aplicacion::casos_uso::SolicitudCrearCuenta;
+    use aplicacion::{
+        fakes::{
+            AlmacenEventosMemoria, GeneradorIdsFalso, IdentificadorDispositivoFalso, RelojFalso,
+        },
+        puertos::{AlmacenEventos, DatosEvento},
+    };
 
     fn cuenta(servicios: &Servicios, saldo: &str) -> String {
         crear_cuenta(
@@ -600,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn crea_categorias_sin_repetir_nombre_en_el_mismo_tipo() {
+    fn crea_categorias_sin_repetir_nombre_entre_hermanas() {
         let servicios = Servicios::en_memoria();
 
         let creada = crear(
@@ -630,7 +636,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(repetida.campo, "nombre");
 
-        crear(
+        let repetida_otro_tipo = crear(
             &servicios,
             SolicitudCrearCategoria {
                 nombre: "Mascotas".to_string(),
@@ -638,7 +644,8 @@ mod tests {
                 padre_id: None,
             },
         )
-        .expect("el mismo nombre en otro tipo sí se permite");
+        .unwrap_err();
+        assert_eq!(repetida_otro_tipo.campo, "nombre");
     }
 
     fn cuenta_en(servicios: &Servicios, nombre: &str, moneda: &str, saldo: &str) -> String {

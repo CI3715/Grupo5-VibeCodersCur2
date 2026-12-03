@@ -93,11 +93,12 @@ struct DatosParteGasto {
 }
 
 impl DatosParteGasto {
-    fn evento(&self, origen_id: &str, cuenta_id: &str) -> GastoDeGrupoAplicado {
+    fn evento(&self, origen_id: &str, cuenta_id: &str, categoria_id: &str) -> GastoDeGrupoAplicado {
         GastoDeGrupoAplicado {
             origen_id: origen_id.to_string(),
             cuenta_id: cuenta_id.to_string(),
             grupo_id: self.grupo_id.clone(),
+            categoria_id: categoria_id.to_string(),
             grupo_nombre: self.grupo_nombre.clone(),
             gasto_id: self.gasto_id.clone(),
             concepto: self.concepto.clone(),
@@ -176,11 +177,22 @@ impl AplicarCambios {
                 continue;
             }
 
+            let categoria_id = almacen
+                .categoria_de_grupo(&parte.grupo_id)
+                .map_err(ErrorAplicarCambios::Almacen)?
+                .unwrap_or_else(|| "cat-otros-gastos".to_string());
             let cuenta_id = almacen
                 .cuenta_de_grupo(&parte.grupo_id)
                 .map_err(ErrorAplicarCambios::Almacen)?;
             let aplicable = cuenta_id.and_then(|cuenta_id| {
-                movimiento_en_cuenta(&eventos, &monedas, &cuenta_id, &cambio.id, &parte)
+                movimiento_en_cuenta(
+                    &eventos,
+                    &monedas,
+                    &cuenta_id,
+                    &cambio.id,
+                    &parte,
+                    &categoria_id,
+                )
             });
 
             match aplicable {
@@ -297,7 +309,11 @@ impl ElegirCuentaDeGrupo {
                 return Err(ErrorElegirCuentaGrupo::MonedaPendienteIncompatible);
             }
 
-            let datos_evento = parte.evento(&pendiente.origen_id, cuenta_id);
+            let categoria_id = almacen
+                .categoria_de_grupo(grupo_id)
+                .map_err(ErrorElegirCuentaGrupo::Almacen)?
+                .unwrap_or_else(|| "cat-otros-gastos".to_string());
+            let datos_evento = parte.evento(&pendiente.origen_id, cuenta_id, &categoria_id);
             Movimiento::desde_gasto_de_grupo(&datos_evento, &cuenta)
                 .map_err(ErrorElegirCuentaGrupo::Movimiento)?;
             lote.eventos_nuevos
@@ -407,6 +423,7 @@ fn movimiento_en_cuenta(
     cuenta_id: &str,
     origen_id: &str,
     parte: &DatosParteGasto,
+    categoria_id: &str,
 ) -> Option<GastoDeGrupoAplicado> {
     let cuenta = reconstruir_cuenta(eventos, monedas, cuenta_id).ok()??;
     let moneda = buscar_moneda(monedas, &parte.moneda).ok()?;
@@ -414,7 +431,7 @@ fn movimiento_en_cuenta(
         return None;
     }
     Monto::desde_texto(&parte.monto, &moneda).ok()?;
-    let datos_evento = parte.evento(origen_id, cuenta_id);
+    let datos_evento = parte.evento(origen_id, cuenta_id, categoria_id);
     Movimiento::desde_gasto_de_grupo(&datos_evento, &cuenta).ok()?;
     Some(datos_evento)
 }
@@ -484,6 +501,8 @@ mod tests {
         let mut telefono = AlmacenEventosMemoria::nuevo();
         cuenta(&mut laptop, "200.00");
         cuenta(&mut telefono, "200.00");
+        laptop.asignar_categoria_a_grupo("grupo-1", Some("cat-alimentacion"));
+        telefono.asignar_categoria_a_grupo("grupo-1", Some("cat-alimentacion"));
         let dispositivo_laptop = IdentificadorDispositivoFalso::nuevo("laptop");
         let dispositivo_telefono = IdentificadorDispositivoFalso::nuevo("telefono");
         let ids_laptop = ids(0);
@@ -543,6 +562,10 @@ mod tests {
             .find(|evento| matches!(evento.datos, DatosEvento::GastoDeGrupoAplicado(_)))
             .unwrap();
         assert_eq!(evento_laptop, evento_telefono);
+        let DatosEvento::GastoDeGrupoAplicado(gasto) = &evento_laptop.datos else {
+            panic!("se esperaba un gasto de grupo aplicado");
+        };
+        assert_eq!(gasto.categoria_id, "cat-alimentacion");
         assert_ne!(evento_laptop.id, "cambio-compartido");
         assert!(uuid::Uuid::parse_str(&evento_laptop.id).is_ok());
 
@@ -574,7 +597,6 @@ mod tests {
                 .unwrap();
         assert_eq!(primero.aplicados, 0);
         assert_eq!(primero.pendientes, 1);
-
         let segundo =
             AplicarCambios::ejecutar(&mut almacen, &cambios, 7, AHORA, &generador, &dispositivo)
                 .unwrap();
@@ -591,6 +613,44 @@ mod tests {
         assert_eq!(tercero.ignorados, 1);
         assert_eq!(almacen.listar_pendientes().unwrap().len(), 1);
         assert_eq!(almacen.cursor_sincronizacion().unwrap(), 7);
+    }
+
+    #[test]
+    fn al_resolver_un_pendiente_usa_la_categoria_elegida_para_el_grupo() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        cuenta(&mut almacen, "200.00");
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("dispositivo-test");
+        let generador = ids(0);
+        let cambio = parte("cambio-pendiente", "grupo-1", "25.00");
+
+        let resultado =
+            AplicarCambios::ejecutar(&mut almacen, &[cambio], 1, AHORA, &generador, &dispositivo)
+                .unwrap();
+        assert_eq!(resultado.pendientes, 1);
+        almacen.asignar_categoria_a_grupo("grupo-1", Some("cat-transporte"));
+
+        let resultado = ElegirCuentaDeGrupo::ejecutar(
+            &mut almacen,
+            "grupo-1",
+            "USD",
+            "cuenta-1",
+            AHORA,
+            &generador,
+            &dispositivo,
+        )
+        .unwrap();
+        assert_eq!(resultado.aplicados, 1);
+
+        let eventos = almacen.listar().unwrap();
+        let DatosEvento::GastoDeGrupoAplicado(gasto) = &eventos
+            .iter()
+            .find(|evento| matches!(evento.datos, DatosEvento::GastoDeGrupoAplicado(_)))
+            .unwrap()
+            .datos
+        else {
+            panic!("se esperaba un gasto de grupo aplicado");
+        };
+        assert_eq!(gasto.categoria_id, "cat-transporte");
     }
 
     #[test]
@@ -622,6 +682,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(primero.aplicados, 1);
+        let eventos = almacen.listar().unwrap();
+        let DatosEvento::GastoDeGrupoAplicado(gasto) = &eventos
+            .iter()
+            .find(|evento| matches!(evento.datos, DatosEvento::GastoDeGrupoAplicado(_)))
+            .unwrap()
+            .datos
+        else {
+            panic!("se esperaba un gasto de grupo aplicado");
+        };
+        assert_eq!(gasto.categoria_id, "cat-otros-gastos");
         assert_eq!(
             ListarCuentas::nuevo(&almacen).ejecutar().unwrap().cuentas[0].saldo,
             "166.67"

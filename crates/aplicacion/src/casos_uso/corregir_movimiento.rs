@@ -403,6 +403,7 @@ mod tests {
                     origen_id: "cambio-grupo-1".to_string(),
                     cuenta_id: "cuenta-1".to_string(),
                     grupo_id: "grupo-1".to_string(),
+                    categoria_id: "cat-otros-gastos".to_string(),
                     grupo_nombre: "Viaje".to_string(),
                     gasto_id: "gasto-1".to_string(),
                     concepto: "Cena".to_string(),

@@ -8,5 +8,5 @@ pub use moneda::{ErrorMoneda, MAXIMO_DECIMALES, Moneda, MonedaCreada, catalogo_d
 pub use monto::{ErrorMonto, Monto};
 pub use tasa::{
     ConversionMoneda, ErrorConversion, ErrorTasa, IdTasa, Tasa, consolidar_en_moneda_base,
-    seleccionar_tasa_vigente,
+    seleccionar_tasa_vigente, valorar_monto_en_moneda_base,
 };
