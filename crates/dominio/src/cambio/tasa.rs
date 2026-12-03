@@ -408,6 +408,57 @@ pub enum ErrorConversion {
     Monto(ErrorMonto),
 }
 
+/// Valora un monto en la moneda base usando la tasa vigente en la fecha del
+/// movimiento. No usa tasas cruzadas ni redondea el resultado.
+pub fn valorar_monto_en_moneda_base(
+    monto: &Monto,
+    moneda_base: &Moneda,
+    fecha: Fecha,
+    tasas: &[Tasa],
+) -> Result<Decimal, ErrorConversion> {
+    let moneda_origen = monto.moneda();
+    if moneda_origen.codigo() == moneda_base.codigo() {
+        return Ok(monto.cantidad());
+    }
+
+    let directas: Vec<Tasa> = tasas
+        .iter()
+        .filter(|tasa| {
+            tasa.origen().codigo() == moneda_origen.codigo()
+                && tasa.destino().codigo() == moneda_base.codigo()
+        })
+        .cloned()
+        .collect();
+
+    if let Some(tasa) = seleccionar_tasa_vigente(&directas, fecha) {
+        return monto
+            .cantidad()
+            .checked_mul(tasa.valor())
+            .ok_or(ErrorConversion::Monto(ErrorMonto::Desbordamiento));
+    }
+
+    let inversas: Vec<Tasa> = tasas
+        .iter()
+        .filter(|tasa| {
+            tasa.origen().codigo() == moneda_base.codigo()
+                && tasa.destino().codigo() == moneda_origen.codigo()
+        })
+        .cloned()
+        .collect();
+
+    if let Some(tasa) = seleccionar_tasa_vigente(&inversas, fecha) {
+        return monto
+            .cantidad()
+            .checked_div(tasa.valor())
+            .ok_or(ErrorConversion::Monto(ErrorMonto::Desbordamiento));
+    }
+
+    Err(ErrorConversion::TasaFaltante {
+        origen: moneda_origen.codigo().to_string(),
+        destino: moneda_base.codigo().to_string(),
+    })
+}
+
 /// Consolida varios subtotales en una moneda base.
 ///
 /// IMPORTANTE:
@@ -683,6 +734,116 @@ mod tests {
         assert_eq!(tasa_gasto_posterior.valor(), Decimal::from(900));
         assert!(
             seleccionar_tasa_vigente(&tasas, Fecha::desde_texto("2026-10-31").unwrap()).is_none()
+        );
+    }
+
+    #[test]
+    fn valora_un_gasto_con_tasa_directa_de_su_fecha_sin_redondear() {
+        let catalogo = catalogo_de_fabrica();
+        let hoy = Fecha::desde_texto("2026-11-30").unwrap();
+        let crear = |id: &str, valor: &str, fecha: &str| {
+            Tasa::registrar(
+                IdTasa::nuevo(id),
+                &catalogo,
+                "USD",
+                "VES",
+                valor,
+                fecha,
+                "BCV",
+                hoy,
+            )
+            .unwrap()
+        };
+        let usd = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "USD")
+            .unwrap();
+        let ves = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "VES")
+            .unwrap();
+        let gasto = Monto::desde_texto("30", usd).unwrap();
+        let tasas = [
+            crear("t-nov-01", "887", "2026-11-01"),
+            crear("t-nov-20", "900", "2026-11-20"),
+        ];
+
+        assert_eq!(
+            valorar_monto_en_moneda_base(
+                &gasto,
+                ves,
+                Fecha::desde_texto("2026-11-10").unwrap(),
+                &tasas,
+            )
+            .unwrap(),
+            Decimal::from(26610)
+        );
+    }
+
+    #[test]
+    fn valora_un_gasto_con_tasa_inversa_y_rechaza_tasas_cruzadas() {
+        let catalogo = catalogo_de_fabrica();
+        let hoy = Fecha::desde_texto("2026-11-30").unwrap();
+        let tasa = Tasa::registrar(
+            IdTasa::nuevo("t-usd-ves"),
+            &catalogo,
+            "USD",
+            "VES",
+            "887",
+            "2026-11-01",
+            "BCV",
+            hoy,
+        )
+        .unwrap();
+        let usd = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "USD")
+            .unwrap();
+        let ves = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "VES")
+            .unwrap();
+        let monto_ves = Monto::desde_texto("88700", ves).unwrap();
+
+        assert_eq!(
+            valorar_monto_en_moneda_base(
+                &monto_ves,
+                usd,
+                Fecha::desde_texto("2026-11-10").unwrap(),
+                std::slice::from_ref(&tasa),
+            )
+            .unwrap(),
+            Decimal::from(100)
+        );
+
+        let euro = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == "EUR")
+            .unwrap();
+        let tasa_cruzada = Tasa::registrar(
+            IdTasa::nuevo("t-eur-ves"),
+            &catalogo,
+            "EUR",
+            "VES",
+            "1000",
+            "2026-11-01",
+            "BCV",
+            hoy,
+        )
+        .unwrap();
+        let monto_eur = Monto::desde_texto("10", euro).unwrap();
+
+        assert_eq!(
+            valorar_monto_en_moneda_base(
+                &monto_eur,
+                usd,
+                Fecha::desde_texto("2026-11-10").unwrap(),
+                &[tasa_cruzada],
+            ),
+            Err(ErrorConversion::TasaFaltante {
+                origen: "EUR".to_string(),
+                destino: "USD".to_string(),
+            })
         );
     }
 
