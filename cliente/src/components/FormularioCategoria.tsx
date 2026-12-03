@@ -62,14 +62,7 @@ export default function FormularioCategoria({
       <ErrorGeneral mensaje={errores.general} />
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        {esSubcategoria && categoriaPadre ? (
-          <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-sm text-slate-600">
-            Tipo heredado de <strong>{categoriaPadre.nombre}</strong>:{' '}
-            <span className="font-semibold capitalize">
-              {categoriaPadre.tipo === 'ingreso' ? 'Ingreso' : 'Gasto'}
-            </span>
-          </div>
-        ) : (
+        {!esSubcategoria && (
           <Campo etiqueta="Tipo" error={errores.tipo}>
             <div className="grid grid-cols-2 gap-2">
               {(['ingreso', 'gasto'] as const).map((opcion) => (

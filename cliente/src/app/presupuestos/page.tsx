@@ -34,6 +34,7 @@ export default function PantallaPresupuestos() {
   // Modal / formulario de crear o editar presupuesto
   const [modalAbierto, setModalAbierto] = useState(false);
   const [categoriaIdForm, setCategoriaIdForm] = useState('');
+  const [editandoCategoria, setEditandoCategoria] = useState<string | null>(null);
   const [limiteForm, setLimiteForm] = useState('');
   const [umbralForm, setUmbralForm] = useState('80');
   const [errorForm, setErrorForm] = useState<{ campo?: string; mensaje: string } | null>(null);
@@ -104,6 +105,7 @@ export default function PantallaPresupuestos() {
   }, [mesConsulta]);
 
   const abrirModalNuevo = () => {
+    setEditandoCategoria(null);
     setCategoriaIdForm(categoriasGasto[0]?.id ?? '');
     setLimiteForm('');
     setUmbralForm('80');
@@ -112,6 +114,7 @@ export default function PantallaPresupuestos() {
   };
 
   const abrirModalEditar = (item: PresupuestoItem) => {
+    setEditandoCategoria(item.categoria);
     setCategoriaIdForm(item.categoria_id);
     setLimiteForm(item.limite);
     setUmbralForm(String(item.umbral));
@@ -226,18 +229,18 @@ export default function PantallaPresupuestos() {
                     onClick={() => setMenuAbierto(false)}
                     className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
                   >
-                    Categorías
+                    Categorías y subcategorías
                   </Link>
-                  <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
-                    Presupuestos
-                  </div>
                   <Link
-                    href="/gasto-por-categoria"
+                    href="/gastoPorCategoria"
                     onClick={() => setMenuAbierto(false)}
                     className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
                   >
                     Gasto por Categoría
                   </Link>
+                  <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
+                    Presupuestos
+                  </div>
 
                   {/* Sección Social */}
                   <button
@@ -378,7 +381,23 @@ export default function PantallaPresupuestos() {
                     <div>
                       <div className="flex items-center gap-2">
                         <h3 className="text-base font-bold text-slate-900">{item.categoria}</h3>
-
+ 			{item.estado === 'excedido' && (
+                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                              Excedido
+                           </span>
+                       )}
+                        {item.estado === 'cerca' && (
+                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                              Cerca del límite
+                           </span>
+                       )}
+                        {item.estado !== 'excedido' &&
+                           item.estado !== 'cerca' &&
+                           item.estado !== 'sin_calcular' && (
+                             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
+                                 En orden
+                             </span>
+                          )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
                         Límite: {simboloBase()} {formatearMontoBase(item.limite)} · Umbral de aviso: {item.umbral}%
@@ -455,7 +474,11 @@ export default function PantallaPresupuestos() {
         <div className="fixed inset-0 bg-slate-900/40 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
             <div className="flex justify-between items-center">
-              <h2 className="text-lg font-bold text-slate-900">Configurar Presupuesto Mensual</h2>
+              <h2 className="text-lg font-bold text-slate-900">
+                {editandoCategoria
+                   ? `Editar presupuesto · ${editandoCategoria}`
+                   : 'Configurar Presupuesto Mensual'}
+              </h2>
               <button
                 onClick={() => setModalAbierto(false)}
                 className="text-slate-400 hover:text-slate-700 font-bold cursor-pointer"
@@ -465,25 +488,27 @@ export default function PantallaPresupuestos() {
             </div>
 
             <form onSubmit={handleGuardarPresupuesto} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">
-                  Categoría o subcategoría de gasto
-                </label>
-                <select
-                  value={categoriaIdForm}
-                  onChange={(e) => setCategoriaIdForm(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-500"
-                >
-                  {categoriasGasto.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.padre_id ? `↳ ${c.nombre}` : c.nombre}
-                    </option>
-                  ))}
-                </select>
-                {errorForm?.campo === 'categoria_id' && (
-                  <p className="text-xs text-rose-600 mt-1">{errorForm.mensaje}</p>
+              {!editandoCategoria && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                     Categoría o subcategoría de gasto
+                  </label>
+                  <select
+                     value={categoriaIdForm}
+                     onChange={(e) => setCategoriaIdForm(e.target.value)}
+                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-500"
+                  >
+                     {categoriasGasto.map((c) => (
+                       <option key={c.id} value={c.id}>
+                         {c.padre_id ? `↳ ${c.nombre}` : c.nombre}
+                       </option>
+                     ))}
+                  </select>
+                  {errorForm?.campo === 'categoria_id' && (
+                     <p className="text-xs text-rose-600 mt-1">{errorForm.mensaje}</p>
+                   )}
+                 </div>
                 )}
-              </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">

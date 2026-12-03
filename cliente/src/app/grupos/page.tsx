@@ -464,6 +464,29 @@ export default function GruposPage() {
                   >
                     Tasas
                   </Link>
+                  
+                  {/* Nuevas rutas de la Entrega 9 */}
+                  <Link
+                    href="/categorias"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Categorías y subcategorías
+                  </Link>
+                  <Link
+                    href="/gastoPorCategoria"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Gasto por Categoría
+                  </Link>
+                  <Link
+                    href="/presupuestos"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Presupuestos
+                  </Link>
 
                   {/* Sección Social (Entrega 6) */}
                   <button
@@ -838,7 +861,8 @@ export default function GruposPage() {
                        onChange={(e) => handleCambiarCategoriaGrupo(e.target.value)}
                        className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer disabled:opacity-60"
                     >
-                      <option value="">Categoría: Por defecto</option>
+                      <option value="">Categoría: 
+</option>
                       {categoriasGasto.map((cat) => (
                         <option key={cat.id} value={cat.id}>
                           {cat.padre_id ? `↳ ${cat.nombre}` : `${cat.nombre}`}

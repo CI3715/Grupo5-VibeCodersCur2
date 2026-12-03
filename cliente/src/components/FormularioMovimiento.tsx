@@ -266,14 +266,22 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
           tipoInicial={tipo}
           encima
           onCerrar={() => setCreandoCategoria(false)}
-          onCreada={(categoria) => {
-            setCategorias((actuales) => [...actuales, categoria]);
-            if (categoria.tipo !== tipo) setTipo(categoria.tipo);
-            setCategoriaId(categoria.id);
-            setSeleccionManual(true);
-            setSugerencia(null);
-            limpiarErrorCategoria();
+          onCreada={async () => {
             setCreandoCategoria(false);
+            try {
+              const actualizadas = await listarCategorias(false);
+              setCategorias(actualizadas);
+              const delTipo = actualizadas.filter((c) => c.tipo === tipo);
+              const ultima = delTipo[delTipo.length - 1];
+              if (ultima) {
+                setCategoriaId(ultima.id);
+                setSeleccionManual(true);
+                setSugerencia(null);
+                limpiarErrorCategoria();
+              }
+            } catch {
+              // Si falla la recarga, el usuario conserva la lista anterior
+            }
           }}
         />
       )}

@@ -212,8 +212,11 @@ export default function PantallaGastoPorCategoria() {
                     onClick={() => setMenuAbierto(false)}
                     className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
                   >
-                    Categorías
+                    Categorías y subcategorías
                   </Link>
+                  <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
+                    Gasto por Categoría
+                  </div>
                   <Link
                     href="/presupuestos"
                     onClick={() => setMenuAbierto(false)}
@@ -221,9 +224,6 @@ export default function PantallaGastoPorCategoria() {
                   >
                     Presupuestos
                   </Link>
-                  <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
-                    Gasto por Categoría
-                  </div>
 
                   {/* Sección Social */}
                   <button
@@ -456,7 +456,7 @@ export default function PantallaGastoPorCategoria() {
                       {tieneSubs && (
                         <button
                           onClick={() => toggleExpandir(item.categoria_id)}
-                          className="text-xs font-medium text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer pt-0.5"
+                          className="text-xs font-medium text-slate-900 hover:bg-slate-50 flex items-center gap-1 cursor-pointer pt-0.5"
                         >
                           <span>{abierta ? '▼' : '▶'}</span>
                           <span>
@@ -472,9 +472,6 @@ export default function PantallaGastoPorCategoria() {
                       <span className="text-lg font-bold text-slate-900 block">
                         {simboloBase()} {formatearMontoBase(item.total)}
                       </span>
-                      {tieneSubs && (
-                        <span className="text-[11px] text-slate-400">Acumulado total</span>
-                      )}
                     </div>
                   </div>
 

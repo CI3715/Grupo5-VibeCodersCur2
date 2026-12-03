@@ -231,9 +231,24 @@ export default function CategoriasPage() {
                   >
                     Tasas
                   </Link>
+                  {/* Nuevas rutas de la Entrega 9 */}
                   <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
                     Categorías y subcategorías
                   </div>
+                  <Link
+                    href="/gastoPorCategoria"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Gasto por Categoría
+                  </Link>
+                  <Link
+                    href="/presupuestos"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Presupuestos
+                  </Link>
 
                   {/* Sección Social (Entrega 6) */}
                   <button
@@ -368,11 +383,11 @@ export default function CategoriasPage() {
 
           <div className="flex items-center gap-4">
             <label className="inline-flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={incluirArchivadas}
-                onChange={(e) => setIncluirArchivadas(e.target.checked)}
-                className="rounded border-slate-300 text-slate-800 focus:ring-slate-500"
+               <input
+                 type="checkbox"
+                 checked={incluirArchivadas}
+                 onChange={(e) => setIncluirArchivadas(e.target.checked)}
+                 className="w-4 h-4 rounded border-slate-300 accent-blue-600 focus:ring-blue-500 cursor-pointer"
               />
               Mostrar archivadas
             </label>
@@ -547,11 +562,8 @@ export default function CategoriasPage() {
                       {padre.subcategorias.map((sub) => (
                         <div
                           key={sub.id}
-                          className={`pl-8 pr-2 py-2 rounded-xl flex flex-wrap items-center justify-between gap-2 ${
-                            sub.duplicada
-                              ? 'bg-amber-50 border border-amber-300'
-                              : 'hover:bg-white'
-                          }`}
+                          className="pl-8 pr-2 py-2 rounded-xl flex flex-wrap items-center justify-between gap-2 hover:bg-white transition"
+                            
                         >
                           <div className="flex items-center gap-2 min-w-0 flex-1">
                             
@@ -708,7 +720,7 @@ export default function CategoriasPage() {
                   errorEliminar?.ofrecer_archivar ? 'Archivar categoría' : 'Eliminar'
                 }
                 enviando={procesandoEliminar}
-                peligro
+                peligro={!errorEliminar?.ofrecer_archivar}
               />
             </form>
           </Modal>

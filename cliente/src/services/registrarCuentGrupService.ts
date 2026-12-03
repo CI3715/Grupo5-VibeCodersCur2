@@ -47,65 +47,7 @@ export interface ResultadoSincronizar {
   rechazados: number;
 }
 
-const FORZAR_SIMULACION = false;
-
-let cuentasGrupoMock: Record<string, string> = {};
-let ultimaSincronizacionMock: string | null = '2026-11-21T12:30:00Z';
-
-let pendientesMock: PendienteAplicar[] = [
-  {
-    origen_id: 'pend-1',
-    grupo_id: 'grp-1', 
-    datos: {
-      grupo_nombre: 'Viaje a Mérida',
-      gasto_id: 'gst-101',
-      concepto: 'Almuerzo en el páramo',
-      fecha: '2026-11-20',
-      moneda: 'USD',
-      monto: '33.33',
-      con_residuo: true,
-    },
-    llegada: '2026-11-20T15:00:00Z',
-  },
-];
-
-let colaGastosMock: ItemColaGasto[] = [
-  {
-    orden: 1,
-    clave_idempotencia: 'cola-1',
-    grupo_id: 'grp-1',
-    cuerpo: {
-      concepto: 'Cena de despedida',
-      monto: '45.00',
-      fecha: '2026-11-21',
-    },
-    estado: 'pendiente',
-    motivo_rechazo: null,
-  },
-  {
-    orden: 2,
-    clave_idempotencia: 'cola-2',
-    grupo_id: 'grp-1',
-    cuerpo: {
-      concepto: 'Taxi aeropuerto',
-      monto: '20.00',
-      fecha: '2026-11-21',
-    },
-    estado: 'rechazado',
-    motivo_rechazo: 'El grupo fue cerrado por el administrador.',
-  },
-];
-
-const checkIsTauri = () =>
-  !FORZAR_SIMULACION &&
-  typeof window !== 'undefined' &&
-  Boolean((window as any).__TAURI_INTERNALS__);
-
 export async function obtenerCuentaGrupo(grupoId: string): Promise<string> {
-  if (!checkIsTauri()) {
-    return cuentasGrupoMock[grupoId] ?? '';
-  }
-
   const res = await invoke<string | null>('obtener_cuenta_grupo', {
     grupo_id: grupoId,
   });
@@ -117,15 +59,6 @@ export async function elegirCuentaDeGrupo(
   cuentaId: string,
   monedaGrupo: string,
 ): Promise<void> {
-  if (!checkIsTauri()) {
-    cuentasGrupoMock[grupoId] = cuentaId;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    if (cuentaId) {
-      pendientesMock = pendientesMock.filter((p) => p.grupo_id !== grupoId);
-    }
-    return;
-  }
-
   await invoke('elegir_cuenta_grupo', {
     grupo_id: grupoId,
     moneda_grupo: monedaGrupo,
@@ -134,60 +67,21 @@ export async function elegirCuentaDeGrupo(
 }
 
 export async function obtenerEstadoSincronizacion(): Promise<EstadoSincronizacion> {
-  if (!checkIsTauri()) {
-    return {
-      ultima_sincronizacion: ultimaSincronizacionMock,
-      pendientes: pendientesMock.length,
-      en_cola: colaGastosMock.filter((i) => i.estado === 'pendiente').length,
-    };
-  }
-
   return await invoke<EstadoSincronizacion>('estado_sincronizacion');
 }
 
 export async function ejecutarSincronizar(): Promise<ResultadoSincronizar> {
-  if (!checkIsTauri()) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const ahora = new Date().toISOString();
-    ultimaSincronizacionMock = ahora;
-    return {
-      aplicados: 0,
-      pendientes: pendientesMock.length,
-      ignorados: 0,
-      ultima_sincronizacion: ahora,
-      enviados: 0,
-      rechazados: colaGastosMock.filter((i) => i.estado === 'rechazado').length,
-    };
-  }
-
-  const res = await invoke<ResultadoSincronizar>('sincronizar');
-  if (res?.ultima_sincronizacion) {
-    ultimaSincronizacionMock = res.ultima_sincronizacion;
-  }
-  return res;
+  return await invoke<ResultadoSincronizar>('sincronizar');
 }
 
 export async function listarPendientesAplicar(): Promise<PendienteAplicar[]> {
-  if (!checkIsTauri()) {
-    return [...pendientesMock];
-  }
-
   return await invoke<PendienteAplicar[]>('listar_pendientes');
 }
 
 export async function listarColaGastos(): Promise<ItemColaGasto[]> {
-  if (!checkIsTauri()) {
-    return [...colaGastosMock];
-  }
-
   return await invoke<ItemColaGasto[]>('listar_cola');
 }
 
 export async function reiniciarCursorDemo(): Promise<void> {
-  if (!checkIsTauri()) {
-    ultimaSincronizacionMock = null;
-    return;
-  }
-
   await invoke('reiniciar_cursor');
 }
