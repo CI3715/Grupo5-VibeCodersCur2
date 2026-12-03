@@ -13,3 +13,4 @@ serde.workspace = true
 thiserror.workspace = true
 rust_decimal.workspace = true
 uuid = { version = "1.27.0", features = ["v5"] }
+unicode-normalization = "0.1"

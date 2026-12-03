@@ -1,7 +1,8 @@
 use dominio::cambio::MonedaCreada;
 use dominio::libro::{
-    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
-    MovimientoRegistrado, TasaEliminada, TasaRegistrada,
+    CategoriaArchivada, CategoriaCreada, CategoriaEliminada, CategoriaRenombrada, CuentaCreada,
+    GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    PresupuestoDefinido, PresupuestoQuitado, TasaEliminada, TasaRegistrada,
 };
 
 /// Datos específicos de cualquiera de los eventos que forman parte
@@ -14,14 +15,17 @@ use dominio::libro::{
 pub enum DatosEvento {
     CuentaCreada(CuentaCreada),
     CategoriaCreada(CategoriaCreada),
+    CategoriaRenombrada(CategoriaRenombrada),
+    CategoriaArchivada(CategoriaArchivada),
+    CategoriaEliminada(CategoriaEliminada),
+    PresupuestoDefinido(PresupuestoDefinido),
+    PresupuestoQuitado(PresupuestoQuitado),
     MovimientoRegistrado(MovimientoRegistrado),
     MovimientoCorregido(MovimientoCorregido),
-
     TasaRegistrada(TasaRegistrada),
     TasaEliminada(TasaEliminada),
     MonedaBaseCambiada(MonedaBaseCambiada),
     MonedaCreada(MonedaCreada),
-
     /// Una parte de gasto de grupo ya aplicada localmente.
     GastoDeGrupoAplicado(GastoDeGrupoAplicado),
 }
@@ -33,6 +37,11 @@ impl DatosEvento {
         match self {
             DatosEvento::CuentaCreada(_) => CuentaCreada::TIPO,
             DatosEvento::CategoriaCreada(_) => CategoriaCreada::TIPO,
+            DatosEvento::CategoriaRenombrada(_) => CategoriaRenombrada::TIPO,
+            DatosEvento::CategoriaArchivada(_) => CategoriaArchivada::TIPO,
+            DatosEvento::CategoriaEliminada(_) => CategoriaEliminada::TIPO,
+            DatosEvento::PresupuestoDefinido(_) => PresupuestoDefinido::TIPO,
+            DatosEvento::PresupuestoQuitado(_) => PresupuestoQuitado::TIPO,
             DatosEvento::MovimientoRegistrado(_) => MovimientoRegistrado::TIPO,
             DatosEvento::MovimientoCorregido(_) => MovimientoCorregido::TIPO,
             DatosEvento::TasaRegistrada(_) => TasaRegistrada::TIPO,
@@ -50,7 +59,11 @@ impl DatosEvento {
     pub fn cuenta_id(&self) -> Option<&str> {
         match self {
             DatosEvento::CuentaCreada(evento) => Some(&evento.cuenta_id),
-            DatosEvento::CategoriaCreada(_) => None,
+            DatosEvento::CategoriaCreada(_)
+            | DatosEvento::CategoriaRenombrada(_)
+            | DatosEvento::CategoriaArchivada(_)
+            | DatosEvento::CategoriaEliminada(_) => None,
+            DatosEvento::PresupuestoDefinido(_) | DatosEvento::PresupuestoQuitado(_) => None,
             DatosEvento::MovimientoRegistrado(evento) => Some(&evento.cuenta_id),
             DatosEvento::MovimientoCorregido(evento) => Some(&evento.cuenta_id),
             DatosEvento::TasaRegistrada(_)
@@ -203,4 +216,8 @@ pub trait AlmacenEventos {
 
     /// Cuenta personal elegida para el grupo, si existe.
     fn cuenta_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error>;
+
+    /// Categoría local asignada a un grupo, si existe.
+    /// None significa que se usa "Otros gastos" por defecto.
+    fn categoria_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error>;
 }

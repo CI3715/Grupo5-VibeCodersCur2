@@ -12,8 +12,9 @@ use aplicacion::puertos::{
 use dominio::cambio::MonedaCreada;
 
 use dominio::libro::{
-    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
-    MovimientoRegistrado, TasaEliminada, TasaRegistrada,
+    CategoriaArchivada, CategoriaCreada, CategoriaEliminada, CategoriaRenombrada, CuentaCreada,
+    GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    PresupuestoDefinido, PresupuestoQuitado, TasaEliminada, TasaRegistrada,
 };
 
 use crate::sqlite_eventos::{
@@ -34,6 +35,16 @@ fn evento_libro_a_fila(evento: EventoLibro) -> Result<EventoAlmacenado, ErrorAlm
         DatosEvento::CuentaCreada(datos) => serde_json::to_string(datos),
 
         DatosEvento::CategoriaCreada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::CategoriaRenombrada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::CategoriaArchivada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::CategoriaEliminada(datos) => serde_json::to_string(datos),
+
+        DatosEvento::PresupuestoDefinido(datos) => serde_json::to_string(datos),
+
+        DatosEvento::PresupuestoQuitado(datos) => serde_json::to_string(datos),
 
         DatosEvento::MovimientoRegistrado(datos) => serde_json::to_string(datos),
 
@@ -86,6 +97,24 @@ impl AlmacenEventos for AlmacenEventosSqlite {
 
                         CategoriaCreada::TIPO => {
                             serde_json::from_str(&evento.datos).map(DatosEvento::CategoriaCreada)
+                        }
+
+                        CategoriaRenombrada::TIPO => serde_json::from_str(&evento.datos)
+                            .map(DatosEvento::CategoriaRenombrada),
+
+                        CategoriaArchivada::TIPO => {
+                            serde_json::from_str(&evento.datos).map(DatosEvento::CategoriaArchivada)
+                        }
+
+                        CategoriaEliminada::TIPO => {
+                            serde_json::from_str(&evento.datos).map(DatosEvento::CategoriaEliminada)
+                        }
+
+                        PresupuestoDefinido::TIPO => serde_json::from_str(&evento.datos)
+                            .map(DatosEvento::PresupuestoDefinido),
+
+                        PresupuestoQuitado::TIPO => {
+                            serde_json::from_str(&evento.datos).map(DatosEvento::PresupuestoQuitado)
                         }
 
                         MovimientoRegistrado::TIPO => serde_json::from_str(&evento.datos)
@@ -190,6 +219,10 @@ impl AlmacenEventos for AlmacenEventosSqlite {
             .collect::<Result<Vec<_>, _>>()?;
 
         AlmacenEventosSqlite::importar(self, &filas)
+    }
+
+    fn categoria_de_grupo(&self, grupo_id: &str) -> Result<Option<String>, Self::Error> {
+        AlmacenEventosSqlite::categoria_de_grupo(self, grupo_id)
     }
 }
 
@@ -336,5 +369,63 @@ mod tests {
 
         let eventos = AlmacenEventos::listar(&almacen).expect("no se pudo listar");
         assert_eq!(eventos.len(), 1);
+    }
+
+    #[test]
+    fn guarda_y_recupera_categoria_renombrada() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().unwrap();
+
+        let evento = EventoLibro {
+            id: "evento-1".to_string(),
+            momento: "2026-12-03T10:00:00Z".to_string(),
+            dispositivo_origen: "laptop".to_string(),
+            datos: DatosEvento::CategoriaRenombrada(CategoriaRenombrada {
+                categoria_id: "cat-1".to_string(),
+                nombre: "Alimentación".to_string(),
+            }),
+        };
+
+        AlmacenEventos::guardar(&mut almacen, evento.clone()).unwrap();
+
+        let recuperados = AlmacenEventos::listar(&almacen).unwrap();
+
+        assert_eq!(recuperados, vec![evento]);
+    }
+
+    #[test]
+    fn guarda_y_recupera_eventos_de_presupuesto() {
+        let mut almacen = AlmacenEventosSqlite::en_memoria().unwrap();
+
+        let eventos = vec![
+            EventoLibro {
+                id: "evento-presupuesto-1".to_string(),
+                momento: "2026-11-01T10:00:00Z".to_string(),
+                dispositivo_origen: "laptop".to_string(),
+                datos: DatosEvento::PresupuestoDefinido(PresupuestoDefinido {
+                    categoria_id: "cat-alimentacion".to_string(),
+                    limite: "60000.00".to_string(),
+                    moneda: "VES".to_string(),
+                    umbral: "0.8".to_string(),
+                    desde_mes: "2026-11".to_string(),
+                }),
+            },
+            EventoLibro {
+                id: "evento-presupuesto-2".to_string(),
+                momento: "2026-12-01T10:00:00Z".to_string(),
+                dispositivo_origen: "laptop".to_string(),
+                datos: DatosEvento::PresupuestoQuitado(PresupuestoQuitado {
+                    categoria_id: "cat-alimentacion".to_string(),
+                    desde_mes: Some("2026-12".to_string()),
+                }),
+            },
+        ];
+
+        for evento in &eventos {
+            AlmacenEventos::guardar(&mut almacen, evento.clone()).unwrap();
+        }
+
+        let recuperados = AlmacenEventos::listar(&almacen).unwrap();
+
+        assert_eq!(recuperados, eventos);
     }
 }

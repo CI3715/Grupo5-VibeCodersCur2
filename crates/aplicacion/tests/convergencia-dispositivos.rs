@@ -39,6 +39,7 @@ fn libro_inicial() -> Vec<EventoLibro> {
                 } else {
                     TipoMovimiento::Gasto
                 },
+                padre_id: None,
             }),
         });
     }

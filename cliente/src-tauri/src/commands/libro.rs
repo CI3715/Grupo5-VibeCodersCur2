@@ -35,8 +35,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use cifrado::{ErrorCifrado, ParametrosKdf};
 use dominio::cambio::MonedaCreada;
 use dominio::libro::{
-    CategoriaCreada, CuentaCreada, GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido,
-    MovimientoRegistrado, TasaEliminada, TasaRegistrada,
+    CategoriaArchivada, CategoriaCreada, CategoriaEliminada, CategoriaRenombrada, CuentaCreada,
+    GastoDeGrupoAplicado, MonedaBaseCambiada, MovimientoCorregido, MovimientoRegistrado,
+    PresupuestoDefinido, PresupuestoQuitado, TasaEliminada, TasaRegistrada,
 };
 use infraestructura::sqlite_eventos::AlmacenEventosSqlite;
 use infraestructura::transporte_carpeta::TransporteCarpeta;
@@ -444,6 +445,20 @@ mod nucleo {
         let (tipo, datos) = match evento.datos {
             DatosEvento::CuentaCreada(datos) => (CuentaCreada::TIPO, a_valor(&datos)?),
             DatosEvento::CategoriaCreada(datos) => (CategoriaCreada::TIPO, a_valor(&datos)?),
+            DatosEvento::CategoriaRenombrada(datos) => {
+                (CategoriaRenombrada::TIPO, a_valor(&datos)?)
+            }
+
+            DatosEvento::CategoriaArchivada(datos) => (CategoriaArchivada::TIPO, a_valor(&datos)?),
+
+            DatosEvento::CategoriaEliminada(datos) => (CategoriaEliminada::TIPO, a_valor(&datos)?),
+
+            DatosEvento::PresupuestoDefinido(datos) => {
+                (PresupuestoDefinido::TIPO, a_valor(&datos)?)
+            }
+
+            DatosEvento::PresupuestoQuitado(datos) => (PresupuestoQuitado::TIPO, a_valor(&datos)?),
+
             DatosEvento::MovimientoRegistrado(datos) => {
                 (MovimientoRegistrado::TIPO, a_valor(&datos)?)
             }
@@ -581,6 +596,26 @@ mod nucleo {
         let datos = match registro.tipo.as_str() {
             CuentaCreada::TIPO => DatosEvento::CuentaCreada(desde_valor(registro.datos)?),
             CategoriaCreada::TIPO => DatosEvento::CategoriaCreada(desde_valor(registro.datos)?),
+            CategoriaRenombrada::TIPO => {
+                DatosEvento::CategoriaRenombrada(desde_valor(registro.datos)?)
+            }
+
+            CategoriaArchivada::TIPO => {
+                DatosEvento::CategoriaArchivada(desde_valor(registro.datos)?)
+            }
+
+            CategoriaEliminada::TIPO => {
+                DatosEvento::CategoriaEliminada(desde_valor(registro.datos)?)
+            }
+
+            PresupuestoDefinido::TIPO => {
+                DatosEvento::PresupuestoDefinido(desde_valor(registro.datos)?)
+            }
+
+            PresupuestoQuitado::TIPO => {
+                DatosEvento::PresupuestoQuitado(desde_valor(registro.datos)?)
+            }
+
             MovimientoRegistrado::TIPO => {
                 DatosEvento::MovimientoRegistrado(desde_valor(registro.datos)?)
             }
@@ -620,6 +655,11 @@ mod nucleo {
         let no_vacio = |valor: &str| !valor.trim().is_empty();
         let decimal_valido = |valor: &str| decimal_texto_valido(valor, true, None);
         let fecha_valida = |valor: &str| NaiveDate::parse_from_str(valor, "%Y-%m-%d").is_ok();
+        let mes_valido = |mes: &str| {
+            mes.len() == 7
+                && mes.as_bytes()[4] == b'-'
+                && NaiveDate::parse_from_str(&format!("{mes}-01"), "%Y-%m-%d").is_ok()
+        };
         let valido = match datos {
             DatosEvento::CuentaCreada(d) => {
                 no_vacio(&d.cuenta_id)
@@ -628,6 +668,33 @@ mod nucleo {
                     && decimal_valido(&d.saldo_inicial)
             }
             DatosEvento::CategoriaCreada(d) => no_vacio(&d.categoria_id) && no_vacio(&d.nombre),
+            DatosEvento::CategoriaRenombrada(d) => no_vacio(&d.categoria_id) && no_vacio(&d.nombre),
+
+            DatosEvento::CategoriaArchivada(d) => no_vacio(&d.categoria_id),
+
+            DatosEvento::CategoriaEliminada(d) => no_vacio(&d.categoria_id),
+
+            DatosEvento::PresupuestoDefinido(d) => {
+                no_vacio(&d.categoria_id)
+                    && no_vacio(&d.moneda)
+                    && decimal_texto_valido(&d.limite, false, None)
+                    && d.limite
+                        .parse::<rust_decimal::Decimal>()
+                        .is_ok_and(|valor| valor > rust_decimal::Decimal::ZERO)
+                    && decimal_texto_valido(&d.umbral, false, None)
+                    && d.umbral
+                        .parse::<rust_decimal::Decimal>()
+                        .is_ok_and(|valor| {
+                            valor > rust_decimal::Decimal::ZERO
+                                && valor < rust_decimal::Decimal::ONE
+                        })
+                    && mes_valido(&d.desde_mes)
+            }
+
+            DatosEvento::PresupuestoQuitado(d) => {
+                no_vacio(&d.categoria_id) && d.desde_mes.as_deref().is_none_or(mes_valido)
+            }
+
             DatosEvento::MovimientoRegistrado(d) => {
                 no_vacio(&d.movimiento_id)
                     && no_vacio(&d.cuenta_id)

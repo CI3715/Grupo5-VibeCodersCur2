@@ -4,11 +4,13 @@ use crate::puertos::{
 
 use dominio::cambio::{ErrorMonto, Monto};
 use dominio::libro::{
-    Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Fecha, IdMovimiento, Movimiento, calcular_saldo,
+    Ajuste, Categoria, Cuenta, ErrorCuenta, ErrorMovimiento, Fecha, IdCategoria, IdMovimiento,
+    Movimiento, calcular_saldo,
 };
 
-use super::categorias::{categorias_disponibles, tipo_desde_codigo};
+use super::categorias::tipo_desde_codigo;
 use super::monedas::monedas_disponibles;
+use super::proyeccion_categorias::proyectar_categorias;
 
 /// Datos necesarios para registrar un ingreso o gasto.
 ///
@@ -136,16 +138,27 @@ where
             }
         })?;
 
-        // Las categorías disponibles son las incluidas de fábrica
-        // más las creadas por el usuario.
-        let categorias = categorias_disponibles(&eventos);
+        // Reconstruimos las categorías y excluimos las que
+        // no pueden utilizarse en movimientos nuevos.
+        let categorias = proyectar_categorias(&eventos);
 
-        let categoria = categorias
+        let seleccionada = categorias
             .iter()
-            .find(|categoria| categoria.id().valor() == solicitud.categoria_id)
+            .find(|categoria| {
+                categoria.id == solicitud.categoria_id
+                    && !categoria.archivada
+                    && !categoria.eliminada
+            })
             .ok_or_else(|| ErrorRegistrarMovimiento::CategoriaNoExiste {
                 categoria_id: solicitud.categoria_id.clone(),
             })?;
+
+        let categoria = Categoria::nueva_con_padre(
+            IdCategoria::nuevo(&seleccionada.id),
+            &seleccionada.nombre,
+            seleccionada.tipo,
+            seleccionada.padre_id.clone(),
+        );
 
         // El reloj se inyecta para que la validación de fecha futura
         // pueda probarse sin depender de la fecha real del equipo.
@@ -158,7 +171,7 @@ where
             tipo,
             &solicitud.monto,
             &solicitud.fecha,
-            categoria,
+            &categoria,
             hoy,
         )
         .map_err(ErrorRegistrarMovimiento::Movimiento)?;

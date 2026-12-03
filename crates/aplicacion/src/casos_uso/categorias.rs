@@ -1,7 +1,5 @@
 use dominio::libro::{Categoria, IdCategoria, TipoMovimiento};
 
-use crate::puertos::{DatosEvento, EventoLibro};
-
 /// Devuelve las categorías incluidas de fábrica por la aplicación.
 ///
 /// Los identificadores son estables para que puedan utilizarse
@@ -34,24 +32,6 @@ pub fn categorias_de_fabrica() -> Vec<Categoria> {
     .collect()
 }
 
-/// Categorías disponibles: las de fábrica más las creadas por el usuario
-/// (eventos CategoriaCreada). Si una de fábrica también quedó guardada
-/// como evento (por ejemplo, al cargarlas en la base), aparece una sola vez.
-pub(crate) fn categorias_disponibles(eventos: &[EventoLibro]) -> Vec<Categoria> {
-    let mut categorias = categorias_de_fabrica();
-
-    for evento in eventos {
-        if let DatosEvento::CategoriaCreada(datos) = &evento.datos {
-            let categoria = Categoria::desde_evento(datos);
-            if !categorias.iter().any(|c| c.id() == categoria.id()) {
-                categorias.push(categoria);
-            }
-        }
-    }
-
-    categorias
-}
-
 /// Convierte el código recibido desde la capa exterior
 /// al tipo utilizado por el dominio.
 pub(crate) fn tipo_desde_codigo(codigo: &str) -> Option<TipoMovimiento> {
@@ -73,38 +53,56 @@ pub(crate) fn codigo_tipo(tipo: TipoMovimiento) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn evento_categoria(id: &str, nombre: &str, tipo: TipoMovimiento) -> EventoLibro {
-        let categoria = Categoria::nueva(IdCategoria::nuevo(id), nombre, tipo);
-        EventoLibro {
-            id: format!("evento-{id}"),
-            momento: "2026-10-22T12:00:00Z".to_string(),
-            dispositivo_origen: "test".to_string(),
-            datos: DatosEvento::CategoriaCreada(categoria.evento_creacion()),
-        }
-    }
+    use std::collections::HashSet;
 
     #[test]
-    fn incluye_las_de_fabrica_y_las_creadas() {
-        let eventos = vec![evento_categoria("cat-1", "Mascotas", TipoMovimiento::Gasto)];
+    fn conserva_las_categorias_de_fabrica() {
+        let categorias = categorias_de_fabrica();
 
-        let disponibles = categorias_disponibles(&eventos);
-
-        assert_eq!(disponibles.len(), categorias_de_fabrica().len() + 1);
-        assert!(disponibles.iter().any(|c| c.id().valor() == "cat-1"));
-    }
-
-    #[test]
-    fn no_repite_las_de_fabrica_guardadas_como_eventos() {
-        // Lo que deja `cargar_categorias_de_fabrica` de infraestructura.
-        let eventos: Vec<EventoLibro> = categorias_de_fabrica()
+        let ids: Vec<&str> = categorias
             .iter()
-            .map(|c| evento_categoria(c.id().valor(), c.nombre(), c.tipo()))
+            .map(|categoria| categoria.id().valor())
             .collect();
 
         assert_eq!(
-            categorias_disponibles(&eventos).len(),
-            categorias_de_fabrica().len()
+            ids,
+            vec![
+                "cat-alimentacion",
+                "cat-transporte",
+                "cat-servicios",
+                "cat-salud",
+                "cat-educacion",
+                "cat-entretenimiento",
+                "cat-otros-gastos",
+                "cat-salario",
+                "cat-ventas",
+                "cat-regalos",
+                "cat-otros-ingresos",
+            ]
         );
+    }
+
+    #[test]
+    fn las_categorias_de_fabrica_tienen_ids_unicos() {
+        let categorias = categorias_de_fabrica();
+
+        let ids: HashSet<&str> = categorias
+            .iter()
+            .map(|categoria| categoria.id().valor())
+            .collect();
+
+        assert_eq!(ids.len(), categorias.len());
+    }
+
+    #[test]
+    fn convierte_correctamente_los_tipos_de_movimiento() {
+        assert_eq!(tipo_desde_codigo(" GASTO "), Some(TipoMovimiento::Gasto));
+
+        assert_eq!(tipo_desde_codigo("Ingreso"), Some(TipoMovimiento::Ingreso));
+
+        assert_eq!(tipo_desde_codigo("otro"), None);
+
+        assert_eq!(codigo_tipo(TipoMovimiento::Gasto), "gasto");
+        assert_eq!(codigo_tipo(TipoMovimiento::Ingreso), "ingreso");
     }
 }

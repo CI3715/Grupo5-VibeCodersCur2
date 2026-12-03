@@ -25,10 +25,81 @@ pub struct CategoriaCreada {
     pub categoria_id: String,
     pub nombre: String,
     pub tipo: TipoMovimiento,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padre_id: Option<String>,
 }
 
 impl CategoriaCreada {
     pub const TIPO: &str = "CategoriaCreada";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoriaRenombrada {
+    pub categoria_id: String,
+    pub nombre: String,
+}
+
+impl CategoriaRenombrada {
+    pub const TIPO: &str = "CategoriaRenombrada";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoriaArchivada {
+    pub categoria_id: String,
+}
+
+impl CategoriaArchivada {
+    pub const TIPO: &str = "CategoriaArchivada";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoriaEliminada {
+    pub categoria_id: String,
+}
+
+impl CategoriaEliminada {
+    pub const TIPO: &str = "CategoriaEliminada";
+}
+
+/// Define o modifica el presupuesto mensual de una categoría.
+/// Los cambios aplican desde el mes indicado y no alteran
+/// los presupuestos de meses anteriores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresupuestoDefinido {
+    pub categoria_id: String,
+
+    /// Monto positivo representado como texto decimal.
+    pub limite: String,
+
+    /// Código de moneda, por ejemplo "VES".
+    pub moneda: String,
+
+    /// Proporción entre 0 y 1. Ejemplo: "0.8" equivale a 80%.
+    pub umbral: String,
+
+    /// Primer mes de vigencia: "AAAA-MM".
+    pub desde_mes: String,
+}
+
+impl PresupuestoDefinido {
+    pub const TIPO: &str = "PresupuestoDefinido";
+}
+
+/// Quita un presupuesto desde un mes determinado.
+/// No modifica los presupuestos históricos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresupuestoQuitado {
+    pub categoria_id: String,
+
+    /// Opcional para conservar compatibilidad con registros
+    /// anteriores que solo contienen categoria_id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desde_mes: Option<String>,
+}
+
+impl PresupuestoQuitado {
+    pub const TIPO: &str = "PresupuestoQuitado";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,5 +245,57 @@ mod tests {
             serde_json::from_value::<CuentaCreada>(json).unwrap(),
             evento
         );
+    }
+
+    #[test]
+    fn presupuesto_definido_se_serializa_correctamente() {
+        let evento = PresupuestoDefinido {
+            categoria_id: "cat-alimentacion".to_string(),
+            limite: "60000.00".to_string(),
+            moneda: "VES".to_string(),
+            umbral: "0.8".to_string(),
+            desde_mes: "2026-11".to_string(),
+        };
+
+        let json = serde_json::to_value(&evento).unwrap();
+
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "categoria_id": "cat-alimentacion",
+                "limite": "60000.00",
+                "moneda": "VES",
+                "umbral": "0.8",
+                "desde_mes": "2026-11"
+            })
+        );
+
+        let recuperado: PresupuestoDefinido = serde_json::from_value(json).unwrap();
+
+        assert_eq!(recuperado, evento);
+    }
+
+    #[test]
+    fn presupuesto_quitado_admite_eventos_sin_desde_mes() {
+        let json = serde_json::json!({
+            "categoria_id": "cat-alimentacion"
+        });
+
+        let evento: PresupuestoQuitado = serde_json::from_value(json).unwrap();
+
+        assert_eq!(evento.categoria_id, "cat-alimentacion");
+        assert_eq!(evento.desde_mes, None);
+    }
+
+    #[test]
+    fn presupuesto_quitado_guarda_el_mes_cuando_se_indica() {
+        let evento = PresupuestoQuitado {
+            categoria_id: "cat-alimentacion".to_string(),
+            desde_mes: Some("2026-12".to_string()),
+        };
+
+        let json = serde_json::to_value(&evento).unwrap();
+
+        assert_eq!(json["desde_mes"], "2026-12");
     }
 }

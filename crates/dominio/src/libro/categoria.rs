@@ -13,28 +13,41 @@ impl IdCategoria {
     }
 }
 
-/// Categoria de ingresos o de gastos.
+/// Categoría de ingreso o gasto, con un padre opcional.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Categoria {
     id: IdCategoria,
     nombre: String,
     tipo: TipoMovimiento,
+    padre_id: Option<String>,
 }
 
 impl Categoria {
+    /// Conserva el constructor anterior para categorías principales.
     pub fn nueva(id: IdCategoria, nombre: &str, tipo: TipoMovimiento) -> Categoria {
+        Self::nueva_con_padre(id, nombre, tipo, None)
+    }
+
+    pub fn nueva_con_padre(
+        id: IdCategoria,
+        nombre: &str,
+        tipo: TipoMovimiento,
+        padre_id: Option<String>,
+    ) -> Categoria {
         Categoria {
             id,
             nombre: nombre.trim().to_string(),
             tipo,
+            padre_id,
         }
     }
 
     pub fn desde_evento(evento: &CategoriaCreada) -> Categoria {
-        Categoria::nueva(
+        Self::nueva_con_padre(
             IdCategoria::nuevo(&evento.categoria_id),
             &evento.nombre,
             evento.tipo,
+            evento.padre_id.clone(),
         )
     }
 
@@ -43,6 +56,7 @@ impl Categoria {
             categoria_id: self.id.valor().to_string(),
             nombre: self.nombre.clone(),
             tipo: self.tipo,
+            padre_id: self.padre_id.clone(),
         }
     }
 
@@ -56,6 +70,10 @@ impl Categoria {
 
     pub fn tipo(&self) -> TipoMovimiento {
         self.tipo
+    }
+
+    pub fn padre_id(&self) -> Option<&str> {
+        self.padre_id.as_deref()
     }
 }
 
