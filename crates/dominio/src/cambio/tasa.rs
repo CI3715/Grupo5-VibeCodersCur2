@@ -649,6 +649,44 @@ mod tests {
     }
 
     #[test]
+    fn valora_cada_gasto_con_la_tasa_de_su_fecha() {
+        let catalogo = catalogo_de_fabrica();
+        let hoy = Fecha::desde_texto("2026-11-30").unwrap();
+        let crear = |id: &str, valor: &str, fecha: &str| {
+            Tasa::registrar(
+                IdTasa::nuevo(id),
+                &catalogo,
+                "USD",
+                "VES",
+                valor,
+                fecha,
+                "BCV",
+                hoy,
+            )
+            .unwrap()
+        };
+        let tasas = [
+            crear("t-nov-01", "887", "2026-11-01"),
+            crear("t-nov-20", "900", "2026-11-20"),
+        ];
+
+        let tasa_pizza =
+            seleccionar_tasa_vigente(&tasas, Fecha::desde_texto("2026-11-10").unwrap()).unwrap();
+        let tasa_gasto_posterior =
+            seleccionar_tasa_vigente(&tasas, Fecha::desde_texto("2026-11-22").unwrap()).unwrap();
+
+        assert_eq!(tasa_pizza.valor(), Decimal::from(887));
+        assert_eq!(
+            tasa_pizza.convertir_directa(Decimal::from(30)),
+            Decimal::from(26610)
+        );
+        assert_eq!(tasa_gasto_posterior.valor(), Decimal::from(900));
+        assert!(
+            seleccionar_tasa_vigente(&tasas, Fecha::desde_texto("2026-10-31").unwrap()).is_none()
+        );
+    }
+
+    #[test]
     fn conversion_directa_e_inversa_no_redondean() {
         let tasa = tasa("887", "2026-10-28").unwrap();
 
