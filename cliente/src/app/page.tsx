@@ -227,6 +227,28 @@ export default function Home() {
                   >
                     Tasas
                   </Link>
+                  {/* Nuevas rutas de la Entrega 9 */}
+                  <Link
+                    href="/categorias"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Categorías y subcategorías
+                  </Link>
+                  <Link
+                    href="/gastoPorCategoria"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Gasto por Categoría
+                  </Link>
+                  <Link
+                    href="/presupuestos"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Presupuestos
+                  </Link>
 
                   {/* Sección Social (Entrega 6) */}
                   <button
@@ -345,12 +367,12 @@ export default function Home() {
           </div>
 
           <div className="flex gap-2 items-center">
-            <button
+           {/* <button
               onClick={() => setMostrarNuevaCategoria(true)}
               className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer"
             >
               <span className="text-lg leading-none">+</span> Nueva categoría
-            </button>
+            </button>*/}
             <button
               onClick={() => { setErroresForm({}); setMostrarModal(true); }}
               className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium px-4 py-2.5 rounded-xl transition shadow-sm flex items-center gap-2 cursor-pointer"
@@ -589,21 +611,33 @@ export default function Home() {
           </div>
         )}
 
-        {/* Modales de la Entrega 3 */}
+        {/* Modales de la Entrega 3 y adaptacion para la 9 */}
         {registrandoEn && registrandoEn.id && (
           <FormularioMovimiento
             cuenta={{ id: registrandoEn.id, nombre: registrandoEn.nombre, saldo: registrandoEn.saldo }}
             moneda={monedaDe(registrandoEn.moneda)}
             onCerrar={() => setRegistrandoEn(null)}
             onRegistrado={async (movimiento) => {
-              setAviso(
-                movimiento.saldo_negativo
-                  ? `Movimiento registrado. ${registrandoEn.nombre} quedó en negativo.`
-                  : `Movimiento registrado en ${registrandoEn.nombre}.`,
-              );
-              setRegistrandoEn(null);
-              setVersionDetalle((v) => v + 1);
-              await cargarDatos();
+              const baseAviso = movimiento.saldo_negativo
+                ? `Movimiento registrado. ${registrandoEn.nombre} quedó en negativo.`
+                : `Movimiento registrado en ${registrandoEn.nombre}.`;
+
+              const textoAvisos =
+                Array.isArray(movimiento.avisos) && movimiento.avisos.length > 0
+                  ? ' ' +
+                    movimiento.avisos
+                      .map((a) =>
+                        a.excedido
+                          ? `⚠️ Presupuesto de «${a.categoria}» excedido (${a.gastado} / ${a.limite}).`
+                          : `⚠️ Presupuesto de «${a.categoria}» cerca del límite (${a.gastado} / ${a.limite}).`
+                     )
+                      .join(' ')
+                  : '';
+
+             setAviso(baseAviso + textoAvisos);
+             setRegistrandoEn(null);
+             setVersionDetalle((v) => v + 1);
+             await cargarDatos();
             }}
           />
         )}
@@ -611,9 +645,9 @@ export default function Home() {
         {mostrarNuevaCategoria && (
           <FormularioCategoria
             onCerrar={() => setMostrarNuevaCategoria(false)}
-            onCreada={(categoria) => {
+            onCreada={() => {
               setMostrarNuevaCategoria(false);
-              setAviso(`Categoría «${categoria.nombre}» creada.`);
+              setAviso('Categoría creada.');
             }}
           />
         )}

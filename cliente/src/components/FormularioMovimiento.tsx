@@ -5,8 +5,10 @@ import {
   aErrorCampo,
   listarCategorias,
   registrarMovimiento,
+  sugerirCategoria,
   type Categoria,
   type MovimientoDto,
+  type SugerenciaCategoria,
   type TipoMovimiento,
 } from '../services/movimientosService';
 import { aUnidades, deUnidades, fechaDeHoy, formatearMonto } from '../utils/montos';
@@ -33,11 +35,43 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
   const [enviando, setEnviando] = useState(false);
   const [creandoCategoria, setCreandoCategoria] = useState(false);
 
+  // Sugerencia automática al escribir la nota (Entrega 9)
+  const [sugerencia, setSugerencia] = useState<SugerenciaCategoria | null>(null);
+  const [seleccionManual, setSeleccionManual] = useState(false);
+
   useEffect(() => {
-    listarCategorias()
+    listarCategorias(false)
       .then(setCategorias)
       .catch(() => setErrores({ general: 'No se pudieron cargar las categorías.' }));
   }, []);
+
+  // Consulta sugerir_categoria mientras se escribe la nota (solo para gastos y si no eligió manualmente)
+  useEffect(() => {
+    if (tipo !== 'gasto' || seleccionManual) return;
+
+    const texto = nota.trim();
+    if (texto.length < 3) {
+      setSugerencia(null);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await sugerirCategoria(texto);
+        if (res && categorias.some((c) => c.id === res.categoria_id && c.tipo === 'gasto')) {
+          setSugerencia(res);
+          setCategoriaId(res.categoria_id);
+          limpiarErrorCategoria();
+        } else {
+          setSugerencia(null);
+        }
+      } catch {
+        // Silencioso: si falla la sugerencia el usuario elige manualmente
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [nota, tipo, seleccionManual, categorias]);
 
   const categoriasDelTipo = categorias.filter((c) => c.tipo === tipo);
 
@@ -54,6 +88,8 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
   const cambiarTipo = (nuevo: TipoMovimiento) => {
     setTipo(nuevo);
     setCategoriaId('');
+    setSugerencia(null);
+    setSeleccionManual(false);
     limpiarErrorCategoria();
   };
 
@@ -63,6 +99,15 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
       delete resto.categoria;
       return resto;
     });
+
+  const handleCambioCategoriaManual = (nuevoId: string) => {
+    setCategoriaId(nuevoId);
+    setSeleccionManual(nuevoId !== '');
+    if (sugerencia && nuevoId !== sugerencia.categoria_id) {
+      setSugerencia(null);
+    }
+    limpiarErrorCategoria();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,18 +163,29 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
             </div>
           </Campo>
 
+          <Campo etiqueta="Nota (opcional)" error={errores.nota} htmlFor="movimiento-nota">
+            <input
+              id="movimiento-nota"
+              type="text"
+              value={nota}
+              onChange={(e) => setNota(e.target.value)}
+              placeholder="Ej. Mercado del sábado"
+              className={claseControl(errores.nota)}
+            />
+          </Campo>
+
           <Campo etiqueta="Categoría" error={errores.categoria} htmlFor="movimiento-categoria">
             <div className="flex gap-2">
               <select
                 id="movimiento-categoria"
                 value={categoriaId}
-                onChange={(e) => setCategoriaId(e.target.value)}
+                onChange={(e) => handleCambioCategoriaManual(e.target.value)}
                 className={claseControl(errores.categoria)}
               >
                 <option value="">Elige una categoría…</option>
                 {categoriasDelTipo.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.nombre}
+                    {c.padre_id ? `↳ ${c.nombre}` : c.nombre}
                   </option>
                 ))}
               </select>
@@ -142,6 +198,25 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
                 + Nueva
               </button>
             </div>
+
+            {sugerencia && categoriaId === sugerencia.categoria_id && (
+              <p className="mt-1.5 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                <span>
+                  <strong className="font-semibold">Sugerida:</strong> {sugerencia.motivo}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSugerencia(null);
+                    setCategoriaId('');
+                    setSeleccionManual(true);
+                  }}
+                  className="text-[11px] underline text-blue-800 hover:text-blue-950 shrink-0 cursor-pointer"
+                >
+                  Quitar
+                </button>
+              </p>
+            )}
           </Campo>
 
           <Campo etiqueta={`Monto (${moneda.simbolo})`} error={errores.monto} htmlFor="movimiento-monto">
@@ -164,17 +239,6 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
               max={fechaDeHoy()}
               onChange={(e) => setFecha(e.target.value)}
               className={claseControl(errores.fecha)}
-            />
-          </Campo>
-
-          <Campo etiqueta="Nota (opcional)" error={errores.nota} htmlFor="movimiento-nota">
-            <input
-              id="movimiento-nota"
-              type="text"
-              value={nota}
-              onChange={(e) => setNota(e.target.value)}
-              placeholder="Ej. Mercado del sábado"
-              className={claseControl(errores.nota)}
             />
           </Campo>
 
@@ -202,12 +266,22 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
           tipoInicial={tipo}
           encima
           onCerrar={() => setCreandoCategoria(false)}
-          onCreada={(categoria) => {
-            setCategorias((actuales) => [...actuales, categoria]);
-            if (categoria.tipo !== tipo) setTipo(categoria.tipo);
-            setCategoriaId(categoria.id);
-            limpiarErrorCategoria();
+          onCreada={async () => {
             setCreandoCategoria(false);
+            try {
+              const actualizadas = await listarCategorias(false);
+              setCategorias(actualizadas);
+              const delTipo = actualizadas.filter((c) => c.tipo === tipo);
+              const ultima = delTipo[delTipo.length - 1];
+              if (ultima) {
+                setCategoriaId(ultima.id);
+                setSeleccionManual(true);
+                setSugerencia(null);
+                limpiarErrorCategoria();
+              }
+            } catch {
+              // Si falla la recarga, el usuario conserva la lista anterior
+            }
           }}
         />
       )}

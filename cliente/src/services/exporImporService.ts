@@ -62,19 +62,9 @@ export interface EstadoSincronizacionLibroResponse {
   ultima_sincronizacion: string | null;
 }
 
-const FORZAR_SIMULACION = false;
-
-function esEntornoTauri(): boolean {
-  return (
-    !FORZAR_SIMULACION &&
-    typeof window !== 'undefined' &&
-    Boolean((window as any).__TAURI_INTERNALS__)
-  );
-}
-
 /**
- * Traduce los errores del contrato a mensajes claros para el usuario,
- * evitando mostrar trazas técnicas o detalles internos del sistema.
+- Traduce los errores del contrato a mensajes claros para el usuario,
+- evitando mostrar trazas técnicas o detalles internos del sistema.
  */
 export function formatearErrorLibro(err: any): string {
   let payload = err;
@@ -118,23 +108,6 @@ export function formatearErrorLibro(err: any): string {
 export async function exportarLibro(
   data: ExportarLibroRequest
 ): Promise<ExportarLibroResponse> {
-  if (!esEntornoTauri()) {
-    await new Promise((resolve) => setTimeout(resolve, 350));
-    if (!data.ruta.trim()) {
-      throw {
-        tipo: 'archivo_invalido',
-        mensaje: 'Debes indicar una ruta de destino para exportar.',
-      } satisfies ErrorContratoLibro;
-    }
-    if (data.cifrar && (!data.frase || data.frase.length < 12)) {
-      throw {
-        tipo: 'frase_incorrecta',
-        mensaje: 'La frase debe tener al menos 12 caracteres.',
-      } satisfies ErrorContratoLibro;
-    }
-    return { eventos: 44 };
-  }
-
   return await invoke<ExportarLibroResponse>('exportar_libro', {
     ruta: data.ruta,
     cifrar: data.cifrar,
@@ -145,21 +118,6 @@ export async function exportarLibro(
 export async function importarLibro(
   data: ImportarLibroRequest
 ): Promise<ImportarLibroResponse> {
-  if (!esEntornoTauri()) {
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    if (!data.ruta.trim()) {
-      throw {
-        tipo: 'archivo_invalido',
-        mensaje: 'Debes seleccionar un archivo válido para importar.',
-      } satisfies ErrorContratoLibro;
-    }
-    return {
-      nuevos: 4,
-      existentes: 40,
-      rechazados: [],
-    };
-  }
-
   return await invoke<ImportarLibroResponse>('importar_libro', {
     ruta: data.ruta,
     frase: data.frase || undefined,
@@ -169,17 +127,6 @@ export async function importarLibro(
 export async function configurarSincronizacionLibro(
   data: ConfigurarSincronizacionRequest
 ): Promise<void> {
-  if (!esEntornoTauri()) {
-    await new Promise((resolve) => setTimeout(resolve, 350));
-    if (!data.destino.trim()) {
-      throw {
-        tipo: 'destino_inaccesible',
-        mensaje: 'Debes indicar una ruta o URL de destino.',
-      } satisfies ErrorContratoLibro;
-    }
-    return;
-  }
-
   await invoke('configurar_sincronizacion', {
     tipo: data.tipo,
     destino: data.destino,
@@ -189,29 +136,9 @@ export async function configurarSincronizacionLibro(
 }
 
 export async function sincronizarLibro(): Promise<SincronizarLibroResponse> {
-  if (!esEntornoTauri()) {
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    return {
-      enviados: 2,
-      recibidos: 4,
-      rechazados: [],
-      ultima_sincronizacion: new Date().toLocaleString('es-VE'),
-    };
-  }
-
   return await invoke<SincronizarLibroResponse>('sincronizar_libro');
 }
 
 export async function estadoSincronizacionLibro(): Promise<EstadoSincronizacionLibroResponse> {
-  if (!esEntornoTauri()) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    return {
-      configurada: false,
-      tipo: null,
-      destino: null,
-      ultima_sincronizacion: null,
-    };
-  }
-
   return await invoke<EstadoSincronizacionLibroResponse>('estado_sincronizacion_libro');
 }

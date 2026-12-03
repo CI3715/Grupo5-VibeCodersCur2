@@ -16,6 +16,8 @@ import {
 } from '../../services/socialService';
 import { listarMonedas, MonedaCatalogo } from '../../services/cambioService';
 import { obtenerCuentas, Cuenta } from '../../services/pingService';
+import { elegirCategoriaGrupo } from '../../services/socialService';
+import { listarCategorias, type Categoria } from '../../services/categoriasService';
 import {
   EstadoSincronizacion,
   PendienteAplicar,
@@ -56,6 +58,10 @@ export default function GruposPage() {
   const [cuentasPersonales, setCuentasPersonales] = useState<Cuenta[]>([]);
   const [cuentaGrupoActual, setCuentaGrupoActual] = useState<string>('');
   const [guardandoCuentaGrupo, setGuardandoCuentaGrupo] = useState(false);
+  
+  const [categoriasGasto, setCategoriasGasto] = useState<Categoria[]>([]);
+  const [categoriaGrupoActual, setCategoriaGrupoActual] = useState<string>('');
+  const [guardandoCategoriaGrupo, setGuardandoCategoriaGrupo] = useState(false);
 
   const [sincronizando, setSincronizando] = useState(false);
   const [estadoSync, setEstadoSync] = useState<EstadoSincronizacion>({
@@ -198,6 +204,8 @@ export default function GruposPage() {
       setDetalleGrupo(detalle);
       const cuentaGuardada = await obtenerCuentaGrupo(id);
       setCuentaGrupoActual(cuentaGuardada);
+      setCategoriaGrupoActual(detalle.grupo.categoria_id ?? '');
+      
     } catch (err: any) {
       await manejarErrorContrato(err);
     }
@@ -208,6 +216,10 @@ export default function GruposPage() {
       const resGrupos = await listarGrupos();
       setGrupos(resGrupos.grupos);
       setInvitacionesPendientes(resGrupos.invitaciones_pendientes);
+      
+      const cats = await listarCategorias(false).catch(() => []);
+      setCategoriasGasto(cats.filter((c) => c.tipo === 'gasto' && !c.archivada));
+
 
       const resAmigos = await listarAmistades();
       setMisAmigos(resAmigos.amigos);
@@ -343,6 +355,24 @@ export default function GruposPage() {
       setGuardandoCuentaGrupo(false);
     }
   };
+  
+  const handleCambiarCategoriaGrupo = async (categoriaId: string) => {
+     if (!detalleGrupo || !categoriaId) return;
+     const idGrupo = detalleGrupo.grupo.id;
+     setGuardandoCategoriaGrupo(true);
+     try {
+       await elegirCategoriaGrupo(idGrupo, categoriaId);
+       setCategoriaGrupoActual(categoriaId);
+       setGrupos((prev) =>
+         prev.map((g) => (g.id === idGrupo ? { ...g, categoria_id: categoriaId } : g))
+       );
+       setAviso('Categoría del grupo actualizada para futuros gastos compartidos.');
+    } catch (err: any) {
+      await manejarErrorContrato(err, setAviso);
+    } finally {
+      setGuardandoCategoriaGrupo(false);
+    }
+  };
 
   const handleInvitarAmigo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -433,6 +463,29 @@ export default function GruposPage() {
                     className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
                   >
                     Tasas
+                  </Link>
+                  
+                  {/* Nuevas rutas de la Entrega 9 */}
+                  <Link
+                    href="/categorias"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Categorías y subcategorías
+                  </Link>
+                  <Link
+                    href="/gastoPorCategoria"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Gasto por Categoría
+                  </Link>
+                  <Link
+                    href="/presupuestos"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Presupuestos
                   </Link>
 
                   {/* Sección Social (Entrega 6) */}
@@ -796,6 +849,27 @@ export default function GruposPage() {
 			▼
 		      </span>
 		    </div>
+		    
+		    {/* Nuevo selector de categoría de gasto */}
+                   <div className="relative">
+                     <select
+                       id="selector-categoria-grupo"
+                       aria-label="Categoría para gastos de este grupo"
+                       title="Categoría de gasto para tu parte de futuros gastos compartidos"
+                       disabled={guardandoCategoriaGrupo}
+                       value={categoriaGrupoActual}
+                       onChange={(e) => handleCambiarCategoriaGrupo(e.target.value)}
+                       className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer disabled:opacity-60"
+                    >
+                      <option value="">Categoría: 
+</option>
+                      {categoriasGasto.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.padre_id ? `↳ ${cat.nombre}` : `${cat.nombre}`}
+                        </option>
+                    ))}
+                  </select>
+                </div>
 
 		    <button
 		      onClick={() => setMostrarModalGasto(true)}

@@ -183,6 +183,29 @@ export default function PantallaTasas() {
                   <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
                     Tasas
                   </div>
+                  
+                  {/* Nuevas rutas de la Entrega 9 */}
+                  <Link
+                    href="/categorias"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Categorías y subcategorías
+                  </Link>
+                  <Link
+                    href="/gastoPorCategoria"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Gasto por Categoría
+                  </Link>
+                  <Link
+                    href="/presupuestos"
+                    onClick={() => setMenuAbierto(false)}
+                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Presupuestos
+                  </Link>
 
                   {/* Sección Social (Entrega 6) */}
                   <button
