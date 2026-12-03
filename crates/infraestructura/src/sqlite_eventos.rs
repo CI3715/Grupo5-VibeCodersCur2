@@ -453,7 +453,7 @@ impl AlmacenEventosSqlite {
                  FROM eventos
                  WHERE tipo = 'MovimientoRegistrado' AND tipo_mov = 'gasto'
                      AND nota_mov IS NOT NULL AND nota_mov <> ''
-                 ORDER BY fecha_mov ASC, dispositivo ASC, id ASC",
+                 ORDER BY registrado_en ASC, dispositivo ASC, id ASC",
             )
             .map_err(ErrorAlmacen::Lectura)?;
 

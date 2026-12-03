@@ -64,6 +64,7 @@ Registra una categoría personal:
 | `categoria_id` | texto | Identificador de la categoría. |
 | `nombre` | texto | Nombre visible. |
 | `tipo` | texto | `ingreso` o `gasto`. |
+| `padre_id` | texto, opcional | Categoría principal si es una subcategoría (Entrega 9). Si falta o es `null`, es de primer nivel; así los respaldos de la Entrega 8 se siguen importando. |
 
 ### `MovimientoRegistrado`
 
@@ -197,12 +198,7 @@ Quita el límite de gasto vigente de una categoría. No afecta ningún saldo.
 | Campo | Tipo | Descripción |
 |---|---|---|
 | `categoria_id` | texto | Categoría a la que se le quita el límite. |
-
-> Nota: `CategoriaCreada` también va a tener un campo opcional para marcar
-> una categoría como subcategoría de otra (categorías con jerarquía), en
-> cuanto se confirme el nombre exacto del campo. Mientras no esté definido,
-> una `CategoriaCreada` sin ese campo es una categoría de primer nivel, como
-> hoy.
+| `desde_mes` | texto, opcional | Mes `AAAA-MM` desde el que ya no rige el límite; los meses anteriores conservan el suyo. |
 
 ## Validación e importación
 
