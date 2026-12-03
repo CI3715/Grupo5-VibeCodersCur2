@@ -53,6 +53,26 @@ pub fn estado_presupuesto(
     }
 }
 
+pub fn monto_excedido_presupuesto(
+    gastado: Decimal,
+    limite: Decimal,
+) -> Result<Decimal, ErrorEstadoPresupuesto> {
+    if gastado < Decimal::ZERO {
+        return Err(ErrorEstadoPresupuesto::GastoNegativo);
+    }
+    if limite <= Decimal::ZERO {
+        return Err(ErrorEstadoPresupuesto::LimiteNoPositivo);
+    }
+
+    if gastado <= limite {
+        return Ok(Decimal::ZERO);
+    }
+
+    gastado
+        .checked_sub(limite)
+        .ok_or(ErrorEstadoPresupuesto::Desbordamiento)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +120,22 @@ mod tests {
         assert_eq!(
             estado_presupuesto(dec!(0), dec!(60000), dec!(100)),
             Err(ErrorEstadoPresupuesto::UmbralFueraDeRango)
+        );
+    }
+
+    #[test]
+    fn calcula_el_monto_excedido_sin_redondear() {
+        assert_eq!(
+            monto_excedido_presupuesto(dec!(60610), dec!(60000)).unwrap(),
+            dec!(610)
+        );
+        assert_eq!(
+            monto_excedido_presupuesto(dec!(60000), dec!(60000)).unwrap(),
+            Decimal::ZERO
+        );
+        assert_eq!(
+            monto_excedido_presupuesto(dec!(59999.99), dec!(60000)).unwrap(),
+            Decimal::ZERO
         );
     }
 }
