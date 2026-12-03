@@ -95,6 +95,8 @@ pub use archivar_categoria::{ArchivarCategoria, ErrorArchivarCategoria};
 
 pub use renombrar_categoria::{ErrorRenombrarCategoria, RenombrarCategoria};
 
+pub use proyeccion_categorias::{CategoriaProyectada, proyectar_categorias};
+
 pub use proyeccion_presupuestos::{PresupuestoVigente, proyectar_presupuestos};
 
 pub use definir_presupuesto::{

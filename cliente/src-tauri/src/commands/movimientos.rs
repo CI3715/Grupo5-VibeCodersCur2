@@ -16,6 +16,7 @@ use serde::Serialize;
 use tauri::State;
 
 use super::cuentas::ErrorCampoDto;
+use super::presupuestos::{AvisoDto, avisos_al_registrar, informe_del_mes};
 use crate::composicion::Servicios;
 
 #[derive(Debug, Clone, Serialize)]
@@ -24,6 +25,10 @@ pub struct CategoriaDto {
     pub nombre: String,
     /// "ingreso" o "gasto".
     pub tipo: String,
+    pub padre_id: Option<String>,
+    pub archivada: bool,
+    /// Hermana con el mismo nombre tras sincronizar: el usuario archiva una.
+    pub duplicada: bool,
 }
 
 /// Movimiento recién registrado. El monto es positivo; el signo lo da `tipo`.
@@ -39,6 +44,9 @@ pub struct MovimientoDto {
     pub fecha: String,
     pub saldo_resultante: String,
     pub saldo_negativo: bool,
+    /// Presupuestos que este gasto hizo cruzar (umbral o límite). Nunca
+    /// bloquean el registro.
+    pub avisos: Vec<AvisoDto>,
 }
 
 /// Ajuste creado al corregir. `diferencia` es su efecto en el saldo, con
@@ -84,11 +92,13 @@ pub struct DetalleCuentaDto {
     pub movimientos: Vec<MovimientoDetalleDto>,
 }
 
-#[tauri::command]
+/// `invoke('listar_categorias', { incluir_archivadas? })`.
+#[tauri::command(rename_all = "snake_case")]
 pub fn listar_categorias(
     servicios: State<'_, Servicios>,
+    incluir_archivadas: Option<bool>,
 ) -> Result<Vec<CategoriaDto>, ErrorCampoDto> {
-    listar(&servicios)
+    listar(&servicios, incluir_archivadas.unwrap_or(false))
 }
 
 /// `invoke('crear_categoria', { nombre, tipo?, padre_id? })`.
@@ -159,7 +169,10 @@ pub fn detalle_cuenta(
     detalle(&servicios, &cuenta_id)
 }
 
-fn listar(servicios: &Servicios) -> Result<Vec<CategoriaDto>, ErrorCampoDto> {
+pub(crate) fn listar(
+    servicios: &Servicios,
+    incluir_archivadas: bool,
+) -> Result<Vec<CategoriaDto>, ErrorCampoDto> {
     const NO_SE_PUDO_LEER: &str = "No se pudieron cargar las categorías. Intenta de nuevo.";
 
     let almacen = servicios
@@ -167,20 +180,32 @@ fn listar(servicios: &Servicios) -> Result<Vec<CategoriaDto>, ErrorCampoDto> {
         .lock()
         .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
     let categorias = ListarCategorias::nuevo(&*almacen)
-        .ejecutar()
+        .ejecutar_con_archivadas(incluir_archivadas)
         .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_LEER))?;
 
     Ok(categorias
         .into_iter()
         .map(
             |CategoriaListada {
-                 id, nombre, tipo, ..
-             }| CategoriaDto { id, nombre, tipo },
+                 id,
+                 nombre,
+                 tipo,
+                 padre_id,
+                 archivada,
+                 duplicada,
+             }| CategoriaDto {
+                id,
+                nombre,
+                tipo,
+                padre_id,
+                archivada,
+                duplicada,
+            },
         )
         .collect())
 }
 
-fn crear(
+pub(crate) fn crear(
     servicios: &Servicios,
     solicitud: SolicitudCrearCategoria,
 ) -> Result<CategoriaDto, ErrorCampoDto> {
@@ -231,7 +256,7 @@ fn crear(
     Ok(categoria_a_dto(&categoria))
 }
 
-fn registrar(
+pub(crate) fn registrar(
     servicios: &Servicios,
     solicitud: SolicitudRegistrarMovimiento,
 ) -> Result<MovimientoDto, ErrorCampoDto> {
@@ -241,6 +266,23 @@ fn registrar(
         .almacen
         .lock()
         .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR))?;
+
+    // El aviso se decide al registrar: estado del mes antes y después del
+    // gasto. Si el cálculo falla, el gasto se registra igual, sin avisos.
+    let es_gasto = solicitud.tipo.trim() == "gasto";
+    let mes = solicitud
+        .fecha
+        .trim()
+        .get(..7)
+        .unwrap_or_default()
+        .to_string();
+    let antes = if es_gasto {
+        informe_del_mes(&*almacen, &mes).filter(|informe| !informe.presupuestos.is_empty())
+    } else {
+        None
+    };
+    let nota = solicitud.nota.clone();
+
     let resultado = RegistrarMovimiento::nuevo(
         &mut *almacen,
         &servicios.reloj,
@@ -271,7 +313,24 @@ fn registrar(
         de_campo(error.campo(), mensaje)
     })?;
 
-    Ok(movimiento_a_dto(&resultado))
+    let avisos = match &antes {
+        Some(antes) => informe_del_mes(&*almacen, &mes)
+            .map(|despues| avisos_al_registrar(antes, &despues))
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+
+    // Un gasto a mano con nota alimenta la sugerencia: así gana la categoría
+    // que el usuario corrigió frente al diccionario.
+    if resultado.movimiento.tipo() == TipoMovimiento::Gasto
+        && let Ok(mut sugerencias) = servicios.sugerencias.lock()
+    {
+        sugerencias.agregar(nota.as_deref(), resultado.movimiento.categoria_id().valor());
+    }
+
+    let mut dto = movimiento_a_dto(&resultado);
+    dto.avisos = avisos;
+    Ok(dto)
 }
 
 fn corregir(
@@ -377,6 +436,9 @@ fn categoria_a_dto(categoria: &Categoria) -> CategoriaDto {
         id: categoria.id().valor().to_string(),
         nombre: categoria.nombre().to_string(),
         tipo: codigo_tipo(categoria.tipo()).to_string(),
+        padre_id: categoria.padre_id().map(str::to_string),
+        archivada: false,
+        duplicada: false,
     }
 }
 
@@ -391,6 +453,7 @@ fn movimiento_a_dto(resultado: &ResultadoRegistrarMovimiento) -> MovimientoDto {
         fecha: movimiento.fecha().to_string(),
         saldo_resultante: resultado.saldo_resultante.cantidad().to_string(),
         saldo_negativo: resultado.saldo_negativo,
+        avisos: Vec::new(),
     }
 }
 
@@ -619,7 +682,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            listar(&servicios)
+            listar(&servicios, false)
                 .unwrap()
                 .iter()
                 .any(|c| c.id == creada.id)

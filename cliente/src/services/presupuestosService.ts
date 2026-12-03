@@ -6,6 +6,7 @@ export interface PresupuestoItem {
   categoria_id: string;
   categoria: string;
   limite: string;
+  moneda: string;
   umbral: number;
   gastado: string | null;
   porcentaje: number | null;

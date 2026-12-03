@@ -76,6 +76,8 @@ pub struct InformeAvancePresupuestario {
 #[derive(Debug)]
 pub enum ErrorConsultarAvance<E> {
     MesInvalido,
+    /// `desde`/`hasta` no son fechas AAAA-MM-DD o `desde` es posterior.
+    RangoInvalido,
     CuentaNoExiste {
         cuenta_id: String,
     },
@@ -108,6 +110,7 @@ impl<E> ErrorConsultarAvance<E> {
     pub fn campo(&self) -> Option<&str> {
         match self {
             Self::MesInvalido => Some("mes"),
+            Self::RangoInvalido => Some("desde"),
             Self::CuentaNoExiste { .. } => Some("cuenta_id"),
             _ => None,
         }
@@ -138,7 +141,36 @@ where
         if !mes_valido(mes) {
             return Err(ErrorConsultarAvance::MesInvalido);
         }
+        // Las fechas se comparan como texto AAAA-MM-DD: "-31" cubre cualquier mes.
+        self.calcular(&format!("{mes}-01"), &format!("{mes}-31"), Some(mes), cuenta_id)
+    }
 
+    /// Informe por categoría entre dos fechas (AAAA-MM-DD, ambas incluidas).
+    /// Los límites solo se adjuntan si el rango cae dentro de un mismo mes:
+    /// un presupuesto es mensual y no se reparte entre meses.
+    pub fn ejecutar_rango(
+        &self,
+        desde: &str,
+        hasta: &str,
+        cuenta_id: Option<&str>,
+    ) -> Result<InformeAvancePresupuestario, ErrorConsultarAvance<A::Error>> {
+        let fecha = |texto: &str| NaiveDate::parse_from_str(texto, "%Y-%m-%d").ok();
+        match (fecha(desde), fecha(hasta)) {
+            (Some(d), Some(h)) if d <= h => {}
+            _ => return Err(ErrorConsultarAvance::RangoInvalido),
+        }
+        let mes = (desde.get(..7) == hasta.get(..7)).then(|| &desde[..7]);
+        self.calcular(desde, hasta, mes, cuenta_id)
+    }
+
+    fn calcular(
+        &self,
+        desde: &str,
+        hasta: &str,
+        mes_presupuestos: Option<&str>,
+        cuenta_id: Option<&str>,
+    ) -> Result<InformeAvancePresupuestario, ErrorConsultarAvance<A::Error>> {
+        let mes = mes_presupuestos.unwrap_or(&desde[..7]);
         let eventos = self
             .almacen
             .listar()
@@ -157,7 +189,9 @@ where
                 codigo: codigo_base.clone(),
             })?;
 
-        let presupuestos = proyectar_presupuestos(&eventos, mes);
+        let presupuestos = mes_presupuestos
+            .map(|mes| proyectar_presupuestos(&eventos, mes))
+            .unwrap_or_default();
         let cuentas = reconstruir_cuentas(&eventos, &catalogo, cuenta_id)?;
         if let Some(id) = cuenta_id
             && !cuentas.contains_key(id)
@@ -170,7 +204,7 @@ where
         let tasas = tasas_activas(&eventos, &catalogo)?;
         let gastos = extraer_gastos::<A::Error>(
             &eventos,
-            mes,
+            (desde, hasta),
             cuenta_id,
             &cuentas,
             &catalogo,
@@ -441,7 +475,7 @@ fn tasas_activas<E>(
 
 fn extraer_gastos<E>(
     eventos: &[EventoLibro],
-    mes: &str,
+    (desde, hasta): (&str, &str),
     cuenta_filtro: Option<&str>,
     cuentas: &HashMap<String, Cuenta>,
     catalogo: &[dominio::cambio::Moneda],
@@ -463,7 +497,7 @@ fn extraer_gastos<E>(
             {
                 let fecha =
                     Fecha::desde_texto(&datos.fecha).map_err(ErrorConsultarAvance::Fecha)?;
-                if datos.fecha.get(..7) != Some(mes) {
+                if datos.fecha.as_str() < desde || datos.fecha.as_str() > hasta {
                     continue;
                 }
                 let cuenta = cuentas.get(&datos.cuenta_id).ok_or_else(|| {
@@ -495,7 +529,7 @@ fn extraer_gastos<E>(
             {
                 let fecha =
                     Fecha::desde_texto(&datos.fecha).map_err(ErrorConsultarAvance::Fecha)?;
-                if datos.fecha.get(..7) != Some(mes) {
+                if datos.fecha.as_str() < desde || datos.fecha.as_str() > hasta {
                     continue;
                 }
                 let cuenta = cuentas.get(&datos.cuenta_id).ok_or_else(|| {
@@ -737,6 +771,44 @@ mod tests {
         ConsultarAvancePresupuestario::nuevo(almacen)
             .ejecutar("2026-11", cuenta_id)
             .unwrap()
+    }
+
+    #[test]
+    fn el_rango_filtra_por_dia_y_solo_adjunta_limites_dentro_de_un_mes() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        for e in [
+            cuenta("c-1", "USD"),
+            gasto("m-1", "c-1", "cat-alimentacion", "300", "2026-11-02"),
+            gasto("m-2", "c-1", "cat-alimentacion", "190", "2026-11-20"),
+            gasto("m-3", "c-1", "cat-alimentacion", "50", "2026-12-01"),
+            presupuesto("cat-alimentacion", "600", "USD"),
+        ] {
+            almacen.guardar(e).unwrap();
+        }
+        let consulta = ConsultarAvancePresupuestario::nuevo(&almacen);
+
+        let mitad = consulta
+            .ejecutar_rango("2026-11-01", "2026-11-10", None)
+            .unwrap();
+        assert_eq!(
+            mitad.gastos_por_categoria[0].total_en_moneda_base.as_deref(),
+            Some("300.00")
+        );
+        assert_eq!(mitad.presupuestos.len(), 1);
+
+        let dos_meses = consulta
+            .ejecutar_rango("2026-11-01", "2026-12-31", None)
+            .unwrap();
+        assert_eq!(
+            dos_meses.gastos_por_categoria[0].total_en_moneda_base.as_deref(),
+            Some("540.00")
+        );
+        assert!(dos_meses.presupuestos.is_empty());
+
+        assert!(matches!(
+            consulta.ejecutar_rango("2026-11-10", "2026-11-01", None),
+            Err(ErrorConsultarAvance::RangoInvalido)
+        ));
     }
 
     #[test]

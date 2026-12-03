@@ -11,6 +11,7 @@ use infraestructura::sqlite_eventos::{AlmacenEventosSqlite, ruta_base_datos};
 use infraestructura::{GeneradorIdsUuid, RelojSistema};
 
 use crate::adaptadores::{AlmacenSesionKeyring, ClienteSocialHttp};
+use crate::sugerencias::EstadoSugerencias;
 
 /// Carpeta de datos de esta instancia, en vez del `app_data_dir` de Tauri.
 pub const VARIABLE_DATOS: &str = "CUENTAS_CLARAS_DATOS";
@@ -25,6 +26,9 @@ pub struct Servicios {
     pub reloj: RelojSistema,
     pub generador_ids: GeneradorIdsUuid,
     pub dispositivo: IdentificadorDispositivoArchivo,
+    /// Índice de la sugerencia de categoría (Entrega 9). Si se necesitan los
+    /// dos, se toma primero `almacen` y después este.
+    pub sugerencias: Mutex<EstadoSugerencias>,
 }
 
 impl Servicios {
@@ -53,6 +57,7 @@ impl Servicios {
             reloj: RelojSistema,
             generador_ids: GeneradorIdsUuid,
             dispositivo,
+            sugerencias: Mutex::default(),
         })
     }
 
@@ -72,6 +77,7 @@ impl Servicios {
             reloj: RelojSistema,
             generador_ids: GeneradorIdsUuid,
             dispositivo,
+            sugerencias: Mutex::default(),
         }
     }
 }
