@@ -136,6 +136,21 @@ export interface PrevisualizacionCorreccion {
   queda_negativo: boolean;
 }
 
+export interface PrevisualizacionMovimiento {
+  saldo_actual: string;
+  saldo_resultante: string;
+  queda_negativo: boolean;
+}
+
+/** Saldo en que quedaría la cuenta; lo calcula el núcleo y no guarda nada. */
+export async function previsualizarMovimiento(data: {
+  cuenta_id: string;
+  tipo: TipoMovimiento;
+  monto: string;
+}): Promise<PrevisualizacionMovimiento> {
+  return await invoke<PrevisualizacionMovimiento>('previsualizar_movimiento', { ...data });
+}
+
 export async function previsualizarCorreccion(data: CorregirMovimientoRequest): Promise<PrevisualizacionCorreccion> {
   return await invoke<PrevisualizacionCorreccion>('previsualizar_correccion', { ...data });
 }

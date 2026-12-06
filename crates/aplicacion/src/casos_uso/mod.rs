@@ -55,8 +55,8 @@ pub use corregir_movimiento::{
 };
 
 pub use registrar_movimiento::{
-    ErrorRegistrarMovimiento, RegistrarMovimiento, ResultadoRegistrarMovimiento,
-    SolicitudRegistrarMovimiento,
+    ErrorRegistrarMovimiento, PrevisualizacionSaldo, RegistrarMovimiento,
+    ResultadoRegistrarMovimiento, SolicitudRegistrarMovimiento,
 };
 
 pub use detalle_cuenta::{

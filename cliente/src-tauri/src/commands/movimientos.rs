@@ -80,6 +80,15 @@ pub struct MovimientoDetalleDto {
     pub monto_vigente: Option<String>,
 }
 
+/// Respuesta de `previsualizar_movimiento`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct PrevisualizacionMovimientoDto {
+    pub saldo_actual: String,
+    pub saldo_resultante: String,
+    /// El saldo queda por debajo de cero (en cero no).
+    pub queda_negativo: bool,
+}
+
 /// Respuesta de `previsualizar_correccion`.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct PrevisualizacionCorreccionDto {
@@ -156,6 +165,40 @@ pub fn registrar_movimiento(
             nota,
         },
     )
+}
+
+/// `invoke('previsualizar_movimiento', { cuenta_id, tipo, monto })`. No
+/// guarda nada; con un monto todavía inválido llega un error en "monto".
+#[tauri::command(rename_all = "snake_case")]
+pub fn previsualizar_movimiento(
+    servicios: State<'_, Servicios>,
+    cuenta_id: String,
+    tipo: String,
+    monto: String,
+) -> Result<PrevisualizacionMovimientoDto, ErrorCampoDto> {
+    const NO_SE_PUDO: &str = "No se pudo calcular el saldo. Intenta de nuevo.";
+
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO))?;
+    let vista = RegistrarMovimiento::nuevo(
+        &mut *almacen,
+        &servicios.reloj,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .previsualizar_saldo(&cuenta_id, &tipo, monto.trim())
+    .map_err(|e| match &e {
+        ErrorRegistrarMovimiento::Movimiento(m) => de_campo(e.campo(), m.to_string()),
+        _ => ErrorCampoDto::general(&e, NO_SE_PUDO),
+    })?;
+
+    Ok(PrevisualizacionMovimientoDto {
+        saldo_actual: vista.saldo_actual.cantidad().to_string(),
+        saldo_resultante: vista.saldo_resultante.cantidad().to_string(),
+        queda_negativo: vista.saldo_negativo,
+    })
 }
 
 /// `invoke('previsualizar_correccion', { movimiento_id, monto_correcto })`.
