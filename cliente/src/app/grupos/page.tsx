@@ -782,9 +782,11 @@ export default function GruposPage() {
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2.5">Balances del Grupo</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {detalleGrupo.balances.map((b) => {
-                        const num = parseFloat(b.balance);
-                        const esPositivo = num > 0;
-                        const esCero = num === 0;
+                        // El signo se lee del texto: el monto nunca pasa por coma flotante.
+                        const balance = b.balance.trim();
+                        const esCero = /^[+-]?0*(\.0*)?$/.test(balance);
+                        const esPositivo = !esCero && !balance.startsWith('-');
+                        const absoluto = balance.replace(/^[+-]/, '');
                         const simboloMoneda = obtenerSimboloMoneda(detalleGrupo.grupo.moneda);
                         return (
                           <div
@@ -799,7 +801,7 @@ export default function GruposPage() {
                           >
                             <span className="text-xs font-medium truncate">@{b.usuario}</span>
                             <span className="text-base font-bold mt-1">
-                              {esPositivo ? `+${simboloMoneda}${b.balance}` : esCero ? `${simboloMoneda}0.00` : `-${simboloMoneda}${Math.abs(num).toFixed(2)}`}
+                              {esPositivo ? `+${simboloMoneda}${absoluto}` : esCero ? `${simboloMoneda}0.00` : `-${simboloMoneda}${absoluto}`}
                             </span>
                           </div>
                         );

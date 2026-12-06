@@ -15,7 +15,7 @@ import {
 
 import { estadoSesion } from '../../services/authService';
 
-import { fechaDeHoy } from '../../utils/montos';
+import { fechaDeHoy, formatearMonto } from '../../utils/montos';
 import Link from 'next/link';
 import MenuNavegacion from '../../components/MenuNavegacion';
 
@@ -91,11 +91,8 @@ export default function PantallaPatrimonio() {
   const formatearConDecimalesMoneda = (valor: string | number, codigoMoneda: string) => {
     const monedaObj = monedas.find(m => m.codigo === codigoMoneda);
     const decimales = monedaObj ? monedaObj.decimales : 2;
-    const num = Number(valor || 0);
-    return num.toLocaleString('es-VE', {
-      minimumFractionDigits: decimales,
-      maximumFractionDigits: decimales,
-    });
+    // Sin Number(): el monto se formatea como texto, sin pasar por coma flotante.
+    return formatearMonto(String(valor ?? '0'), decimales);
   };
 
   const simboloMoneda = (codigo: string) => {

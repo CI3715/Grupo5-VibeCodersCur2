@@ -13,7 +13,7 @@ import {
   listarMonedas,
   type MonedaCatalogo,
 } from '../../services/cambioService';
-import { fechaDeHoy } from '../../utils/montos';
+import { fechaDeHoy, formatearMonto } from '../../utils/montos';
 import MenuNavegacion from '../../components/MenuNavegacion';
 
 export default function PantallaPresupuestos() {
@@ -129,11 +129,8 @@ export default function PantallaPresupuestos() {
   const formatearMontoBase = (valor: string | number | null, codigo = monedaBase) => {
     const monedaObj = monedas.find((m) => m.codigo === codigo);
     const decimales = monedaObj ? monedaObj.decimales : 2;
-    const num = Number(valor || 0);
-    return num.toLocaleString('es-VE', {
-      minimumFractionDigits: decimales,
-      maximumFractionDigits: decimales,
-    });
+    // Sin Number(): el monto se formatea como texto, sin pasar por coma flotante.
+    return formatearMonto(String(valor ?? '0'), decimales);
   };
 
   const simboloBase = (codigo = monedaBase) => {
