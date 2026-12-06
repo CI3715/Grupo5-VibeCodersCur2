@@ -50,12 +50,13 @@ pub use crear_categoria::{CrearCategoria, ErrorCrearCategoria, SolicitudCrearCat
 pub use listar_categorias::{CategoriaListada, ErrorListarCategorias, ListarCategorias};
 
 pub use corregir_movimiento::{
-    CorregirMovimiento, ErrorCorregirMovimiento, SolicitudCorregirMovimiento,
+    CorregirMovimiento, ErrorCorregirMovimiento, PrevisualizacionCorreccion,
+    SolicitudCorregirMovimiento,
 };
 
 pub use registrar_movimiento::{
-    ErrorRegistrarMovimiento, RegistrarMovimiento, ResultadoRegistrarMovimiento,
-    SolicitudRegistrarMovimiento,
+    ErrorRegistrarMovimiento, PrevisualizacionSaldo, RegistrarMovimiento,
+    ResultadoRegistrarMovimiento, SolicitudRegistrarMovimiento,
 };
 
 pub use detalle_cuenta::{

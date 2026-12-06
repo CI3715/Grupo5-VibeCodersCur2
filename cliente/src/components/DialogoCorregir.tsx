@@ -1,20 +1,22 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   aErrorCampo,
   corregirMovimiento,
+  previsualizarCorreccion,
   type AjusteDto,
+  type PrevisualizacionCorreccion,
   type TipoMovimiento,
 } from '../services/movimientosService';
-import { aUnidades, deUnidades, formatearMonto } from '../utils/montos';
+import { formatearMonto } from '../utils/montos';
 import { AvisoSaldoNegativo, Botones, Campo, ErrorGeneral, Modal, claseControl } from './formulario';
 
 interface Props {
   cuenta: { nombre: string; saldo: string };
   moneda: { simbolo: string; decimales: number };
   /** Solo movimientos originales: la pantalla de detalle no ofrece "Corregir" en un ajuste.
-   *  `monto` es el vigente (original + correcciones anteriores, ver `montoVigente`), sin signo. */
+   *  `monto` es el vigente que calcula el núcleo (`monto_vigente` del detalle), sin signo. */
   movimiento: { id: string; tipo: TipoMovimiento; monto: string; fecha: string; categoria?: string };
   onCerrar: () => void;
   onCorregido: (ajuste: AjusteDto) => void;
@@ -24,32 +26,33 @@ export default function DialogoCorregir({ cuenta, moneda, movimiento, onCerrar, 
   const [montoCorrecto, setMontoCorrecto] = useState('');
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState(false);
+  // El núcleo calcula el ajuste y el saldo resultante, igual que al corregir.
+  const [vista, setVista] = useState<PrevisualizacionCorreccion | null>(null);
 
-  const vigente = aUnidades(movimiento.monto.replace(/^[-+]/, ''), moneda.decimales) ?? BigInt(0);
-  const mostrar = (unidades: bigint) =>
-    `${moneda.simbolo} ${formatearMonto(deUnidades(unidades, moneda.decimales), moneda.decimales)}`;
+  const vigente = movimiento.monto.replace(/^[-+]/, '');
+  const mostrar = (valor: string) => `${moneda.simbolo} ${formatearMonto(valor, moneda.decimales)}`;
 
-  // Cuánto cambia el movimiento (correcto − vigente). Un 0 como monto
-  // correcto es válido: anula el movimiento por completo.
-  const cambio = useMemo(() => {
-    const correcto = aUnidades(montoCorrecto, moneda.decimales);
-    if (correcto === null || correcto < BigInt(0)) return null;
-    return correcto - vigente;
-  }, [montoCorrecto, moneda.decimales, vigente]);
+  useEffect(() => {
+    const monto = montoCorrecto.trim();
+    let vigenteAun = true;
+    const pedir = monto
+      ? previsualizarCorreccion({ movimiento_id: movimiento.id, monto_correcto: monto }).catch(() => null)
+      : Promise.resolve(null);
+    // Un monto a medio escribir ("12,") no tiene vista previa; el error sale al enviar.
+    pedir.then((resultado) => {
+      if (vigenteAun) setVista(resultado);
+    });
+    return () => {
+      vigenteAun = false;
+    };
+  }, [montoCorrecto, movimiento.id]);
 
-  // Efecto del ajuste en el saldo: un gasto mayor lo baja, un ingreso mayor lo sube.
-  const efectoEnSaldo = cambio === null ? null : movimiento.tipo === 'gasto' ? -cambio : cambio;
-  const saldo = aUnidades(cuenta.saldo, moneda.decimales);
-  const saldoResultante = efectoEnSaldo !== null && saldo !== null ? saldo + efectoEnSaldo : null;
-  const quedaNegativo =
-    saldoResultante !== null && saldoResultante < BigInt(0) && efectoEnSaldo! < BigInt(0);
+  const efecto = vista?.diferencia ?? null;
+  const sube = efecto !== null && !efecto.startsWith('-');
+  const quedaNegativo = vista?.queda_negativo ?? false;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (cambio === BigInt(0)) {
-      setErrores({ monto: 'El monto corregido es igual al actual.' });
-      return;
-    }
     setErrores({});
     setEnviando(true);
     try {
@@ -102,17 +105,17 @@ export default function DialogoCorregir({ cuenta, moneda, movimiento, onCerrar, 
             autoFocus
             value={montoCorrecto}
             onChange={(e) => setMontoCorrecto(e.target.value)}
-            placeholder={deUnidades(vigente, moneda.decimales)}
+            placeholder={vigente}
             className={claseControl(errores.monto)}
           />
         </Campo>
 
-        {efectoEnSaldo !== null && efectoEnSaldo !== BigInt(0) && (
+        {efecto !== null && (
           <p className="text-sm text-slate-700">
             Se registrará un ajuste de{' '}
-            <strong className={efectoEnSaldo > BigInt(0) ? 'text-emerald-700' : 'text-rose-700'}>
-              {efectoEnSaldo > BigInt(0) ? '+' : '−'}
-              {mostrar(efectoEnSaldo > BigInt(0) ? efectoEnSaldo : -efectoEnSaldo)}
+            <strong className={sube ? 'text-emerald-700' : 'text-rose-700'}>
+              {sube ? '+' : '−'}
+              {mostrar(efecto.replace(/^-/, ''))}
             </strong>{' '}
             en el saldo.
           </p>
@@ -121,7 +124,7 @@ export default function DialogoCorregir({ cuenta, moneda, movimiento, onCerrar, 
         {quedaNegativo && (
           <AvisoSaldoNegativo>
             Con esta corrección el saldo de <strong>{cuenta.nombre}</strong> quedará en{' '}
-            <strong>{mostrar(saldoResultante!)}</strong>. Puedes corregirlo igual si es correcto.
+            <strong>{mostrar(vista!.saldo_resultante)}</strong>. Puedes corregirlo igual si es correcto.
           </AvisoSaldoNegativo>
         )}
 

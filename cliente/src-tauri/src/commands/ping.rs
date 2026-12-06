@@ -1,12 +1,9 @@
-use std::env;
 use std::error::Error;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-// Se puede cambiar con la variable de entorno SERVER_URL que si http://192.168.1.10:8000
-const URL_POR_DEFECTO: &str = "http://127.0.0.1:8000";
-const TIEMPO_LIMITE: Duration = Duration::from_secs(5);
+use crate::servidor_url::{TIEMPO_CONEXION, TIEMPO_LIMITE, url_servidor};
 
 /// Cuerpo que devuelve GET /ping
 #[derive(Debug, Serialize, Deserialize)]
@@ -28,8 +25,7 @@ pub struct PingResponse {
 
 #[tauri::command]
 pub async fn ping_servidor() -> Result<PingResponse, String> {
-    let url_base = env::var("SERVER_URL").unwrap_or_else(|_| URL_POR_DEFECTO.to_string());
-    hacer_ping(&url_base).await
+    hacer_ping(&url_servidor()).await
 }
 
 async fn hacer_ping(url_base: &str) -> Result<PingResponse, String> {
@@ -37,6 +33,7 @@ async fn hacer_ping(url_base: &str) -> Result<PingResponse, String> {
 
     let cliente = reqwest::Client::builder()
         .timeout(TIEMPO_LIMITE)
+        .connect_timeout(TIEMPO_CONEXION)
         .build()
         .map_err(|e| format!("No se pudo crear el cliente HTTP: {e}"))?;
 

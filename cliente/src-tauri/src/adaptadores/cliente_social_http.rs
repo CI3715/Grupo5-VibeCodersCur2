@@ -4,9 +4,6 @@
 //! usuario y de lo compartido (amistades, grupos y gastos de grupo), nunca
 //! cuentas, movimientos, saldos ni tasas personales (INV-16).
 
-use std::env;
-use std::time::Duration;
-
 use aplicacion::puertos::{
     ClienteSocial, ErrorClienteSocial, MetodoHttp, PeticionSocial, SesionEmitida,
     SolicitudRegistroUsuario, UsuarioSocial,
@@ -15,10 +12,7 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-// La misma variable que usa `ping_servidor`.
-const URL_POR_DEFECTO: &str = "http://127.0.0.1:8000";
-const TIEMPO_LIMITE: Duration = Duration::from_secs(5);
-const TIEMPO_CONEXION: Duration = Duration::from_secs(3);
+use crate::servidor_url::{TIEMPO_CONEXION, TIEMPO_LIMITE, url_servidor};
 
 #[derive(Deserialize)]
 struct UsuarioRespuesta {
@@ -61,9 +55,9 @@ pub struct ClienteSocialHttp {
 }
 
 impl ClienteSocialHttp {
-    /// Usa `SERVER_URL` o, si no está, `http://127.0.0.1:8000`.
+    /// La URL sale de `servidor_url::url_servidor`.
     pub fn desde_entorno() -> Self {
-        Self::nuevo(&env::var("SERVER_URL").unwrap_or_else(|_| URL_POR_DEFECTO.to_string()))
+        Self::nuevo(&url_servidor())
     }
 
     pub fn nuevo(url_base: &str) -> Self {

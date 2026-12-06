@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { aUnidades, deUnidades } from '../utils/montos';
 import {
   listarCategorias,
   crearCategoria,
@@ -71,6 +70,8 @@ export interface MovimientoDetalle {
   es_gasto_grupo?: boolean;
   origen?: string;
   movimiento_original_id: string | null;
+  /** Monto con sus correcciones, sin signo. Solo en los que se pueden corregir. */
+  monto_vigente: string | null;
 }
 
 export interface DetalleCuenta {
@@ -121,27 +122,39 @@ export function aErrorCampo(err: unknown): ErrorCampo {
   return { campo: 'general', mensaje: 'Ocurrió un error inesperado. Intenta de nuevo.' };
 }
 
-/** Monto vigente de un movimiento original: su monto más los ajustes que
--  lo corrigieron. Es el monto del que parte la próxima corrección. */
-export function montoVigente(original: MovimientoDetalle, movimientos: MovimientoDetalle[], decimales: number): string {
-  const sinSigno = (texto: string) => aUnidades(texto.replace(/^\+/, ''), decimales) ?? BigInt(0);
-  let vigente = sinSigno(original.monto);
-  if (vigente < BigInt(0)) vigente = -vigente;
-  for (const ajuste of movimientos) {
-    if (ajuste.es_ajuste && ajuste.movimiento_original_id === original.id) {
-      // El ajuste trae su efecto en el saldo: en un gasto, un efecto negativo es un gasto mayor.
-      const efecto = sinSigno(ajuste.monto);
-      vigente += original.tipo === 'gasto' ? -efecto : efecto;
-    }
-  }
-  return deUnidades(vigente, decimales);
-}
-
 export async function registrarMovimiento(data: RegistrarMovimientoRequest): Promise<MovimientoDto> {
   return await invoke<MovimientoDto>('registrar_movimiento', { ...data, nota: data.nota || null });
 }
 
 /** Devuelve el ajuste creado (el original nunca se modifica). */
+/** Lo calcula el núcleo, igual que la corrección real; no guarda nada. */
+export interface PrevisualizacionCorreccion {
+  /** Efecto en el saldo, con signo. */
+  diferencia: string;
+  saldo_actual: string;
+  saldo_resultante: string;
+  queda_negativo: boolean;
+}
+
+export interface PrevisualizacionMovimiento {
+  saldo_actual: string;
+  saldo_resultante: string;
+  queda_negativo: boolean;
+}
+
+/** Saldo en que quedaría la cuenta; lo calcula el núcleo y no guarda nada. */
+export async function previsualizarMovimiento(data: {
+  cuenta_id: string;
+  tipo: TipoMovimiento;
+  monto: string;
+}): Promise<PrevisualizacionMovimiento> {
+  return await invoke<PrevisualizacionMovimiento>('previsualizar_movimiento', { ...data });
+}
+
+export async function previsualizarCorreccion(data: CorregirMovimientoRequest): Promise<PrevisualizacionCorreccion> {
+  return await invoke<PrevisualizacionCorreccion>('previsualizar_correccion', { ...data });
+}
+
 export async function corregirMovimiento(data: CorregirMovimientoRequest): Promise<AjusteDto> {
   return await invoke<AjusteDto>('corregir_movimiento', { ...data });
 }

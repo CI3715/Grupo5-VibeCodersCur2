@@ -1,43 +1,28 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { estadoSesion, cerrarSesion, DatosUsuario } from '../../services/authService';
-import Link from 'next/link';
+import { estadoSesion, DatosUsuario } from '../../services/authService';
 import { useRouter } from 'next/navigation';
+import MenuNavegacion from '../../components/MenuNavegacion';
 
 export default function PerfilPage() {
   const router = useRouter();
   const [cargando, setCargando] = useState(true);
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
-  const [sesionActiva, setSesionActiva] = useState(false);
   const [sinConexion, setSinConexion] = useState(false);
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
   
-  const [menuAbierto, setMenuAbierto] = useState(false);
-  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
-  const [subnivelRespaldoAbierto, setSubnivelRespaldoAbierto] = useState(false);
 
   // Redirección cuando estado_sesion() devuelve vencida: true (llega una sola vez)
   const redirigirPorSesionVencida = () => {
-    setSesionActiva(false);
     setUsuario(null);
-    setMenuAbierto(false);
-    setSubnivelSocialAbierto(false);
     localStorage.setItem('aviso_sesion', 'Tu sesión venció, inicia sesión de nuevo');
     router.push('/login');
   };
 
-  // Cierre de sesión manual al pulsar "Cerrar sesión"
-  const handleCerrarSesionManual = async () => {
-    try {
-      await cerrarSesion();
-    } catch {
-      // Si falla al cerrar, igual limpiamos el estado local
-    }
-    setSesionActiva(false);
+  // Cierre de sesión desde el menú
+  const alCerrarSesion = () => {
     setUsuario(null);
-    setMenuAbierto(false);
-    setSubnivelSocialAbierto(false);
     router.push('/login');
   };
 
@@ -62,7 +47,6 @@ export default function PerfilPage() {
         }
 
         // 3. Sesión activa válida
-        setSesionActiva(sesion.activa);
         setUsuario(sesion.usuario);
       } catch (err: any) {
         // Solo manejamos los errores definidos en el contrato Tauri:
@@ -94,176 +78,7 @@ export default function PerfilPage() {
         <div className="flex justify-between items-center mb-6 gap-4 shrink-0 px-1 -ml-2">
           <div className="flex items-center gap-3 relative">
             
-            {/* Menú Hamburguesa */}
-            <div>
-              <button
-                onClick={() => {
-                  setMenuAbierto(!menuAbierto);
-                  if (menuAbierto) 
-                  setSubnivelSocialAbierto(false);
-                  setSubnivelRespaldoAbierto(false);
-                }}
-                aria-label="Menú de navegación"
-                className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
-              >
-                ☰
-              </button>
-
-              {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
-                  <Link
-                    href="/"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Mis Cuentas
-                  </Link>
-                  <Link
-                    href="/patrimonio"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Patrimonio
-                  </Link>
-                  <Link
-                    href="/tasas"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Tasas
-                  </Link>
-                  
-                   {/* Nuevas rutas de la Entrega 9 */}
-                  <Link
-                    href="/categorias"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Categorías y subcategorías
-                  </Link>
-                  <Link
-                    href="/gastoPorCategoria"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Gasto por Categoría
-                  </Link>
-                  <Link
-                    href="/presupuestos"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Presupuestos
-                  </Link>
-
-                  {/* Sección Social (Entrega 6) */}
-                  <button
-                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
-                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
-                  >
-                    <span>Social</span>
-                    <span className={`text-xs text-slate-400 transform transition-transform ${subnivelSocialAbierto ? 'rotate-90' : ''}`}>
-                      ▶
-                    </span>
-                  </button>
-
-                  {subnivelSocialAbierto && (
-                    <div className="bg-white border-y border-slate-100 py-1">
-                      <Link
-                        href="/amigos"
-                        onClick={() => {
-                          setMenuAbierto(false);
-                          setSubnivelSocialAbierto(false);
-                        }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                      >
-                        Amigos
-                      </Link>
-                      <Link
-                        href="/grupos"
-                        onClick={() => {
-                          setMenuAbierto(false);
-                          setSubnivelSocialAbierto(false);
-                        }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                      >
-                        Grupos
-                      </Link>
-                    </div>
-                  )}
-                  
-                  {/* Sección Sincronización y copia de seguridad personal */}
-                 <button
-                   onClick={() => setSubnivelRespaldoAbierto(!subnivelRespaldoAbierto)}
-                   className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center gap-2"
-                 >
-                   <span className="leading-snug">Sincronización y copia de seguridad personal</span>
-                   <span className={`text-xs text-slate-400 shrink-0 transform transition-transform ${subnivelRespaldoAbierto ? 'rotate-90' : ''}`}>
-                                   ▶
-                   </span>
-                 </button>
-
-                 {subnivelRespaldoAbierto && (
-                    <div className="bg-white border-y border-slate-100 py-1">
-                       <Link
-                          href="/exportar"
-                          onClick={() => {
-                            setMenuAbierto(false);
-                            setSubnivelRespaldoAbierto(false);
-                          }}
-                          className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                       >
-                          Exportar libro
-                       </Link>
-                       <Link
-                           href="/importar"
-                           onClick={() => {
-                             setMenuAbierto(false);
-                             setSubnivelRespaldoAbierto(false);
-                           }}
-                           className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                         >
-                           Importar una copia
-                      </Link>
-                      <Link
-                         href="/sincronizacion"
-                         onClick={() => {
-                           setMenuAbierto(false);
-                           setSubnivelRespaldoAbierto(false);
-                         }}
-                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                       >
-                         Sincronización entre dispositivos
-                       </Link>
-                     </div>
-                    )}
-
-                  {/* Opciones de Autenticación Condicionales */}
-                  {!sesionActiva ? (
-                    <Link
-                      href="/login"
-                      onClick={() => setMenuAbierto(false)}
-                      className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
-                    >
-                      Iniciar sesión
-                    </Link>
-                  ) : (
-                    <div>
-                      <div className="px-4 py-2.5 text-sm font-medium text-blue-600 bg-slate-50/50 border-b border-slate-100 truncate">
-                        {usuario?.nombre_visible || usuario?.nombre_usuario || 'Usuario'}
-                      </div>
-
-                      <button
-                        onClick={handleCerrarSesionManual}
-                        className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                      >
-                        Cerrar sesión
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <MenuNavegacion onSesionCerrada={alCerrarSesion} />
 
 
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Mi Perfil</h1>

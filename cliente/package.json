@@ -2,6 +2,7 @@
   "name": "cliente",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "dev": "next dev --webpack",
     "build": "next build",
@@ -11,6 +12,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.1",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "next": "16.4.2",
     "react": "19.3.0",
     "react-dom": "19.3.0"

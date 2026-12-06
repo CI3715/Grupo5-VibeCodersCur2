@@ -3,6 +3,7 @@ name = "cifrado"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 # Cifrado de la exportacion y de los lotes de sincronizacion (RF-INT-06)

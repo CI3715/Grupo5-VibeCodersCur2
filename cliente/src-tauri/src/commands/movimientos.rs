@@ -75,6 +75,29 @@ pub struct MovimientoDetalleDto {
     pub es_ajuste: bool,
     pub es_gasto_grupo: bool,
     pub movimiento_original_id: Option<String>,
+    /// Solo en los que se pueden corregir: el monto con sus correcciones,
+    /// sin signo. Es el "monto actual" que muestra el diálogo de corregir.
+    pub monto_vigente: Option<String>,
+}
+
+/// Respuesta de `previsualizar_movimiento`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct PrevisualizacionMovimientoDto {
+    pub saldo_actual: String,
+    pub saldo_resultante: String,
+    /// El saldo queda por debajo de cero (en cero no).
+    pub queda_negativo: bool,
+}
+
+/// Respuesta de `previsualizar_correccion`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct PrevisualizacionCorreccionDto {
+    /// Efecto en el saldo, con signo ("-30.00" lo baja).
+    pub diferencia: String,
+    pub saldo_actual: String,
+    pub saldo_resultante: String,
+    /// La corrección baja el saldo y lo deja por debajo de cero.
+    pub queda_negativo: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -140,6 +163,58 @@ pub fn registrar_movimiento(
             fecha,
             categoria_id,
             nota,
+        },
+    )
+}
+
+/// `invoke('previsualizar_movimiento', { cuenta_id, tipo, monto })`. No
+/// guarda nada; con un monto todavía inválido llega un error en "monto".
+#[tauri::command(rename_all = "snake_case")]
+pub fn previsualizar_movimiento(
+    servicios: State<'_, Servicios>,
+    cuenta_id: String,
+    tipo: String,
+    monto: String,
+) -> Result<PrevisualizacionMovimientoDto, ErrorCampoDto> {
+    const NO_SE_PUDO: &str = "No se pudo calcular el saldo. Intenta de nuevo.";
+
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO))?;
+    let vista = RegistrarMovimiento::nuevo(
+        &mut *almacen,
+        &servicios.reloj,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .previsualizar_saldo(&cuenta_id, &tipo, monto.trim())
+    .map_err(|e| match &e {
+        ErrorRegistrarMovimiento::Movimiento(m) => de_campo(e.campo(), m.to_string()),
+        _ => ErrorCampoDto::general(&e, NO_SE_PUDO),
+    })?;
+
+    Ok(PrevisualizacionMovimientoDto {
+        saldo_actual: vista.saldo_actual.cantidad().to_string(),
+        saldo_resultante: vista.saldo_resultante.cantidad().to_string(),
+        queda_negativo: vista.saldo_negativo,
+    })
+}
+
+/// `invoke('previsualizar_correccion', { movimiento_id, monto_correcto })`.
+/// No guarda nada; si el monto no es válido llega el mismo error que al
+/// corregir.
+#[tauri::command(rename_all = "snake_case")]
+pub fn previsualizar_correccion(
+    servicios: State<'_, Servicios>,
+    movimiento_id: String,
+    monto_correcto: String,
+) -> Result<PrevisualizacionCorreccionDto, ErrorCampoDto> {
+    previsualizar(
+        &servicios,
+        SolicitudCorregirMovimiento {
+            movimiento_id,
+            monto_correcto,
         },
     )
 }
@@ -350,29 +425,61 @@ fn corregir(
         &servicios.dispositivo,
     )
     .ejecutar(solicitud)
-    .map_err(|error| {
-        let mensaje = match &error {
-            // Un ajuste no es un MovimientoRegistrado, así que intentar
-            // corregirlo también cae aquí.
-            ErrorCorregirMovimiento::MovimientoNoExiste { .. } => {
-                "Este movimiento no existe o es un ajuste, que no se puede corregir.".to_string()
-            }
-            ErrorCorregirMovimiento::MovimientoDeGrupo { .. } => {
-                "Los gastos de grupo no se pueden corregir desde aquí.".to_string()
-            }
-            ErrorCorregirMovimiento::CuentaNoExiste { .. } => {
-                "La cuenta de este movimiento ya no existe.".to_string()
-            }
-            ErrorCorregirMovimiento::Cuenta(e) => e.to_string(),
-            ErrorCorregirMovimiento::Movimiento(e) => e.to_string(),
-            ErrorCorregirMovimiento::Almacen(e) => {
-                return ErrorCampoDto::general(e, NO_SE_PUDO_GUARDAR);
-            }
-        };
-        de_campo(error.campo(), mensaje)
-    })?;
+    .map_err(|error| error_correccion(error, NO_SE_PUDO_GUARDAR))?;
 
     Ok(ajuste_a_dto(&ajuste))
+}
+
+fn previsualizar(
+    servicios: &Servicios,
+    solicitud: SolicitudCorregirMovimiento,
+) -> Result<PrevisualizacionCorreccionDto, ErrorCampoDto> {
+    const NO_SE_PUDO: &str = "No se pudo calcular la corrección. Intenta de nuevo.";
+
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO))?;
+    let vista = CorregirMovimiento::nuevo(
+        &mut *almacen,
+        &servicios.reloj,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .previsualizar(&solicitud)
+    .map_err(|error| error_correccion(error, NO_SE_PUDO))?;
+
+    Ok(PrevisualizacionCorreccionDto {
+        diferencia: vista.diferencia,
+        saldo_actual: vista.saldo_actual,
+        saldo_resultante: vista.saldo_resultante,
+        queda_negativo: vista.queda_negativo,
+    })
+}
+
+fn error_correccion<E: std::fmt::Debug>(
+    error: ErrorCorregirMovimiento<E>,
+    no_se_pudo: &str,
+) -> ErrorCampoDto {
+    let mensaje = match &error {
+        // Un ajuste no es un MovimientoRegistrado, así que intentar
+        // corregirlo también cae aquí.
+        ErrorCorregirMovimiento::MovimientoNoExiste { .. } => {
+            "Este movimiento no existe o es un ajuste, que no se puede corregir.".to_string()
+        }
+        ErrorCorregirMovimiento::MovimientoDeGrupo { .. } => {
+            "Los gastos de grupo no se pueden corregir desde aquí.".to_string()
+        }
+        ErrorCorregirMovimiento::CuentaNoExiste { .. } => {
+            "La cuenta de este movimiento ya no existe.".to_string()
+        }
+        ErrorCorregirMovimiento::Cuenta(e) => e.to_string(),
+        ErrorCorregirMovimiento::Movimiento(e) => e.to_string(),
+        ErrorCorregirMovimiento::Almacen(e) => {
+            return ErrorCampoDto::general(e, no_se_pudo);
+        }
+    };
+    de_campo(error.campo(), mensaje)
 }
 
 fn detalle(servicios: &Servicios, cuenta_id: &str) -> Result<DetalleCuentaDto, ErrorCampoDto> {
@@ -410,6 +517,7 @@ fn detalle(servicios: &Servicios, cuenta_id: &str) -> Result<DetalleCuentaDto, E
                 es_ajuste: m.es_ajuste,
                 es_gasto_grupo: m.es_gasto_grupo,
                 movimiento_original_id: m.movimiento_original_id,
+                monto_vigente: m.monto_vigente,
             })
             .collect(),
     })

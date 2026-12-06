@@ -16,7 +16,7 @@
         "title": "Cuentas Claras",
         "width": 1000,
         "height": 700,
-        "minWidth": 400,
+        "minWidth": 360,
         "minHeight": 500,
         "resizable": true,
         "fullscreen": false,

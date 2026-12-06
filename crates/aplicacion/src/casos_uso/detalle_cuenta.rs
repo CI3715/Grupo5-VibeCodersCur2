@@ -28,6 +28,9 @@ pub struct MovimientoDetalle {
     /// marca como gasto de grupo y no ofrece corregirlo (RF-COM-10).
     pub es_gasto_grupo: bool,
     pub movimiento_original_id: Option<String>,
+    /// Solo en los movimientos que se pueden corregir: el monto original más
+    /// sus correcciones, sin signo. Es del que parte la próxima corrección.
+    pub monto_vigente: Option<String>,
 }
 
 /// Información completa de una cuenta y de cómo se compone su saldo.
@@ -173,6 +176,12 @@ where
                             es_ajuste: false,
                             es_gasto_grupo: false,
                             movimiento_original_id: None,
+                            monto_vigente: Some(
+                                Ajuste::monto_vigente(&movimiento, &ajustes)
+                                    .map_err(ErrorDetalleCuenta::Movimiento)?
+                                    .cantidad()
+                                    .to_string(),
+                            ),
                         },
                     ));
                 }
@@ -207,6 +216,7 @@ where
                             es_ajuste: true,
                             es_gasto_grupo: false,
                             movimiento_original_id: Some(ajuste.original_id().valor().to_string()),
+                            monto_vigente: None,
                         },
                     ));
                 }
@@ -228,6 +238,7 @@ where
                             es_ajuste: false,
                             es_gasto_grupo: true,
                             movimiento_original_id: None,
+                            monto_vigente: None,
                         },
                     ));
                 }
@@ -408,6 +419,10 @@ mod tests {
         assert_eq!(ajuste.movimiento_original_id.as_deref(), Some("gasto-1"));
         assert!(!gasto.es_gasto_grupo);
         assert!(!ajuste.es_gasto_grupo);
+
+        // Gasto de 500 corregido a 50: la próxima corrección parte de 50.
+        assert_eq!(gasto.monto_vigente.as_deref(), Some("50.00"));
+        assert_eq!(ajuste.monto_vigente, None);
     }
 
     #[test]

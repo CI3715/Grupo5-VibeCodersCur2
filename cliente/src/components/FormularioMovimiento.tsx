@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   aErrorCampo,
   listarCategorias,
+  previsualizarMovimiento,
   registrarMovimiento,
   sugerirCategoria,
   type Categoria,
@@ -12,7 +13,7 @@ import {
   type TipoMovimiento,
 } from '../services/movimientosService';
 import { opcionesCategoria } from '../services/categoriasService';
-import { aUnidades, deUnidades, fechaDeHoy, formatearMonto } from '../utils/montos';
+import { fechaDeHoy, formatearMonto } from '../utils/montos';
 import FormularioCategoria from './FormularioCategoria';
 import { AvisoSaldoNegativo, Botones, Campo, ErrorGeneral, Modal, claseControl } from './formulario';
 
@@ -76,15 +77,27 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
 
   const categoriasDelTipo = categorias.filter((c) => c.tipo === tipo);
 
-  // Solo un gasto puede dejar el saldo en negativo. Si el monto aún no es
-  // un número válido no se avisa: el comando lo rechazará junto al campo.
-  const saldoResultante = useMemo(() => {
-    const saldo = aUnidades(cuenta.saldo, moneda.decimales);
-    const valor = aUnidades(monto, moneda.decimales);
-    if (tipo !== 'gasto' || saldo === null || valor === null || valor <= BigInt(0)) return null;
-    return saldo - valor;
-  }, [cuenta.saldo, monto, moneda.decimales, tipo]);
-  const quedaNegativo = saldoResultante !== null && saldoResultante < BigInt(0);
+  // Solo un gasto puede dejar el saldo en negativo. El núcleo calcula el
+  // saldo resultante; con un monto aún inválido no hay aviso y el error sale
+  // junto al campo al registrar.
+  const [saldoResultante, setSaldoResultante] = useState<string | null>(null);
+  useEffect(() => {
+    const valor = monto.trim();
+    let vigente = true;
+    const pedir =
+      tipo === 'gasto' && valor
+        ? previsualizarMovimiento({ cuenta_id: cuenta.id, tipo, monto: valor })
+            .then((vista) => (vista.queda_negativo ? vista.saldo_resultante : null))
+            .catch(() => null)
+        : Promise.resolve(null);
+    pedir.then((resultado) => {
+      if (vigente) setSaldoResultante(resultado);
+    });
+    return () => {
+      vigente = false;
+    };
+  }, [cuenta.id, monto, tipo]);
+  const quedaNegativo = saldoResultante !== null;
 
   const cambiarTipo = (nuevo: TipoMovimiento) => {
     setTipo(nuevo);
@@ -227,7 +240,7 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
               inputMode="decimal"
               value={monto}
               onChange={(e) => setMonto(e.target.value)}
-              placeholder={deUnidades(BigInt(0), moneda.decimales)}
+              placeholder={moneda.decimales > 0 ? `0.${'0'.repeat(moneda.decimales)}` : '0'}
               className={claseControl(errores.monto)}
             />
           </Campo>
@@ -247,7 +260,7 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
             <AvisoSaldoNegativo>
               Con este gasto el saldo de <strong>{cuenta.nombre}</strong> quedará en{' '}
               <strong>
-                {moneda.simbolo} {formatearMonto(deUnidades(saldoResultante!, moneda.decimales), moneda.decimales)}
+                {moneda.simbolo} {formatearMonto(saldoResultante!, moneda.decimales)}
               </strong>
               . Puedes registrarlo igual si es correcto.
             </AvisoSaldoNegativo>

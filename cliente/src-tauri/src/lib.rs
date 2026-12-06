@@ -5,6 +5,7 @@ mod adaptadores;
 pub mod commands;
 mod composicion;
 pub mod herramientas;
+mod servidor_url;
 mod sincronizacion;
 mod sugerencias;
 
@@ -34,6 +35,8 @@ pub fn run() {
         commands::movimientos::crear_categoria,
         commands::movimientos::registrar_movimiento,
         commands::movimientos::corregir_movimiento,
+        commands::movimientos::previsualizar_correccion,
+        commands::movimientos::previsualizar_movimiento,
         commands::movimientos::detalle_cuenta,
         commands::categorias::renombrar_categoria,
         commands::categorias::archivar_categoria,
@@ -82,9 +85,15 @@ pub fn run() {
         commands::libro::configurar_sincronizacion,
         commands::libro::sincronizar_libro,
         commands::libro::estado_sincronizacion_libro,
+        commands::informes::informe_patrimonio,
+        commands::informes::informe_gasto_categoria,
+        commands::informes::informe_evolucion_mensual,
+        commands::informes::version_app,
     ]);
 
     tauri::Builder::default()
+        // Entrega 10: "Acerca de" abre la página del Release en el navegador.
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(move |invoke| {
             // Entrega 7: registrar_gasto_grupo pasa por la cola con
             // Idempotency-Key (ver commands/sincronizacion.rs).
