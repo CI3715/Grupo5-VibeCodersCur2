@@ -6,7 +6,6 @@ import {
   DetalleCuenta,
   MovimientoDetalle,
   TipoMovimiento,
-  montoVigente,
   obtenerDetalleCuenta,
 } from '../services/movimientosService';
 import { formatearMonto } from '../utils/montos';
@@ -124,7 +123,7 @@ export default function DetalleCuentaModal({
   onAbrirModalCorregir?.({
     id: mov.id,
     tipo: mov.tipo,
-    monto: montoVigente(mov, movimientos, moneda.decimales),
+    monto: mov.monto_vigente ?? mov.monto.replace(/^[-+]/, ''),
     fecha: mov.fecha,
     categoria: mov.categoria,
   });
@@ -272,7 +271,7 @@ export default function DetalleCuentaModal({
                           {mov.corregido && ajustes.length > 0 && (
                             <p className="text-xs text-slate-600">
                               Corregido con {ajustes.length === 1 ? '1 ajuste' : `${ajustes.length} ajustes`} · monto
-                              vigente {mostrar(montoVigente(mov, movimientos, moneda.decimales))}
+                              vigente {mostrar(mov.monto_vigente ?? mov.monto.replace(/^[-+]/, ''))}
                             </p>
                           )}
 

@@ -2,7 +2,9 @@ use crate::puertos::{
     AlmacenEventos, DatosEvento, EventoLibro, GeneradorIds, IdentificadorDispositivo, Reloj,
 };
 
-use dominio::libro::{Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, IdMovimiento, Movimiento};
+use dominio::libro::{
+    Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, IdMovimiento, Movimiento, calcular_saldo,
+};
 
 use super::monedas::monedas_disponibles;
 
@@ -10,6 +12,17 @@ use super::monedas::monedas_disponibles;
 pub struct SolicitudCorregirMovimiento {
     pub movimiento_id: String,
     pub monto_correcto: String,
+}
+
+/// Vista previa de una corrección, sin guardar nada. Montos sin redondear.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrevisualizacionCorreccion {
+    /// Efecto en el saldo, con signo.
+    pub diferencia: String,
+    pub saldo_actual: String,
+    pub saldo_resultante: String,
+    /// La corrección baja el saldo y lo deja por debajo de cero.
+    pub queda_negativo: bool,
 }
 
 /// Errores que pueden ocurrir al corregir un movimiento.
@@ -86,86 +99,9 @@ where
             .listar()
             .map_err(ErrorCorregirMovimiento::Almacen)?;
 
-        if eventos.iter().any(|evento| {
-            matches!(
-                &evento.datos,
-                DatosEvento::GastoDeGrupoAplicado(datos)
-                    if datos.origen_id == solicitud.movimiento_id
-            )
-        }) {
-            return Err(ErrorCorregirMovimiento::MovimientoDeGrupo {
-                movimiento_id: solicitud.movimiento_id,
-            });
-        }
-
-        // Solamente MovimientoRegistrado puede corregirse.
-        // Los eventos MovimientoCorregido nunca se corrigen directamente.
-        let evento_original = eventos
-            .iter()
-            .find_map(|evento| match &evento.datos {
-                DatosEvento::MovimientoRegistrado(datos)
-                    if datos.movimiento_id == solicitud.movimiento_id =>
-                {
-                    Some(datos)
-                }
-
-                _ => None,
-            })
-            .ok_or_else(|| ErrorCorregirMovimiento::MovimientoNoExiste {
-                movimiento_id: solicitud.movimiento_id.clone(),
-            })?;
-
-        let catalogo = monedas_disponibles(&eventos);
-
-        // Recupera la cuenta del movimiento para reconstruir
-        // correctamente sus montos y moneda.
-        let evento_cuenta = eventos
-            .iter()
-            .find_map(|evento| match &evento.datos {
-                DatosEvento::CuentaCreada(datos)
-                    if datos.cuenta_id == evento_original.cuenta_id =>
-                {
-                    Some(datos)
-                }
-
-                _ => None,
-            })
-            .ok_or_else(|| ErrorCorregirMovimiento::CuentaNoExiste {
-                cuenta_id: evento_original.cuenta_id.clone(),
-            })?;
-
-        let cuenta = Cuenta::desde_evento(evento_cuenta, &catalogo)
-            .map_err(ErrorCorregirMovimiento::Cuenta)?;
-
-        let original = Movimiento::desde_evento(evento_original, &cuenta)
-            .map_err(ErrorCorregirMovimiento::Movimiento)?;
-
-        // Reconstruye solamente las correcciones que corresponden
-        // al movimiento original. Así una segunda corrección parte
-        // del monto vigente, no nuevamente del monto inicial.
-        let anteriores: Vec<Ajuste> = eventos
-            .iter()
-            .filter_map(|evento| match &evento.datos {
-                DatosEvento::MovimientoCorregido(datos)
-                    if datos.movimiento_id == solicitud.movimiento_id =>
-                {
-                    Some(datos)
-                }
-
-                _ => None,
-            })
-            .map(|datos| {
-                Ajuste::desde_evento(datos, &cuenta).map_err(ErrorCorregirMovimiento::Movimiento)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-
-        let ajuste = Ajuste::por_diferencia(
-            IdMovimiento::nuevo(&self.generador_ids.generar()),
-            &original,
-            &anteriores,
-            &solicitud.monto_correcto,
-        )
-        .map_err(ErrorCorregirMovimiento::Movimiento)?;
+        let (ajuste, _) = calcular_ajuste(&eventos, &solicitud, || {
+            IdMovimiento::nuevo(&self.generador_ids.generar())
+        })?;
 
         let evento = EventoLibro {
             id: self.generador_ids.generar(),
@@ -181,6 +117,151 @@ where
 
         Ok(ajuste)
     }
+
+    /// Lo que haría `ejecutar` sin guardar nada: cuánto cambia el saldo y en
+    /// cuánto queda. La interfaz lo muestra mientras se escribe el monto.
+    pub fn previsualizar(
+        &self,
+        solicitud: &SolicitudCorregirMovimiento,
+    ) -> Result<PrevisualizacionCorreccion, ErrorCorregirMovimiento<A::Error>> {
+        let eventos = self
+            .almacen
+            .listar()
+            .map_err(ErrorCorregirMovimiento::Almacen)?;
+
+        let (ajuste, cuenta) = calcular_ajuste(&eventos, solicitud, || {
+            IdMovimiento::nuevo("previsualizacion")
+        })?;
+
+        let id_cuenta = cuenta.id().valor();
+        let mut movimientos = Vec::new();
+        let mut ajustes = Vec::new();
+        for evento in &eventos {
+            match &evento.datos {
+                DatosEvento::MovimientoRegistrado(datos) if datos.cuenta_id == id_cuenta => {
+                    movimientos.push(
+                        Movimiento::desde_evento(datos, &cuenta)
+                            .map_err(ErrorCorregirMovimiento::Movimiento)?,
+                    );
+                }
+                DatosEvento::GastoDeGrupoAplicado(datos) if datos.cuenta_id == id_cuenta => {
+                    movimientos.push(
+                        Movimiento::desde_gasto_de_grupo(datos, &cuenta)
+                            .map_err(ErrorCorregirMovimiento::Movimiento)?,
+                    );
+                }
+                DatosEvento::MovimientoCorregido(datos) if datos.cuenta_id == id_cuenta => {
+                    ajustes.push(
+                        Ajuste::desde_evento(datos, &cuenta)
+                            .map_err(ErrorCorregirMovimiento::Movimiento)?,
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        let monto =
+            |error| ErrorCorregirMovimiento::Movimiento(ErrorMovimiento::MontoInvalido(error));
+        let saldo = calcular_saldo(&cuenta, &movimientos, &ajustes)
+            .map_err(monto)?
+            .saldo;
+        let saldo_resultante = saldo.sumar(ajuste.diferencia()).map_err(monto)?;
+
+        Ok(PrevisualizacionCorreccion {
+            diferencia: ajuste.diferencia().cantidad().to_string(),
+            saldo_actual: saldo.cantidad().to_string(),
+            queda_negativo: saldo_resultante.cantidad().is_sign_negative()
+                && !saldo_resultante.cantidad().is_zero()
+                && ajuste.diferencia().cantidad().is_sign_negative(),
+            saldo_resultante: saldo_resultante.cantidad().to_string(),
+        })
+    }
+}
+
+/// Reconstruye el original y sus correcciones y calcula el ajuste. Lo usan
+/// `ejecutar` y `previsualizar`, así los dos dan siempre lo mismo.
+fn calcular_ajuste<E>(
+    eventos: &[EventoLibro],
+    solicitud: &SolicitudCorregirMovimiento,
+    // El id se pide recién al final: si la corrección no es válida no se
+    // gasta ninguno.
+    id: impl FnOnce() -> IdMovimiento,
+) -> Result<(Ajuste, Cuenta), ErrorCorregirMovimiento<E>> {
+    if eventos.iter().any(|evento| {
+        matches!(
+            &evento.datos,
+            DatosEvento::GastoDeGrupoAplicado(datos)
+                if datos.origen_id == solicitud.movimiento_id
+        )
+    }) {
+        return Err(ErrorCorregirMovimiento::MovimientoDeGrupo {
+            movimiento_id: solicitud.movimiento_id.clone(),
+        });
+    }
+
+    // Solamente MovimientoRegistrado puede corregirse.
+    // Los eventos MovimientoCorregido nunca se corrigen directamente.
+    let evento_original = eventos
+        .iter()
+        .find_map(|evento| match &evento.datos {
+            DatosEvento::MovimientoRegistrado(datos)
+                if datos.movimiento_id == solicitud.movimiento_id =>
+            {
+                Some(datos)
+            }
+
+            _ => None,
+        })
+        .ok_or_else(|| ErrorCorregirMovimiento::MovimientoNoExiste {
+            movimiento_id: solicitud.movimiento_id.clone(),
+        })?;
+
+    let catalogo = monedas_disponibles(eventos);
+
+    // Recupera la cuenta del movimiento para reconstruir
+    // correctamente sus montos y moneda.
+    let evento_cuenta = eventos
+        .iter()
+        .find_map(|evento| match &evento.datos {
+            DatosEvento::CuentaCreada(datos) if datos.cuenta_id == evento_original.cuenta_id => {
+                Some(datos)
+            }
+
+            _ => None,
+        })
+        .ok_or_else(|| ErrorCorregirMovimiento::CuentaNoExiste {
+            cuenta_id: evento_original.cuenta_id.clone(),
+        })?;
+
+    let cuenta =
+        Cuenta::desde_evento(evento_cuenta, &catalogo).map_err(ErrorCorregirMovimiento::Cuenta)?;
+
+    let original = Movimiento::desde_evento(evento_original, &cuenta)
+        .map_err(ErrorCorregirMovimiento::Movimiento)?;
+
+    // Reconstruye solamente las correcciones que corresponden
+    // al movimiento original. Así una segunda corrección parte
+    // del monto vigente, no nuevamente del monto inicial.
+    let anteriores: Vec<Ajuste> = eventos
+        .iter()
+        .filter_map(|evento| match &evento.datos {
+            DatosEvento::MovimientoCorregido(datos)
+                if datos.movimiento_id == solicitud.movimiento_id =>
+            {
+                Some(datos)
+            }
+
+            _ => None,
+        })
+        .map(|datos| {
+            Ajuste::desde_evento(datos, &cuenta).map_err(ErrorCorregirMovimiento::Movimiento)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let ajuste = Ajuste::por_diferencia(id(), &original, &anteriores, &solicitud.monto_correcto)
+        .map_err(ErrorCorregirMovimiento::Movimiento)?;
+
+    Ok((ajuste, cuenta))
 }
 
 #[cfg(test)]
@@ -320,6 +401,67 @@ mod tests {
                     if datos.movimiento_id == "mov-1"
             )
         }));
+    }
+
+    fn previsualizar(
+        almacen: &mut AlmacenEventosMemoria,
+        monto: &str,
+    ) -> PrevisualizacionCorreccion {
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+        let generador = GeneradorIdsFalso::nuevo(vec![]);
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+        CorregirMovimiento::nuevo(almacen, &reloj, &generador, &dispositivo)
+            .previsualizar(&SolicitudCorregirMovimiento {
+                movimiento_id: "mov-1".to_string(),
+                monto_correcto: monto.to_string(),
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn la_vista_previa_da_el_saldo_resultante_sin_guardar() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+        let antes = almacen.listar().unwrap().len();
+
+        // Saldo 1000 - 100 = 900. Bajar el gasto a 40 suma 60.
+        let vista = previsualizar(&mut almacen, "40");
+        assert_eq!(vista.diferencia, "60.00");
+        assert_eq!(vista.saldo_actual, "900.00");
+        assert_eq!(vista.saldo_resultante, "960.00");
+        assert!(!vista.queda_negativo);
+        assert_eq!(almacen.listar().unwrap().len(), antes);
+    }
+
+    #[test]
+    fn la_vista_previa_avisa_si_el_saldo_queda_negativo() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+
+        let vista = previsualizar(&mut almacen, "1000.01");
+        assert_eq!(vista.saldo_resultante, "-0.01");
+        assert!(vista.queda_negativo);
+    }
+
+    #[test]
+    fn la_vista_previa_rechaza_lo_mismo_que_ejecutar() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        preparar_libro(&mut almacen);
+        let reloj = RelojFalso::nuevo("2026-10-20T12:00:00Z");
+        let generador = GeneradorIdsFalso::nuevo(vec![]);
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("test");
+        let caso = CorregirMovimiento::nuevo(&mut almacen, &reloj, &generador, &dispositivo);
+
+        let error = caso
+            .previsualizar(&SolicitudCorregirMovimiento {
+                movimiento_id: "mov-1".to_string(),
+                monto_correcto: "100".to_string(),
+            })
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            ErrorCorregirMovimiento::Movimiento(ErrorMovimiento::MontoSinCambio)
+        ));
     }
 
     #[test]

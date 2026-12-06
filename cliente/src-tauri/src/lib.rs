@@ -35,6 +35,7 @@ pub fn run() {
         commands::movimientos::crear_categoria,
         commands::movimientos::registrar_movimiento,
         commands::movimientos::corregir_movimiento,
+        commands::movimientos::previsualizar_correccion,
         commands::movimientos::detalle_cuenta,
         commands::categorias::renombrar_categoria,
         commands::categorias::archivar_categoria,

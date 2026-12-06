@@ -50,15 +50,7 @@ impl Ajuste {
             return Err(ErrorMovimiento::MontoNoPositivo);
         }
 
-        // Monto vigente = original + ajustes anteriores; no depende del orden
-        let mut vigente = original.monto().cantidad();
-        for ajuste in anteriores
-            .iter()
-            .filter(|a| a.original_id == *original.id())
-        {
-            let cambio = en_monto(original.tipo(), ajuste.diferencia.cantidad());
-            vigente = sumar(vigente, cambio)?;
-        }
+        let vigente = Self::monto_vigente(original, anteriores)?.cantidad();
 
         let cambio = correcto
             .cantidad()
@@ -79,6 +71,20 @@ impl Ajuste {
             diferencia,
             fecha: original.fecha(),
         })
+    }
+
+    /// Monto vigente del original: su monto más los ajustes que lo
+    /// corrigieron. No depende del orden; se ignoran los de otros movimientos.
+    pub fn monto_vigente(
+        original: &Movimiento,
+        ajustes: &[Ajuste],
+    ) -> Result<Monto, ErrorMovimiento> {
+        let mut vigente = original.monto().cantidad();
+        for ajuste in ajustes.iter().filter(|a| a.original_id == *original.id()) {
+            let cambio = en_monto(original.tipo(), ajuste.diferencia.cantidad());
+            vigente = sumar(vigente, cambio)?;
+        }
+        Monto::nuevo(vigente, original.monto().moneda()).map_err(ErrorMovimiento::MontoInvalido)
     }
 
     /// Reconstruye desde su evento con la moneda de su cuenta. No revalida.
@@ -189,6 +195,18 @@ mod tests {
 
     fn texto(monto: &Monto) -> String {
         monto.cantidad().to_string()
+    }
+
+    #[test]
+    fn el_monto_vigente_suma_las_correcciones_del_original() {
+        let gasto = movimiento(TipoMovimiento::Gasto, "100");
+        assert_eq!(texto(&Ajuste::monto_vigente(&gasto, &[]).unwrap()), "100.00");
+        let primera = corregir(&gasto, &[], "80");
+        let segunda = corregir(&gasto, std::slice::from_ref(&primera), "130");
+        assert_eq!(
+            texto(&Ajuste::monto_vigente(&gasto, &[primera, segunda]).unwrap()),
+            "130.00"
+        );
     }
 
     #[test]
