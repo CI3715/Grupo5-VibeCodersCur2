@@ -1,0 +1,24 @@
+# El único build de Docker del repositorio es servidor/Dockerfile. Esto
+# recorta lo que no necesita para compilar serv_cuentas_claras.
+**/target
+.git
+
+# Cliente de escritorio: el servidor no lo usa (solo se copia su
+# Cargo.toml, explícitamente, en el Dockerfile).
+cliente/node_modules
+cliente/.next
+cliente/out
+cliente/src-tauri/target
+cliente/src-tauri/gen
+
+node_modules
+
+# Datos locales y secretos: nunca deben llegar a una imagen.
+*.db
+*.db-journal
+.env
+servidor/.env
+demo-entrega-10/
+
+docs
+scripts

@@ -1,0 +1,29 @@
+# Despliegue del servidor en Render (plan gratuito) + Neon (Postgres).
+# Ver docs/adr/0005-proveedor-de-despliegue-del-servidor.md y
+# docs/despliegue-servidor.md para los pasos manuales (crear el proyecto en
+# Neon, crear el servicio acá o importando este archivo, y pegar los
+# valores reales en el panel).
+services:
+  - type: web
+    name: cuentas-claras-servidor
+    runtime: docker
+    plan: free
+    dockerfilePath: ./servidor/Dockerfile
+    dockerContext: .
+    region: oregon
+    healthCheckPath: /ping
+    envVars:
+      # Cadena de conexión de Neon, con sslmode=require. Se pega en el
+      # panel de Render: no tiene valor acá (sync: false).
+      - key: DATABASE_URL
+        sync: false
+      # Secreto de firma de los tokens de sesión. Generar con, por
+      # ejemplo, `openssl rand -base64 48` y pegarlo en el panel.
+      - key: JWT_SECRETO
+        sync: false
+      # Vigencia del token en minutos. Opcional: si no se define, el
+      # servidor usa 60 por defecto.
+      - key: JWT_VIGENCIA_MINUTOS
+        value: "60"
+    # PORT la define Render automáticamente; el servidor ya la lee
+    # (servidor/src/configuracion.rs) y no hay que declararla acá.

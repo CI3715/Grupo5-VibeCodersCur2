@@ -24,8 +24,15 @@ impl RepositorioUsuariosPostgres {
     /// Conecta y corre las migraciones (`servidor/migrations`) sobre
     /// `database_url`. Falla si Postgres no está disponible o si una
     /// migración ya aplicada fue modificada.
+    ///
+    /// El tiempo de espera del pool es generoso (`ESPERA_POOL`): en
+    /// producción, Neon puede estar dormido y la primera conexión tarda en
+    /// despertarlo.
     pub async fn conectar(database_url: &str) -> Result<Self, sqlx::Error> {
-        let pool = PgPool::connect(database_url).await?;
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(crate::configuracion::ESPERA_POOL)
+            .connect(database_url)
+            .await?;
 
         sqlx::migrate!("./migrations").run(&pool).await?;
 

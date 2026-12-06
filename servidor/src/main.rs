@@ -6,7 +6,6 @@ use serv_cuentas_claras::infraestructura::{
 
 use infraestructura::identificador_dispositivo::IdentificadorDispositivoArchivo;
 use serv_cuentas_claras::routes::{self, EstadoServidor};
-use sqlx::PgPool;
 use std::env;
 use std::path::PathBuf;
 use std::process;
@@ -33,8 +32,11 @@ async fn main() {
         .unwrap_or_else(|error| fallar(&format!("No se pudo preparar Postgres: {error}")));
 
     // Los repositorios sociales utilizan la misma base de datos
-    // compartida del servidor.
-    let pool_social = PgPool::connect(&database_url)
+    // compartida del servidor. Mismo tiempo de espera que la conexión
+    // principal: Neon puede tardar en despertar.
+    let pool_social = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(serv_cuentas_claras::configuracion::ESPERA_POOL)
+        .connect(&database_url)
         .await
         .expect("No se pudo conectar a Postgres para los repositorios sociales");
 
@@ -78,9 +80,10 @@ async fn main() {
     let app =
         routes::con_registro_de_peticiones(app, Arc::new(|linea| println!("[petición] {linea}")));
 
-    // Obtiene la dirección del servidor desde la variable de entorno SERVER_ADDR.
-    // Si no existe, utiliza 127.0.0.1:8000 como valor por defecto.
-    let direction = env::var("SERVER_ADDR").unwrap_or_else(|_| "127.0.0.1:8000".to_string());
+    // Dirección de escucha: siempre 0.0.0.0:<PORT>. Render asigna el
+    // puerto por la variable de entorno PORT y solo enruta tráfico a
+    // 0.0.0.0 (ver servidor/src/configuracion.rs).
+    let direction = serv_cuentas_claras::configuracion::direccion_de_escucha();
 
     // Abre un listener TCP en la dirección configurada.
     let listener = tokio::net::TcpListener::bind(&direction).await.unwrap();
