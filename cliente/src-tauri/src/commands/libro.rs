@@ -312,7 +312,10 @@ fn error_sincronizar_libro(error: ErrorSincronizarLibro) -> ErrorLibroDto {
 /// - `sincronizar`: `SincronizarLibro` de Daniela sobre el puerto
 ///   `TransporteSincronizacion`, con el adaptador de Git de este archivo
 ///   (`TransporteGit`) o el de carpeta.
-mod nucleo {
+// pub: el generador de datos de demo (Entrega 10, ver
+// herramientas::generar_demo) reusa importar_texto() para verificar, con
+// una importación real, que lo que exportó se puede reimportar.
+pub mod nucleo {
     use super::*;
 
     const FORMATO_LIBRO: &str = "cuentas-claras-libro";

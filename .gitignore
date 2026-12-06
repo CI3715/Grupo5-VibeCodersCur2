@@ -38,3 +38,6 @@ Thumbs.db
 
 #Identificador de dispositivo generado al ejecutar
 device_id.txt
+
+#Copias de respaldo de demostración (Entrega 10, generadas localmente)
+/demo-entrega-10/
