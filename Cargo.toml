@@ -24,6 +24,8 @@ members = [
 [workspace.package]
 edition = "2024"
 rust-version = "1.90"
+# Ver LICENSE y docs/adr/0006-licencia-del-proyecto.md
+license = "MIT"
 
 # Versiones compartidas: cada crate las usa con `<nombre>.workspace = true`.
 [workspace.dependencies]
