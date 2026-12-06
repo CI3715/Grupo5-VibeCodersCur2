@@ -1,6 +1,7 @@
 pub mod cambio;
 pub mod categorias;
 pub mod cuentas;
+pub mod informes;
 pub mod libro;
 pub mod movimientos;
 pub mod ping;

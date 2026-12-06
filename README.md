@@ -123,6 +123,14 @@ npm run tauri dev
 
 La primera ejecución de `npm ci` descarga las dependencias del proyecto y puede tardar unos minutos. Para verificar una compilación de producción, puedes ejecutar `npm run build`; no es necesario para iniciar el modo de desarrollo.
 
+### A qué servidor se conecta
+
+- `SERVER_URL` al ejecutar gana siempre (por ejemplo `SERVER_URL=http://127.0.0.1:8000 npm run tauri dev`).
+- `CUENTAS_CLARAS_SERVIDOR` al compilar queda fija dentro del ejecutable. Es la que usa el release.
+- Sin ninguna, `tauri dev` usa `http://127.0.0.1:8000` y `tauri build` usa el servidor de Render (`https://cuentas-claras-servidor-qv0n.onrender.com`).
+
+El servidor de Render se duerme sin tráfico y la primera petición puede tardar cerca de un minuto; la app espera hasta 70 s antes de dar error. "Acerca de" muestra la URL que usa esta compilación y tiene un botón para probar la conexión.
+
 ## Base de datos local
 
 La aplicación de escritorio crea el archivo `cuentas-claras.db` en el directorio de datos de la aplicación. Tauri determina ese directorio según el sistema operativo y el identificador `com.vibecoders.cuentasclaras`:

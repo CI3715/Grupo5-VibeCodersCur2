@@ -9,9 +9,7 @@
 //! monto, fecha, pagador y regla). Nunca cuentas, movimientos, saldos ni
 //! tasas (INV-16).
 
-use std::env;
 use std::future::Future;
-use std::time::Duration;
 
 use aplicacion::puertos::ErrorClienteSocial;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -19,9 +17,7 @@ use serde::Deserialize;
 
 use super::contrato::{LoteRemoto, leer_lote, ruta_cambios};
 
-const URL_POR_DEFECTO: &str = "http://127.0.0.1:8000";
-const TIEMPO_LIMITE: Duration = Duration::from_secs(10);
-const TIEMPO_CONEXION: Duration = Duration::from_secs(3);
+use crate::servidor_url::{TIEMPO_CONEXION, TIEMPO_LIMITE, url_servidor};
 
 /// Nombre del encabezado, tal como lo lee el servidor.
 pub const ENCABEZADO_IDEMPOTENCIA: &str = "Idempotency-Key";
@@ -76,9 +72,9 @@ pub struct ServidorSincronizacionHttp {
 }
 
 impl ServidorSincronizacionHttp {
-    /// La misma variable `SERVER_URL` que usan el resto de los adaptadores.
+    /// La misma URL que el resto de los adaptadores (`servidor_url`).
     pub fn desde_entorno() -> Self {
-        Self::nuevo(&env::var("SERVER_URL").unwrap_or_else(|_| URL_POR_DEFECTO.to_string()))
+        Self::nuevo(&url_servidor())
     }
 
     pub fn nuevo(url_base: &str) -> Self {

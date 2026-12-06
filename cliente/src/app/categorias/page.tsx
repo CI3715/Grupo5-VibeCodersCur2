@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import FormularioCategoria from '../../components/FormularioCategoria';
 import { Botones, ErrorGeneral, Modal } from '../../components/formulario';
@@ -12,7 +11,7 @@ import {
   type Categoria,
   type ErrorCampo,
 } from '../../services/categoriasService';
-import { cerrarSesion, estadoSesion, type DatosUsuario } from '../../services/authService';
+import MenuNavegacion from '../../components/MenuNavegacion';
 
 export default function CategoriasPage() {
   const [categorias, setCategorias] = useState<Categoria[]>([]);
@@ -21,9 +20,6 @@ export default function CategoriasPage() {
   const [cargando, setCargando] = useState(true);
   const [errorGeneral, setErrorGeneral] = useState<string | undefined>(undefined);
 
-  // Sesión para el menú
-  const [sesionActiva, setSesionActiva] = useState(false);
-  const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
 
   // Modal de creación (categoría raíz si categoriaPadre es null, subcategoría si tiene padre)
   const [modalCrear, setModalCrear] = useState<{
@@ -42,9 +38,6 @@ export default function CategoriasPage() {
   const [errorEliminar, setErrorEliminar] = useState<ErrorCampo | null>(null);
   const [procesandoEliminar, setProcesandoEliminar] = useState(false);
 
-  const [menuAbierto, setMenuAbierto] = useState(false);
-  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
-  const [subnivelRespaldoAbierto, setSubnivelRespaldoAbierto] = useState(false);
 
   const cargarCategorias = useCallback(async () => {
     setCargando(true);
@@ -72,37 +65,6 @@ export default function CategoriasPage() {
   useEffect(() => {
     cargarCategorias();
   }, [cargarCategorias]);
-
-  useEffect(() => {
-    let activo = true;
-    estadoSesion()
-      .then((res) => {
-        if (!activo) return;
-        setSesionActiva(res.activa);
-        setUsuario(res.usuario);
-      })
-      .catch(() => {
-        if (!activo) return;
-        setSesionActiva(false);
-        setUsuario(null);
-      });
-    return () => {
-      activo = false;
-    };
-  }, []);
-
-  const handleCerrarSesionManual = async () => {
-    try {
-      await cerrarSesion();
-    } catch {
-      // Limpiar estado local aunque falle el cierre en sesión
-    }
-    setSesionActiva(false);
-    setUsuario(null);
-    setMenuAbierto(false);
-    setSubnivelSocialAbierto(false);
-    setSubnivelRespaldoAbierto(false);
-  };
 
   const arbol = useMemo(() => {
     const padres = categorias.filter((c) => c.padre_id === null);
@@ -190,198 +152,14 @@ export default function CategoriasPage() {
         {/* Cabecera */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            {/* Menú Hamburguesa */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  const siguiente = !menuAbierto;
-                  setMenuAbierto(siguiente);
-                  if (!siguiente) {
-                    setSubnivelSocialAbierto(false);
-                    setSubnivelRespaldoAbierto(false);
-                  }
-                }}
-                aria-label="Menú de navegación"
-                className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
-              >
-                ☰
-              </button>
-
-              {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
-                  <Link
-                    href="/"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Mis Cuentas
-                  </Link>
-                  <Link
-                    href="/patrimonio"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Patrimonio
-                  </Link>
-                  <Link
-                    href="/tasas"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Tasas
-                  </Link>
-                  {/* Nuevas rutas de la Entrega 9 */}
-                  <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
-                    Categorías y subcategorías
-                  </div>
-                  <Link
-                    href="/gastoPorCategoria"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Gasto por Categoría
-                  </Link>
-                  <Link
-                    href="/presupuestos"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Presupuestos
-                  </Link>
-
-                  {/* Sección Social (Entrega 6) */}
-                  <button
-                    type="button"
-                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
-                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
-                  >
-                    <span>Social</span>
-                    <span
-                      className={`text-xs text-slate-400 transform transition-transform ${
-                        subnivelSocialAbierto ? 'rotate-90' : ''
-                      }`}
-                    >
-                      ▶
-                    </span>
-                  </button>
-
-                  {subnivelSocialAbierto && (
-                    <div className="bg-white border-y border-slate-100 py-1">
-                      <Link
-                        href="/amigos"
-                        onClick={() => {
-                          setMenuAbierto(false);
-                          setSubnivelSocialAbierto(false);
-                        }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                      >
-                        Amigos
-                      </Link>
-                      <Link
-                        href="/grupos"
-                        onClick={() => {
-                          setMenuAbierto(false);
-                          setSubnivelSocialAbierto(false);
-                        }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                      >
-                        Grupos
-                      </Link>
-                    </div>
-                  )}
-
-                  {/* Sección Sincronización y copia de seguridad personal */}
-                  <button
-                    type="button"
-                    onClick={() => setSubnivelRespaldoAbierto(!subnivelRespaldoAbierto)}
-                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center gap-2"
-                  >
-                    <span className="leading-snug">
-                      Sincronización y copia de seguridad personal
-                    </span>
-                    <span
-                      className={`text-xs text-slate-400 shrink-0 transform transition-transform ${
-                        subnivelRespaldoAbierto ? 'rotate-90' : ''
-                      }`}
-                    >
-                      ▶
-                    </span>
-                  </button>
-
-                  {subnivelRespaldoAbierto && (
-                    <div className="bg-white border-y border-slate-100 py-1">
-                      <Link
-                        href="/exportar"
-                        onClick={() => {
-                          setMenuAbierto(false);
-                          setSubnivelRespaldoAbierto(false);
-                        }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                      >
-                        Exportar libro
-                      </Link>
-                      <Link
-                        href="/importar"
-                        onClick={() => {
-                          setMenuAbierto(false);
-                          setSubnivelRespaldoAbierto(false);
-                        }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                      >
-                        Importar una copia
-                      </Link>
-                      <Link
-                        href="/sincronizacion"
-                        onClick={() => {
-                          setMenuAbierto(false);
-                          setSubnivelRespaldoAbierto(false);
-                        }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                      >
-                        Sincronización entre dispositivos
-                      </Link>
-                    </div>
-                  )}
-
-                  {/* Opciones de Autenticación Condicionales */}
-                  {!sesionActiva ? (
-                    <Link
-                      href="/login"
-                      onClick={() => setMenuAbierto(false)}
-                      className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
-                    >
-                      Iniciar sesión
-                    </Link>
-                  ) : (
-                    <div>
-                      <Link
-                        href="/perfil"
-                        onClick={() => setMenuAbierto(false)}
-                        className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-white border-b border-slate-100 hover:bg-slate-50 transition truncate"
-                      >
-                        {usuario?.nombre_visible}
-                      </Link>
-
-                      <button
-                        type="button"
-                        onClick={handleCerrarSesionManual}
-                        className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                      >
-                        Cerrar sesión
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <MenuNavegacion />
 
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">
               Categorías y subcategorías
             </h1>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <label className="inline-flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none">
                <input
                  type="checkbox"

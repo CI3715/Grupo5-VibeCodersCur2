@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Link from 'next/link';
 import {
   listarPresupuestos,
   definirPresupuesto,
@@ -14,8 +13,8 @@ import {
   listarMonedas,
   type MonedaCatalogo,
 } from '../../services/cambioService';
-import { estadoSesion, cerrarSesion, type DatosUsuario } from '../../services/authService';
 import { fechaDeHoy } from '../../utils/montos';
+import MenuNavegacion from '../../components/MenuNavegacion';
 
 export default function PantallaPresupuestos() {
   const hoyStr = fechaDeHoy();
@@ -39,12 +38,6 @@ export default function PantallaPresupuestos() {
   const [errorForm, setErrorForm] = useState<{ campo?: string; mensaje: string } | null>(null);
   const [guardando, setGuardando] = useState(false);
 
-  // Sesión y menú hamburguesa
-  const [sesionActiva, setSesionActiva] = useState(false);
-  const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
-  const [menuAbierto, setMenuAbierto] = useState(false);
-  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
-  const [subnivelRespaldoAbierto, setSubnivelRespaldoAbierto] = useState(false);
 
   useEffect(() => {
     async function init() {
@@ -59,16 +52,6 @@ export default function PantallaPresupuestos() {
         setCategoriasGasto(cats.filter((c) => c.tipo === 'gasto' && !c.archivada));
       } catch (e) {
         console.error(e);
-      }
-
-      try {
-        const sesion = await estadoSesion();
-        if (!sesion.vencida) {
-          setSesionActiva(sesion.activa);
-          setUsuario(sesion.usuario);
-        }
-      } catch {
-        setSesionActiva(false);
       }
     }
     init();
@@ -142,15 +125,6 @@ export default function PantallaPresupuestos() {
     }
   };
 
-  const handleCerrarSesionManual = async () => {
-    try {
-      await cerrarSesion();
-    } catch {}
-    setSesionActiva(false);
-    setUsuario(null);
-    setMenuAbierto(false);
-  };
-
   // Cada presupuesto guarda su moneda; por defecto, la base.
   const formatearMontoBase = (valor: string | number | null, codigo = monedaBase) => {
     const monedaObj = monedas.find((m) => m.codigo === codigo);
@@ -171,129 +145,9 @@ export default function PantallaPresupuestos() {
     <main className="h-screen overflow-hidden bg-slate-100 text-slate-800 p-6 md:p-10 flex flex-col items-center">
       <div className="max-w-2xl w-full h-full flex flex-col space-y-4">
         {/* Encabezado */}
-        <div className="flex justify-between items-center mb-2 shrink-0">
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-2 shrink-0">
           <div className="flex items-center gap-3 relative">
-            {/* Menú Hamburguesa */}
-            <div>
-              <button
-                onClick={() => {
-                  setMenuAbierto(!menuAbierto);
-                  if (menuAbierto) {
-                    setSubnivelSocialAbierto(false);
-                    setSubnivelRespaldoAbierto(false);
-                  }
-                }}
-                aria-label="Menú de navegación"
-                className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
-              >
-                ☰
-              </button>
-
-              {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
-                  <Link
-                    href="/"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Mis Cuentas
-                  </Link>
-                  <Link
-                    href="/patrimonio"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Patrimonio
-                  </Link>
-                  <Link
-                    href="/tasas"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Tasas
-                  </Link>
-
-                  {/* Nuevas rutas de la Entrega 9 */}
-                  <Link
-                    href="/categorias"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Categorías y subcategorías
-                  </Link>
-                  <Link
-                    href="/gastoPorCategoria"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Gasto por Categoría
-                  </Link>
-                  <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
-                    Presupuestos
-                  </div>
-
-                  {/* Sección Social */}
-                  <button
-                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
-                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
-                  >
-                    <span>Social</span>
-                    <span className={`text-xs text-slate-400 transform transition-transform ${subnivelSocialAbierto ? 'rotate-90' : ''}`}>
-                      ▶
-                    </span>
-                  </button>
-                  {subnivelSocialAbierto && (
-                    <div className="bg-white border-y border-slate-100 py-1">
-                      <Link href="/amigos" onClick={() => setMenuAbierto(false)} className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition">
-                        Amigos
-                      </Link>
-                      <Link href="/grupos" onClick={() => setMenuAbierto(false)} className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition">
-                        Grupos
-                      </Link>
-                    </div>
-                  )}
-
-                  {/* Sección Respaldo */}
-                  <button
-                    onClick={() => setSubnivelRespaldoAbierto(!subnivelRespaldoAbierto)}
-                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center gap-2"
-                  >
-                    <span className="leading-snug">Sincronización y copia de seguridad personal</span>
-                    <span className={`text-xs text-slate-400 shrink-0 transform transition-transform ${subnivelRespaldoAbierto ? 'rotate-90' : ''}`}>
-                      ▶
-                    </span>
-                  </button>
-                  {subnivelRespaldoAbierto && (
-                    <div className="bg-white border-y border-slate-100 py-1">
-                      <Link href="/exportar" onClick={() => setMenuAbierto(false)} className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition">
-                        Exportar libro
-                      </Link>
-                      <Link href="/importar" onClick={() => setMenuAbierto(false)} className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition">
-                        Importar una copia
-                      </Link>
-                      <Link href="/sincronizacion" onClick={() => setMenuAbierto(false)} className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition">
-                        Sincronización entre dispositivos
-                      </Link>
-                    </div>
-                  )}
-
-                  {!sesionActiva ? (
-                    <Link href="/login" onClick={() => setMenuAbierto(false)} className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition">
-                      Iniciar sesión
-                    </Link>
-                  ) : (
-                    <div>
-                      <Link href="/perfil" onClick={() => setMenuAbierto(false)} className="block px-4 py-2.5 text-sm font-medium text-blue-600 border-b border-slate-100 hover:bg-slate-50 transition truncate">
-                        {usuario?.nombre_visible}
-                      </Link>
-                      <button onClick={handleCerrarSesionManual} className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer">
-                        Cerrar sesión
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <MenuNavegacion />
 
             <div>
               <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Presupuestos</h1>

@@ -228,6 +228,10 @@ pub struct GastoCategoriaDto {
     pub archivada: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tasa_faltante: Option<String>,
+    /// La misma tasa, sin formatear, para `informe_gasto_categoria`. No
+    /// viaja en `gasto_por_categoria`.
+    #[serde(skip)]
+    pub faltante: Option<TasaFaltantePresupuestaria>,
     /// Solo si el rango cae dentro de un mes con presupuesto.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limite: Option<String>,
@@ -390,6 +394,7 @@ pub(crate) fn gasto_en_rango(
             moneda: gasto.moneda_base.clone(),
             archivada: archivadas.contains(&gasto.categoria_id),
             tasa_faltante: gasto.tasas_faltantes.first().map(nombrar_tasa),
+            faltante: gasto.tasas_faltantes.first().cloned(),
             limite: presupuesto.map(|p| para_mostrar(&p.limite)),
             estado: presupuesto.map(|p| estado_contrato(p.estado)),
             subcategorias: Vec::new(),

@@ -16,11 +16,12 @@ import {
   type TasaHistorial,
 } from '../../services/cambioService';
 import { aErrorCampo } from '../../services/movimientosService';
-import { estadoSesion, cerrarSesion, DatosUsuario } from '../../services/authService';
+import { estadoSesion } from '../../services/authService';
 import { fechaDeHoy } from '../../utils/montos';
 import { Campo, ErrorGeneral, claseControl } from '../../components/formulario';
 import FormularioMoneda from '../../components/FormularioMoneda';
 import DialogoEliminarTasa from '../../components/DialogoEliminarTasa';
+import MenuNavegacion from '../../components/MenuNavegacion';
 
 const CAMPOS_TASA = ['origen', 'destino', 'valor', 'fecha', 'fuente'];
 
@@ -34,14 +35,8 @@ export default function PantallaTasas() {
   const [errorCarga, setErrorCarga] = useState<string>();
 
   // Estados de autenticación y sesión (independientes de los datos locales)
-  const [sesionActiva, setSesionActiva] = useState(false);
-  const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
   const [avisoSesionVencida, setAvisoSesionVencida] = useState<string | null>(null);
   
-  // Menú hamburguesa
-  const [menuAbierto, setMenuAbierto] = useState(false);
-  const [subnivelSocialAbierto, setSubnivelSocialAbierto] = useState(false);
-  const [subnivelRespaldoAbierto, setSubnivelRespaldoAbierto] = useState(false);
   
   // Formulario de tasa
   const [origen, setOrigen] = useState('USD');
@@ -75,31 +70,13 @@ export default function PantallaTasas() {
     estadoSesion()
       .then((estadoSesionActual) => {
         if (estadoSesionActual.vencida) {
-          setSesionActiva(false);
-          setUsuario(null);
           setAvisoSesionVencida('Tu sesión venció, inicia sesión de nuevo');
-        } else {
-          setSesionActiva(estadoSesionActual.activa);
-          setUsuario(estadoSesionActual.usuario);
         }
       })
       .catch(() => {
-        setSesionActiva(false);
-        setUsuario(null);
+        // Sin servidor, Tasas sigue funcionando sin aviso.
       });
   }, []);
-
-  const handleCerrarSesionManual = async () => {
-    try {
-      await cerrarSesion();
-    } catch {
-      // Ignorar si el servidor no responde; limpiamos sesión local
-    }
-    setSesionActiva(false);
-    setUsuario(null);
-    setMenuAbierto(false);
-    setSubnivelSocialAbierto(false);
-  };
 
   const handleRegistrarTasa = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,176 +126,7 @@ export default function PantallaTasas() {
         {/* Encabezado con Menú Hamburguesa y Título */}
         <div className="flex justify-between items-center mb-2 shrink-0">
           <div className="flex items-center gap-3 relative">
-            {/* Menú Hamburguesa */}
-            <div>
-              <button
-                onClick={() => {
-                  setMenuAbierto(!menuAbierto);
-                  if (menuAbierto) 
-                  setSubnivelSocialAbierto(false);
-                  setSubnivelRespaldoAbierto(false);
-                }}
-                aria-label="Menú de navegación"
-                className="text-slate-700 hover:text-slate-900 text-2xl font-bold p-1 transition cursor-pointer flex items-center justify-center leading-none focus:outline-none"
-              >
-                ☰
-              </button>
-
-              {menuAbierto && (
-                <div className="absolute left-0 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
-                  <Link
-                    href="/"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Mis Cuentas
-                  </Link>
-                  <Link
-                    href="/patrimonio"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Patrimonio
-                  </Link>
-                  <div className="block px-4 py-2.5 text-sm font-medium text-slate-400 bg-slate-50 select-none">
-                    Tasas
-                  </div>
-                  
-                  {/* Nuevas rutas de la Entrega 9 */}
-                  <Link
-                    href="/categorias"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Categorías y subcategorías
-                  </Link>
-                  <Link
-                    href="/gastoPorCategoria"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Gasto por Categoría
-                  </Link>
-                  <Link
-                    href="/presupuestos"
-                    onClick={() => setMenuAbierto(false)}
-                    className="block px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    Presupuestos
-                  </Link>
-
-                  {/* Sección Social (Entrega 6) */}
-                  <button
-                    onClick={() => setSubnivelSocialAbierto(!subnivelSocialAbierto)}
-                    className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center"
-                  >
-                    <span>Social</span>
-                    <span className={`text-xs text-slate-400 transform transition-transform ${subnivelSocialAbierto ? 'rotate-90' : ''}`}>
-                      ▶
-                    </span>
-                  </button>
-
-                  {subnivelSocialAbierto && (
-                    <div className="bg-white border-y border-slate-100 py-1">
-                      <Link
-                        href="/amigos"
-                        onClick={() => {
-                          setMenuAbierto(false);
-                          setSubnivelSocialAbierto(false);
-                        }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                      >
-                        Amigos
-                      </Link>
-                      <Link
-                        href="/grupos"
-                        onClick={() => {
-                          setMenuAbierto(false);
-                          setSubnivelSocialAbierto(false);
-                        }}
-                        className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                      >
-                        Grupos
-                      </Link>
-                    </div>
-                  )}
-                  
-                  {/* Sección Sincronización y copia de seguridad personal */}
-                 <button
-                   onClick={() => setSubnivelRespaldoAbierto(!subnivelRespaldoAbierto)}
-                   className="w-full text-left px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer flex justify-between items-center gap-2"
-                 >
-                   <span className="leading-snug">Sincronización y copia de seguridad personal</span>
-                   <span className={`text-xs text-slate-400 shrink-0 transform transition-transform ${subnivelRespaldoAbierto ? 'rotate-90' : ''}`}>
-                                   ▶
-                   </span>
-                 </button>
-
-                 {subnivelRespaldoAbierto && (
-                    <div className="bg-white border-y border-slate-100 py-1">
-                       <Link
-                          href="/exportar"
-                          onClick={() => {
-                            setMenuAbierto(false);
-                            setSubnivelRespaldoAbierto(false);
-                          }}
-                          className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                       >
-                          Exportar libro
-                       </Link>
-                       <Link
-                           href="/importar"
-                           onClick={() => {
-                             setMenuAbierto(false);
-                             setSubnivelRespaldoAbierto(false);
-                           }}
-                           className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                         >
-                           Importar una copia
-                      </Link>
-                      <Link
-                         href="/sincronizacion"
-                         onClick={() => {
-                           setMenuAbierto(false);
-                           setSubnivelRespaldoAbierto(false);
-                         }}
-                         className="block pl-8 pr-4 py-2 text-sm font-medium text-slate-600 bg-white hover:text-slate-900 hover:bg-slate-50 transition"
-                       >
-                         Sincronización entre dispositivos
-                       </Link>
-                     </div>
-                    )}
-
-                  {/* Opciones de Autenticación Condicionales */}
-                  {!sesionActiva ? (
-                    <Link
-                      href="/login"
-                      onClick={() => setMenuAbierto(false)}
-                      className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition"
-                    >
-                      Iniciar sesión
-                    </Link>
-                  ) : (
-                    <div>
-                      <Link
-                        href="/perfil"
-                        onClick={() => setMenuAbierto(false)}
-                        className="block px-4 py-2.5 text-sm font-medium text-blue-600 bg-white border-b border-slate-100 hover:bg-slate-50 transition truncate"
-                      >
-                        {usuario?.nombre_visible}
-                      </Link>
-
-                      <button
-                        onClick={handleCerrarSesionManual}
-                        className="w-full text-left px-4 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                      >
-                        Cerrar sesión
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <MenuNavegacion />
 
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Tasas y monedas</h1>
           </div>
@@ -414,7 +222,7 @@ export default function PantallaTasas() {
                   />
                 </Campo>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Campo etiqueta="Fecha" error={erroresTasa.fecha} htmlFor="tasa-fecha">
                     <input
                       id="tasa-fecha"

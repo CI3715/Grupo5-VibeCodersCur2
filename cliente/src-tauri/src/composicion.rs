@@ -122,8 +122,7 @@ pub struct ServiciosSesion {
 }
 
 impl ServiciosSesion {
-    /// La dirección del servidor sale de `SERVER_URL` (por defecto
-    /// `http://127.0.0.1:8000`).
+    /// La dirección del servidor sale de `servidor_url::url_servidor`.
     pub fn desde_entorno() -> Self {
         Self {
             cliente: ClienteSocialHttp::desde_entorno(),

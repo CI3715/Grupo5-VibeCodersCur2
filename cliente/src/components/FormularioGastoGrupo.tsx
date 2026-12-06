@@ -120,7 +120,7 @@ export default function FormularioGastoGrupo({ grupoId, miembros, usuarioActual,
           />
         </Campo>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Campo etiqueta="Monto" error={errores.monto} htmlFor="gasto-monto">
             <input
               id="gasto-monto"
