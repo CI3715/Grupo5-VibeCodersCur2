@@ -1,6 +1,10 @@
 mod adaptadores;
-mod commands;
+// pub: el generador de datos de demo (examples/generar_demo.rs, Entrega 10)
+// reusa exportar()/importar_texto() de commands::libro — el mismo código
+// que usa la app — en vez de reimplementar el formato de exportación.
+pub mod commands;
 mod composicion;
+pub mod herramientas;
 mod sincronizacion;
 mod sugerencias;
 

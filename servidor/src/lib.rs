@@ -5,6 +5,7 @@
 //! sin depender directamente del binario `main.rs`.
 
 pub mod aplicacion;
+pub mod configuracion;
 pub mod dominio;
 pub mod infraestructura;
 pub mod routes;

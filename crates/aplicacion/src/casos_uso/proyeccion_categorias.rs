@@ -127,10 +127,10 @@ pub fn proyectar_categorias(eventos: &[EventoLibro]) -> Vec<CategoriaProyectada>
 
     // Una subcategoría también conserva una referencia a su padre.
     for categoria in categorias.values() {
-        if let Some(padre_id) = &categoria.padre_id {
-            if !categoria.eliminada || referenciadas.contains(&categoria.id) {
-                referenciadas.insert(padre_id.clone());
-            }
+        if let Some(padre_id) = &categoria.padre_id
+            && (!categoria.eliminada || referenciadas.contains(&categoria.id))
+        {
+            referenciadas.insert(padre_id.clone());
         }
     }
 

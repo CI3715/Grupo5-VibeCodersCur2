@@ -142,7 +142,12 @@ where
             return Err(ErrorConsultarAvance::MesInvalido);
         }
         // Las fechas se comparan como texto AAAA-MM-DD: "-31" cubre cualquier mes.
-        self.calcular(&format!("{mes}-01"), &format!("{mes}-31"), Some(mes), cuenta_id)
+        self.calcular(
+            &format!("{mes}-01"),
+            &format!("{mes}-31"),
+            Some(mes),
+            cuenta_id,
+        )
     }
 
     /// Informe por categoría entre dos fechas (AAAA-MM-DD, ambas incluidas).
@@ -544,7 +549,7 @@ fn extraer_gastos<E>(
                 } else {
                     datos.categoria_id.as_str()
                 };
-                let categoria_id = validar_categoria(&categoria_id, categorias)?;
+                let categoria_id = validar_categoria(categoria_id, categorias)?;
 
                 gastos.push(Gasto {
                     movimiento_id: movimiento.id().valor().to_string(),
@@ -791,7 +796,9 @@ mod tests {
             .ejecutar_rango("2026-11-01", "2026-11-10", None)
             .unwrap();
         assert_eq!(
-            mitad.gastos_por_categoria[0].total_en_moneda_base.as_deref(),
+            mitad.gastos_por_categoria[0]
+                .total_en_moneda_base
+                .as_deref(),
             Some("300.00")
         );
         assert_eq!(mitad.presupuestos.len(), 1);
@@ -800,7 +807,9 @@ mod tests {
             .ejecutar_rango("2026-11-01", "2026-12-31", None)
             .unwrap();
         assert_eq!(
-            dos_meses.gastos_por_categoria[0].total_en_moneda_base.as_deref(),
+            dos_meses.gastos_por_categoria[0]
+                .total_en_moneda_base
+                .as_deref(),
             Some("540.00")
         );
         assert!(dos_meses.presupuestos.is_empty());

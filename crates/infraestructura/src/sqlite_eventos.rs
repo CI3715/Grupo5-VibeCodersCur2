@@ -2692,6 +2692,255 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
+    // Entrega 10, Fase 4: además de que los eventos sobrevivan byte a
+    // byte (ya lo cubre la prueba de arriba), esta prueba parte de una
+    // base en la versión de esquema de la Entrega 8 (v4, como la de
+    // arriba) pero con categorías, un presupuesto y un ajuste —
+    // combinación que ninguna prueba anterior cubre — y compara los
+    // CÁLCULOS de negocio (saldo de cuenta, avance del presupuesto) de
+    // antes y después de migrar, no solo los eventos crudos.
+    //
+    // "Antes de migrar" se calcula insertando los mismos eventos, tal
+    // cual, en un almacén en memoria ya en la última versión (no se
+    // puede abrir el archivo viejo sin que `abrir()` lo migre: así se
+    // obtiene un resultado de referencia independiente de la migración).
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn migrar_una_base_de_entrega_8_no_cambia_saldos_ni_avance_de_presupuesto() {
+        use aplicacion::casos_uso::{ConsultarAvancePresupuestario, DetalleCuenta};
+
+        let directorio = tempdir().expect("no se pudo crear directorio temporal");
+        let ruta = directorio.path().join("entrega8-con-categorias.db");
+
+        let eventos: Vec<EventoAlmacenado> = vec![
+            EventoAlmacenado {
+                id: "ev-cuenta".to_string(),
+                tipo: "CuentaCreada".to_string(),
+                registrado_en: "2026-10-01T08:00:00Z".to_string(),
+                dispositivo: "dispositivo-viejo".to_string(),
+                datos: r#"{"cuenta_id":"c-1","nombre":"Efectivo","tipo":"efectivo","moneda":"VES","saldo_inicial":"1000.00"}"#.to_string(),
+                cuenta_id: Some("c-1".to_string()),
+                origen_id: None,
+            },
+            EventoAlmacenado {
+                id: "ev-subcategoria".to_string(),
+                tipo: "CategoriaCreada".to_string(),
+                registrado_en: "2026-10-01T08:05:00Z".to_string(),
+                dispositivo: "dispositivo-viejo".to_string(),
+                datos: r#"{"categoria_id":"sub-1","nombre":"Mercado","tipo":"gasto","padre_id":"cat-alimentacion"}"#.to_string(),
+                cuenta_id: None,
+                origen_id: None,
+            },
+            EventoAlmacenado {
+                id: "ev-presupuesto".to_string(),
+                tipo: "PresupuestoDefinido".to_string(),
+                registrado_en: "2026-10-01T08:06:00Z".to_string(),
+                dispositivo: "dispositivo-viejo".to_string(),
+                datos: r#"{"categoria_id":"cat-alimentacion","limite":"500.00","moneda":"VES","umbral":"0.8","desde_mes":"2026-11"}"#.to_string(),
+                cuenta_id: None,
+                origen_id: None,
+            },
+            EventoAlmacenado {
+                id: "ev-mov".to_string(),
+                tipo: "MovimientoRegistrado".to_string(),
+                registrado_en: "2026-11-10T08:00:00Z".to_string(),
+                dispositivo: "dispositivo-viejo".to_string(),
+                datos: r#"{"movimiento_id":"ev-mov","cuenta_id":"c-1","tipo":"gasto","monto":"200.00","fecha":"2026-11-10","categoria_id":"sub-1"}"#.to_string(),
+                cuenta_id: Some("c-1".to_string()),
+                origen_id: None,
+            },
+            EventoAlmacenado {
+                id: "ev-ingreso".to_string(),
+                tipo: "MovimientoRegistrado".to_string(),
+                registrado_en: "2026-11-11T08:00:00Z".to_string(),
+                dispositivo: "dispositivo-viejo".to_string(),
+                datos: r#"{"movimiento_id":"ev-ingreso","cuenta_id":"c-1","tipo":"ingreso","monto":"1500.00","fecha":"2026-11-11","categoria_id":"cat-salario"}"#.to_string(),
+                cuenta_id: Some("c-1".to_string()),
+                origen_id: None,
+            },
+            EventoAlmacenado {
+                id: "ev-ajuste".to_string(),
+                tipo: "MovimientoCorregido".to_string(),
+                registrado_en: "2026-11-12T08:00:00Z".to_string(),
+                dispositivo: "dispositivo-viejo".to_string(),
+                datos: r#"{"ajuste_id":"ev-ajuste","cuenta_id":"c-1","movimiento_id":"ev-mov","monto_correcto":"250.00","diferencia":"50.00","fecha":"2026-11-10"}"#.to_string(),
+                cuenta_id: Some("c-1".to_string()),
+                origen_id: None,
+            },
+            EventoAlmacenado {
+                id: "ev-tasa".to_string(),
+                tipo: "TasaRegistrada".to_string(),
+                registrado_en: "2026-11-01T08:00:00Z".to_string(),
+                dispositivo: "dispositivo-viejo".to_string(),
+                datos: r#"{"tasa_id":"t-1","origen":"USD","destino":"VES","valor":"36.50","fecha":"2026-11-01","fuente":"BCV"}"#.to_string(),
+                cuenta_id: None,
+                origen_id: None,
+            },
+        ];
+
+        // --- Referencia: los mismos eventos, insertados tal cual en un
+        // almacén en memoria que ya nace en la última versión. ---
+        let referencia = AlmacenEventosSqlite::en_memoria().expect("almacén de referencia");
+        for evento in &eventos {
+            referencia
+                .insertar(evento)
+                .expect("insertar en la referencia");
+        }
+        let saldo_referencia = DetalleCuenta::nuevo(&referencia)
+            .ejecutar("c-1")
+            .expect("saldo de referencia");
+        let avance_referencia = ConsultarAvancePresupuestario::nuevo(&referencia)
+            .ejecutar("2026-11", None)
+            .expect("avance de referencia");
+
+        // --- La base "vieja": mismo esquema v4 que la prueba de arriba,
+        // con los mismos eventos insertados a mano por SQL directo. ---
+        {
+            let conexion = Connection::open(&ruta).expect("no se pudo crear la base vieja");
+            conexion
+                .execute_batch(
+                    "CREATE TABLE eventos (
+                        secuencia      INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id             TEXT NOT NULL UNIQUE,
+                        tipo           TEXT NOT NULL,
+                        registrado_en  TEXT NOT NULL,
+                        dispositivo    TEXT NOT NULL,
+                        datos          TEXT NOT NULL,
+                        cuenta_id      TEXT,
+                        origen_id      TEXT
+                    );
+                    CREATE INDEX idx_eventos_cuenta_id ON eventos(cuenta_id);
+                    CREATE UNIQUE INDEX idx_eventos_origen_id ON eventos(origen_id);
+                    CREATE INDEX idx_eventos_orden ON eventos(registrado_en, dispositivo, id);
+
+                    CREATE TABLE estado_sincronizacion (
+                        id                     INTEGER PRIMARY KEY CHECK (id = 1),
+                        cursor                 INTEGER NOT NULL DEFAULT 0,
+                        ultima_sincronizacion  TEXT
+                    );
+                    INSERT INTO estado_sincronizacion (id, cursor, ultima_sincronizacion)
+                        VALUES (1, 3, '2026-11-20T08:00:00Z');
+
+                    CREATE TABLE cuenta_por_grupo (
+                        grupo_id   TEXT PRIMARY KEY,
+                        cuenta_id  TEXT NOT NULL
+                    );
+                    INSERT INTO cuenta_por_grupo (grupo_id, cuenta_id) VALUES ('g-1', 'c-1');
+
+                    CREATE TABLE pendientes_de_aplicar (
+                        origen_id  TEXT PRIMARY KEY,
+                        grupo_id   TEXT NOT NULL,
+                        datos      TEXT NOT NULL,
+                        llegada    TEXT NOT NULL
+                    );
+
+                    CREATE TABLE cola_gastos (
+                        orden                INTEGER PRIMARY KEY AUTOINCREMENT,
+                        clave_idempotencia   TEXT NOT NULL UNIQUE,
+                        datos                TEXT NOT NULL,
+                        estado               TEXT NOT NULL DEFAULT 'pendiente'
+                            CHECK (estado IN ('pendiente', 'enviado', 'rechazado')),
+                        motivo_rechazo       TEXT,
+                        creado_en            TEXT NOT NULL,
+                        actualizado_en       TEXT NOT NULL
+                    );
+
+                    CREATE TABLE sync_libro_lotes_leidos (
+                        lote_id   TEXT PRIMARY KEY,
+                        leido_en  TEXT NOT NULL
+                    );
+
+                    CREATE TABLE sync_libro_eventos_enviados (
+                        evento_id   TEXT PRIMARY KEY,
+                        enviado_en  TEXT NOT NULL
+                    );
+
+                    CREATE TABLE sync_libro_destino (
+                        id       INTEGER PRIMARY KEY CHECK (id = 1),
+                        tipo     TEXT NOT NULL CHECK (tipo IN ('git', 'carpeta')),
+                        destino  TEXT NOT NULL
+                    );
+
+                    CREATE TABLE sync_libro_estado (
+                        id                     INTEGER PRIMARY KEY CHECK (id = 1),
+                        ultima_sincronizacion  TEXT
+                    );
+                    INSERT INTO sync_libro_estado (id, ultima_sincronizacion) VALUES (1, NULL);",
+                )
+                .expect("no se pudo crear el esquema v4");
+            for evento in &eventos {
+                conexion
+                    .execute(
+                        "INSERT INTO eventos (id, tipo, registrado_en, dispositivo, datos, cuenta_id, origen_id)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![
+                            evento.id,
+                            evento.tipo,
+                            evento.registrado_en,
+                            evento.dispositivo,
+                            evento.datos,
+                            evento.cuenta_id,
+                            evento.origen_id
+                        ],
+                    )
+                    .expect("no se pudo insertar el evento viejo");
+            }
+            conexion
+                .pragma_update(None, "user_version", 4_i64)
+                .expect("no se pudo fijar user_version");
+        }
+
+        // --- Migrar (abrir con el código actual) y comparar. ---
+        let migrada = AlmacenEventosSqlite::abrir(&ruta).expect("no se pudo abrir y migrar");
+
+        let mut migrados = migrada.listar().expect("no se pudo listar");
+        migrados.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut esperados = eventos;
+        esperados.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(
+            migrados, esperados,
+            "los eventos deben sobrevivir byte a byte"
+        );
+
+        let saldo_migrado = DetalleCuenta::nuevo(&migrada)
+            .ejecutar("c-1")
+            .expect("saldo tras migrar");
+        assert_eq!(
+            saldo_migrado, saldo_referencia,
+            "el saldo calculado no debe cambiar al migrar"
+        );
+
+        let avance_migrado = ConsultarAvancePresupuestario::nuevo(&migrada)
+            .ejecutar("2026-11", None)
+            .expect("avance tras migrar");
+        assert_eq!(
+            avance_migrado, avance_referencia,
+            "el avance del presupuesto no debe cambiar al migrar"
+        );
+
+        // El ajuste sí se refleja en el saldo: 1000 - 200 (gasto original)
+        // + 1500 (ingreso) + 50 (diferencia del ajuste) = 2350.
+        assert_eq!(saldo_migrado.saldo_actual, "2350.00");
+
+        drop(migrada);
+
+        // Simula reabrir la app después del upgrade (otra vez con el
+        // código actual, sobre el mismo directorio ya migrado): no debe
+        // fallar ni cambiar nada, ni los eventos ni los cálculos.
+        let reabierta = AlmacenEventosSqlite::abrir(&ruta).expect("no se pudo reabrir");
+        let mut migrados_otra_vez = reabierta.listar().expect("no se pudo listar");
+        migrados_otra_vez.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(migrados_otra_vez, esperados);
+        assert_eq!(
+            DetalleCuenta::nuevo(&reabierta)
+                .ejecutar("c-1")
+                .expect("saldo al reabrir"),
+            saldo_referencia
+        );
+    }
+
+    // ------------------------------------------------------------------
     // Banco de 50.000 movimientos (Entrega 9, Fase 2).
     //
     // No corre en `cargo test` normal: es `#[ignore]` porque tarda. Se
@@ -2850,6 +3099,405 @@ mod tests {
              El avance del mes, el informe anual y la sugerencia de categoría en sí \
              todavía no existen (son de Jose y de Rojas): esto es una cota inferior, \
              no la medición final de esas funciones."
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Entrega 10: banco de 50.000 movimientos, pero midiendo los
+    // INFORMES reales de `aplicacion` (no solo la lectura cruda de
+    // infraestructura, como el banco de la Entrega 9 arriba).
+    //
+    // De los tres informes que pide la Entrega 10:
+    // - Gasto por categoría de un año (con subcategorías y límites):
+    //   existe (`ConsultarAvancePresupuestario::ejecutar_rango`, de
+    //   Jose) y se mide de verdad.
+    // - Patrimonio anual (composición + evolución de 12 meses en un solo
+    //   recorrido): NO existe todavía. Solo hay una consulta de un solo
+    //   día (`ConsultarPatrimonio::ejecutar`); aquí se mide llamándola 12
+    //   veces como cota superior ingenua (12 recorridos completos, no
+    //   uno), nunca como la medición final de la función que falta.
+    // - Evolución mensual de ingresos/gastos/neto de un año: NO existe
+    //   ni siquiera como función de `aplicacion`. Aquí se mide solo la
+    //   lectura cruda de eventos + una agregación manual en esta misma
+    //   prueba, como cota inferior de lo que tardaría leer los datos
+    //   (sin conversión de moneda ni el resto de las reglas de negocio).
+    //
+    // No corre en `cargo test` normal (es `#[ignore]`, tarda). Se ejecuta
+    // a mano con:
+    //   cargo test -p infraestructura --release -- --ignored --nocapture banco_de_50_000_movimientos_informes
+    // ------------------------------------------------------------------
+
+    /// Corre `accion` tres veces y devuelve las duraciones ordenadas
+    /// (mínima, mediana, máxima).
+    fn tres_corridas(mut accion: impl FnMut() -> std::time::Duration) -> [std::time::Duration; 3] {
+        let mut veces = [accion(), accion(), accion()];
+        veces.sort();
+        veces
+    }
+
+    #[test]
+    #[ignore]
+    fn banco_de_50_000_movimientos_informes_anuales_entrega_10() {
+        use std::time::Instant;
+
+        use aplicacion::casos_uso::{
+            CambiarMonedaBase, ConsultarAvancePresupuestario, ConsultarPatrimonio, CrearCategoria,
+            CrearCuenta, DefinirPresupuesto, DetalleCuenta, RegistrarTasa, SolicitudCrearCategoria,
+            SolicitudCrearCuenta, SolicitudDefinirPresupuesto, SolicitudRegistrarTasa,
+        };
+        use aplicacion::fakes::{GeneradorIdsFalso, IdentificadorDispositivoFalso, RelojFalso};
+        use chrono::Datelike;
+
+        const N: usize = 50_000;
+        const MESES_ATRAS: u32 = 15;
+        // 1-based, contando desde el más antiguo: ese mes se queda sin
+        // tasa EUR->VES a propósito (ver Fase 2, mismo criterio).
+        const MES_SIN_TASA_EUR: u32 = 7;
+        // Fija (no la fecha real del sistema): así el banco es
+        // exactamente reproducible en cualquier máquina.
+        const HOY_TEXTO: &str = "2026-12-05";
+
+        let directorio = tempdir().expect("no se pudo crear directorio temporal");
+        let ruta = directorio.path().join("banco_informes.db");
+        let mut almacen = AlmacenEventosSqlite::abrir(&ruta).expect("no se pudo abrir el almacén");
+
+        let hoy = chrono::NaiveDate::parse_from_str(HOY_TEXTO, "%Y-%m-%d").unwrap();
+        let reloj = RelojFalso::nuevo(format!("{HOY_TEXTO}T12:00:00Z"));
+        let dispositivo = IdentificadorDispositivoFalso::nuevo("dispositivo-banco");
+        let ids: Vec<String> = (1..=2_000).map(|i| format!("banco-{i:06}")).collect();
+        let generador_ids = GeneradorIdsFalso::nuevo(ids);
+
+        // --- Preparación: cuentas, subcategorías, tasas, un presupuesto ---
+
+        CambiarMonedaBase::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+            .ejecutar("VES")
+            .expect("cambiar moneda base");
+
+        let crear_cuenta =
+            |almacen: &mut AlmacenEventosSqlite, nombre: &str, tipo: &str, moneda: &str| {
+                CrearCuenta::nuevo(almacen, &reloj, &generador_ids, &dispositivo)
+                    .ejecutar(SolicitudCrearCuenta {
+                        nombre: nombre.to_string(),
+                        tipo: tipo.to_string(),
+                        moneda: moneda.to_string(),
+                        saldo_inicial: "1000.00".to_string(),
+                    })
+                    .expect("crear cuenta")
+                    .id()
+                    .valor()
+                    .to_string()
+            };
+        let cuenta_efectivo_ves = crear_cuenta(&mut almacen, "Efectivo VES", "efectivo", "VES");
+        let cuenta_banco_ves = crear_cuenta(&mut almacen, "Banco VES", "banco", "VES");
+        let cuenta_usd = crear_cuenta(&mut almacen, "Ahorros USD", "banco", "USD");
+        let cuenta_usdt = crear_cuenta(&mut almacen, "Billetera USDT", "billetera", "USDT");
+        let cuenta_eur = crear_cuenta(&mut almacen, "Ahorros EUR", "banco", "EUR");
+        let cuentas = [
+            cuenta_efectivo_ves,
+            cuenta_banco_ves,
+            cuenta_usd,
+            cuenta_usdt,
+            cuenta_eur,
+        ];
+
+        let crear_subcategoria = |almacen: &mut AlmacenEventosSqlite, nombre: &str| {
+            CrearCategoria::nuevo(almacen, &reloj, &generador_ids, &dispositivo)
+                .ejecutar(SolicitudCrearCategoria {
+                    nombre: nombre.to_string(),
+                    tipo: "gasto".to_string(),
+                    padre_id: Some("cat-alimentacion".to_string()),
+                })
+                .expect("crear subcategoría")
+                .id()
+                .valor()
+                .to_string()
+        };
+        let cat_mercado = crear_subcategoria(&mut almacen, "Mercado");
+        let cat_restaurantes = crear_subcategoria(&mut almacen, "Restaurantes");
+        let cat_delivery = crear_subcategoria(&mut almacen, "Delivery");
+        let categorias_gasto = [
+            cat_mercado,
+            cat_restaurantes,
+            cat_delivery,
+            "cat-transporte".to_string(),
+            "cat-salud".to_string(),
+            "cat-servicios".to_string(),
+            "cat-entretenimiento".to_string(),
+            "cat-otros-gastos".to_string(),
+        ];
+
+        let inicio_ventana = hoy
+            .checked_sub_months(chrono::Months::new(MESES_ATRAS))
+            .unwrap();
+        for indice in 0..MESES_ATRAS {
+            let numero_mes = indice + 1;
+            let mes = inicio_ventana
+                .checked_add_months(chrono::Months::new(indice))
+                .unwrap();
+            let fecha_tasa = chrono::NaiveDate::from_ymd_opt(mes.year(), mes.month(), 1)
+                .unwrap()
+                .format("%Y-%m-%d")
+                .to_string();
+            let factor = 1.03_f64.powi(indice as i32);
+
+            RegistrarTasa::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+                .ejecutar(SolicitudRegistrarTasa {
+                    origen: "USD".to_string(),
+                    destino: "VES".to_string(),
+                    valor: format!("{:.2}", 36.50 * factor),
+                    fecha: fecha_tasa.clone(),
+                    fuente: "BCV".to_string(),
+                })
+                .expect("registrar tasa USD->VES");
+            RegistrarTasa::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+                .ejecutar(SolicitudRegistrarTasa {
+                    origen: "USDT".to_string(),
+                    destino: "VES".to_string(),
+                    valor: format!("{:.2}", 36.57 * factor),
+                    fecha: fecha_tasa.clone(),
+                    fuente: "Binance".to_string(),
+                })
+                .expect("registrar tasa USDT->VES");
+            if numero_mes != MES_SIN_TASA_EUR {
+                RegistrarTasa::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+                    .ejecutar(SolicitudRegistrarTasa {
+                        origen: "EUR".to_string(),
+                        destino: "VES".to_string(),
+                        valor: format!("{:.2}", 39.00 * factor),
+                        fecha: fecha_tasa,
+                        fuente: "BCV".to_string(),
+                    })
+                    .expect("registrar tasa EUR->VES");
+            }
+        }
+
+        let mes_actual = format!("{:04}-{:02}", hoy.year(), hoy.month());
+        DefinirPresupuesto::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+            .ejecutar(SolicitudDefinirPresupuesto {
+                categoria_id: "cat-alimentacion".to_string(),
+                limite: "2000.00".to_string(),
+                umbral: Some("0.8".to_string()),
+                desde_mes: Some(mes_actual.clone()),
+            })
+            .expect("definir presupuesto de Alimentación");
+
+        // --- Carga masiva: 50.000 movimientos, insertados directo (sin
+        // pasar por el caso de uso) para que cargar el banco no sea en sí
+        // mismo el cuello de botella que estamos midiendo. ---
+
+        let mut estado: u64 = 7;
+        let inicio_carga = Instant::now();
+        almacen
+            .conexion
+            .execute_batch("BEGIN")
+            .expect("no se pudo abrir la transacción de carga");
+        for i in 0..N {
+            let r1 = lcg_siguiente(&mut estado);
+            let r2 = lcg_siguiente(&mut estado);
+            let r3 = lcg_siguiente(&mut estado);
+            let r4 = lcg_siguiente(&mut estado);
+
+            let cuenta = &cuentas[(r1 as usize) % cuentas.len()];
+            let es_ingreso = (r4 % 100) < 15;
+            let (categoria, tipo_mov): (&str, &str) = if es_ingreso {
+                ("cat-salario", "ingreso")
+            } else {
+                (
+                    categorias_gasto[(r2 as usize) % categorias_gasto.len()].as_str(),
+                    "gasto",
+                )
+            };
+            let dia_offset = (r3 % (MESES_ATRAS as u64 * 30)) as i64;
+            let fecha = inicio_ventana + chrono::Duration::days(dia_offset);
+            let evento = evento_movimiento(
+                &format!("mov-{i}"),
+                cuenta,
+                categoria,
+                tipo_mov,
+                &fecha.format("%Y-%m-%d").to_string(),
+                None,
+            );
+            almacen.insertar(&evento).expect("no se pudo insertar");
+        }
+        almacen
+            .conexion
+            .execute_batch("COMMIT")
+            .expect("no se pudo cerrar la transacción de carga");
+        println!("Carga de {N} movimientos: {:?}", inicio_carga.elapsed());
+
+        // --- 1. Gasto por categoría, informe anual (existe de verdad) ---
+
+        let desde_anual = inicio_ventana.format("%Y-%m-%d").to_string();
+        let hasta_anual = hoy.format("%Y-%m-%d").to_string();
+        let duraciones = tres_corridas(|| {
+            let inicio = Instant::now();
+            ConsultarAvancePresupuestario::nuevo(&almacen)
+                .ejecutar_rango(&desde_anual, &hasta_anual, None)
+                .expect("informe anual de gasto por categoría");
+            inicio.elapsed()
+        });
+        println!(
+            "Gasto por categoría, informe de {desde_anual} a {hasta_anual} \
+             (~{MESES_ATRAS} meses, con subcategorías): min {:?} / mediana {:?} / max {:?}",
+            duraciones[0], duraciones[1], duraciones[2]
+        );
+        assert!(
+            duraciones[2].as_secs_f64() < 1.0,
+            "el informe anual de gasto por categoría tardó {:?}, se esperaba menos de 1s",
+            duraciones[2]
+        );
+
+        // Variante de un solo mes, para ejercitar los límites del
+        // presupuesto (`ejecutar_rango` solo los adjunta si el rango cae
+        // dentro de un mismo mes: ver consultar_avance_presupuestario.rs).
+        let desde_mes_actual = format!("{mes_actual}-01");
+        let duraciones_mes = tres_corridas(|| {
+            let inicio = Instant::now();
+            let informe = ConsultarAvancePresupuestario::nuevo(&almacen)
+                .ejecutar_rango(&desde_mes_actual, &hasta_anual, None)
+                .expect("informe del mes con límites");
+            assert!(
+                !informe.presupuestos.is_empty(),
+                "se esperaba que el informe del mes actual incluyera el presupuesto definido"
+            );
+            inicio.elapsed()
+        });
+        println!(
+            "Gasto por categoría, informe de un mes con límites ({mes_actual}): \
+             min {:?} / mediana {:?} / max {:?}",
+            duraciones_mes[0], duraciones_mes[1], duraciones_mes[2]
+        );
+
+        // --- 2. Patrimonio: NO existe la evolución de 12 meses en un solo
+        // recorrido (es de Jose). Cota superior ingenua: 12 llamadas a la
+        // consulta de un solo día, una por cada fin de mes. ---
+
+        // Los 12 fines de mes de los últimos 12 meses YA TERMINADOS (no el
+        // mes en curso: su "fin de mes" todavía es una fecha futura, y
+        // ConsultarPatrimonio rechaza consultar el patrimonio a futuro).
+        let fines_de_mes: Vec<String> = (1..=12)
+            .map(|i| {
+                let mes = hoy.checked_sub_months(chrono::Months::new(i)).unwrap();
+                let siguiente = chrono::NaiveDate::from_ymd_opt(mes.year(), mes.month(), 1)
+                    .unwrap()
+                    .checked_add_months(chrono::Months::new(1))
+                    .unwrap();
+                (siguiente - chrono::Duration::days(1))
+                    .format("%Y-%m-%d")
+                    .to_string()
+            })
+            .collect();
+        let duraciones_patrimonio = tres_corridas(|| {
+            let inicio = Instant::now();
+            for fecha in &fines_de_mes {
+                ConsultarPatrimonio::nuevo(&almacen, &reloj)
+                    .ejecutar(fecha)
+                    .expect("consulta de patrimonio de un día");
+            }
+            inicio.elapsed()
+        });
+        println!(
+            "Patrimonio, 12 llamadas de un solo día (NO es la función final, \
+             la de Jose debe recorrer una sola vez): \
+             min {:?} / mediana {:?} / max {:?}",
+            duraciones_patrimonio[0], duraciones_patrimonio[1], duraciones_patrimonio[2]
+        );
+        println!(
+            "Falta (Jose): una función que calcule composición + evolución de 12 \
+             meses de patrimonio en un solo recorrido de eventos, con una firma \
+             parecida a ConsultarPatrimonio::ejecutar pero recibiendo el mes final \
+             y devolviendo un resultado por cada uno de los 12 meses."
+        );
+
+        // --- 3. Evolución mensual de ingresos/gastos/neto: no existe ni
+        // como función de aplicacion. Solo se mide la lectura cruda +
+        // una agregación manual aquí mismo, como piso de lo que tardaría
+        // leer los datos (sin conversión de moneda ni reglas de negocio). ---
+
+        let duracion_evolucion = {
+            let inicio = Instant::now();
+            let eventos = AlmacenEventosSqlite::listar(&almacen).expect("listar eventos crudos");
+            let mut por_mes: std::collections::BTreeMap<String, (i64, i64)> =
+                std::collections::BTreeMap::new();
+            for evento in &eventos {
+                if evento.tipo != "MovimientoRegistrado" {
+                    continue;
+                }
+                let mes = &evento.registrado_en[..7];
+                let es_ingreso = evento.datos.contains("\"ingreso\"");
+                let entrada = por_mes.entry(mes.to_string()).or_default();
+                if es_ingreso {
+                    entrada.0 += 1;
+                } else {
+                    entrada.1 += 1;
+                }
+            }
+            let duracion = inicio.elapsed();
+            println!(
+                "Evolución mensual, SOLO lectura cruda + conteo en esta prueba \
+                 (NO es la función final: falta convertir a la moneda base y \
+                 calcular montos, no solo contar) sobre {} meses: {duracion:?}",
+                por_mes.len()
+            );
+            duracion
+        };
+        println!(
+            "Falta (Jose): una función de aplicacion que, en un solo recorrido, \
+             devuelva ingreso/gasto/neto por mes de un año en la moneda base \
+             (con el mismo manejo de tasa faltante que ya tiene \
+             ConsultarAvancePresupuestario)."
+        );
+        let _ = duracion_evolucion;
+
+        // --- 4. Saldo de cuenta, de referencia (existe) ---
+
+        let duraciones_saldo = tres_corridas(|| {
+            let inicio = Instant::now();
+            DetalleCuenta::nuevo(&almacen)
+                .ejecutar(&cuentas[0])
+                .expect("detalle de cuenta");
+            inicio.elapsed()
+        });
+        println!(
+            "Saldo de cuenta (referencia): min {:?} / mediana {:?} / max {:?}",
+            duraciones_saldo[0], duraciones_saldo[1], duraciones_saldo[2]
+        );
+
+        // --- 5. Uso de índices: los tres informes de arriba leen con
+        // AlmacenEventos::listar(), que NO filtra en SQL (lee la tabla
+        // completa) y solo se beneficia del índice de orden
+        // (idx_eventos_orden, Entrega 8) para evitar un sort aparte. Los
+        // índices parciales de categorías/presupuestos de la Entrega 9
+        // (idx_eventos_gastos_categoria_mes y similares) hoy NO los usa
+        // ningún informe de aplicacion: solo los usan los métodos de
+        // lectura indexada de AlmacenEventosSqlite (historial_de_notas_*,
+        // gastos_de_categoria_en_rango_de_meses, etc.), que todavía no
+        // están conectados a ningún caso de uso. Se documenta así en vez
+        // de simular que se usan. ---
+
+        let plan: String = almacen
+            .conexion
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT id, tipo, registrado_en, dispositivo, datos, \
+                 cuenta_id, origen_id FROM eventos \
+                 ORDER BY registrado_en ASC, dispositivo ASC, id ASC",
+            )
+            .unwrap()
+            .query_map([], |fila| fila.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+            .join(" | ");
+        println!("Plan de listar() (la consulta que usan los tres informes): {plan}");
+        assert!(
+            plan.contains("idx_eventos_orden"),
+            "listar() debería evitar un sort aparte usando idx_eventos_orden; plan: {plan}"
+        );
+        println!(
+            "Nota: listar() no tiene WHERE (lee todo), así que no hay más índices que \
+             verificar en esta consulta en particular; los índices de categorías y \
+             presupuestos de la Entrega 9 están listos pero sin usar todavía por \
+             ningún informe de aplicacion (ver docs/deuda-tecnica.md)."
         );
     }
 }
