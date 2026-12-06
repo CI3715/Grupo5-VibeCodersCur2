@@ -125,10 +125,10 @@ where
                 }
 
                 // Si el usuario indicó un tipo, debe coincidir.
-                if let Some(tipo) = tipo_solicitado {
-                    if tipo != padre.tipo {
-                        return Err(ErrorCrearCategoria::TipoDistintoAlPadre);
-                    }
+                if let Some(tipo) = tipo_solicitado
+                    && tipo != padre.tipo
+                {
+                    return Err(ErrorCrearCategoria::TipoDistintoAlPadre);
                 }
 
                 // La subcategoría hereda el tipo.
