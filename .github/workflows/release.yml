@@ -1,0 +1,143 @@
+name: Release escritorio Windows y Linux
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # El cliente toma esta URL al compilar.
+  CUENTAS_CLARAS_SERVIDOR: ${{ vars.CUENTAS_CLARAS_SERVIDOR || 'https://cuentas-claras-servidor-qv0n.onrender.com' }}
+
+jobs:
+  validar:
+    name: Validar versión y requisitos del Release
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Comprobar versión en los tres archivos
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          node scripts/verificar-version-release.mjs
+          VERSION=$(node -p "require('./cliente/package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Comprobar documentos y servidor HTTPS para publicar
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          test -s LICENSE || { echo 'Falta LICENSE'; exit 1; }
+          test -s THIRD-PARTY-NOTICES || { echo 'Falta THIRD-PARTY-NOTICES (Rojas)'; exit 1; }
+          [[ "$CUENTAS_CLARAS_SERVIDOR" =~ ^https://[^[:space:]]+$ ]] || {
+            echo 'CUENTAS_CLARAS_SERVIDOR debe ser una URL HTTPS'
+            exit 1
+          }
+
+  escritorio:
+    name: Compilar ${{ matrix.sistema }}
+    needs: validar
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            sistema: windows-x64
+            formato: msi
+          - runner: ubuntu-22.04
+            sistema: linux-x64
+            formato: deb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cliente/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '.'
+      - name: Dependencias nativas de Linux (Tauri 2)
+        if: matrix.formato == 'deb'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libsecret-1-dev libdbus-1-dev
+      - name: Instalar dependencias de Next/Tauri
+        working-directory: cliente
+        run: npm ci
+      - name: Construir instalador
+        working-directory: cliente
+        shell: bash
+        run: npm run tauri -- build --bundles ${{ matrix.formato }}
+      - name: Recoger instalador
+        shell: bash
+        run: |
+          mkdir -p dist
+          mapfile -t archivos < <(find target cliente/src-tauri/target -type f \
+            -path '*/release/bundle/${{ matrix.formato }}/*.${{ matrix.formato }}' 2>/dev/null)
+          if [[ ${#archivos[@]} -ne 1 ]]; then
+            echo "Se esperaba un instalador .${{ matrix.formato }}; encontrados: ${#archivos[@]}"
+            printf '%s\n' "${archivos[@]}"
+            exit 1
+          fi
+          cp "${archivos[0]}" \
+            "dist/cuentas-claras-${{ needs.validar.outputs.version }}-${{ matrix.sistema }}.${{ matrix.formato }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-${{ matrix.formato }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publicar:
+    name: Publicar Release con SHA-256 y licencias
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [validar, escritorio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: instalador-*
+          path: release-assets
+          merge-multiple: true
+      - name: Validar instaladores y generar sumas SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          test "$(find . -maxdepth 1 -name '*.msi' | wc -l)" -eq 1
+          test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" -eq 1
+          sha256sum ./*.msi ./*.deb > SHA256SUMS.txt
+          cp ../LICENSE .
+          cp ../THIRD-PARTY-NOTICES .
+      - name: Publicar archivos del Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          draft: false
