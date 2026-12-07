@@ -42,12 +42,12 @@ export interface FaltanteTasa {
 
 export interface RespuestaPatrimonio {
   moneda_base: string;
-  cuentas: Array<{ nombre: string; moneda: string; saldo: string | number }>;
-  subtotales: Array<{ moneda: string; total: string | number }>;
+  cuentas: Array<{ nombre: string; moneda: string; saldo: string }>;
+  subtotales: Array<{ moneda: string; total: string }>;
   consolidado: {
-    total: string | number;
+    total: string ;
     tasas_usadas: TasaUsada[];
-  };
+  } | null;
   faltantes: FaltanteTasa[];
 }
 
