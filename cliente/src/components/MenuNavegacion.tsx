@@ -145,6 +145,7 @@ export default function MenuNavegacion({ onSesionCerrada }: Props) {
     <Link
       key={href}
       href={href}
+      prefetch={false}
       onClick={cerrar}
       aria-current={href === rutaActual ? 'page' : undefined}
       className={claseEnlace(href, sangria)}
