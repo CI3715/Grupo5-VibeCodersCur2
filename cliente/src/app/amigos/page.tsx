@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { estadoSesion } from '../../services/authService';
 import {
@@ -14,6 +14,8 @@ import {
 } from '../../services/socialService';
 import Link from 'next/link';
 import MenuNavegacion from '../../components/MenuNavegacion';
+
+type ErrorTauri = { sin_conexion?: boolean; mensaje?: string };
 
 export default function AmigosPage() {
   const router = useRouter();
@@ -36,19 +38,19 @@ export default function AmigosPage() {
   const [solicitudesEnviadas, setSolicitudesEnviadas] = useState<UsuarioSocial[]>([]);
   const [aviso, setAviso] = useState<string | null>(null);
 
-  const limpiarEstadoLocal = () => {
+  const limpiarEstadoLocal = useCallback(() => {
     setSesionActiva(false);
     setAmigos([]);
     setSolicitudesRecibidas([]);
     setSolicitudesEnviadas([]);
-  };
+  }, []);
 
   // Entrega 5: vencida: true llega una sola vez -> redirige con el aviso exacto
-  const redirigirPorSesionVencida = () => {
+  const redirigirPorSesionVencida = useCallback(() => {
     limpiarEstadoLocal();
     localStorage.setItem('aviso_sesion', 'Tu sesión venció, inicia sesión de nuevo');
     router.push('/login');
-  };
+  }, [limpiarEstadoLocal, router]);
 
   // Cierre de sesión desde el menú: limpia y manda a /login
   const alCerrarSesion = () => {
@@ -58,8 +60,9 @@ export default function AmigosPage() {
 
   // Maneja errores del contrato Tauri: { sin_conexion: true } o { campo?, mensaje }
   // Si la sesión venció durante una acción, consulta estadoSesion() para disparar el aviso exacto
-  const manejarErrorContrato = async (err: any, setterMensaje?: (msg: string) => void) => {
-    if (err?.sin_conexion) {
+  const manejarErrorContrato = useCallback(async (err: unknown, setterMensaje?: (msg: string) => void) => {
+    const error = err as ErrorTauri;
+    if (error?.sin_conexion) {
       setSinConexion(true);
       return;
     }
@@ -78,25 +81,25 @@ export default function AmigosPage() {
       // Si estadoSesion también falla por red, lo manejamos abajo
     }
 
-    if (err?.mensaje) {
+    if (error?.mensaje) {
       if (setterMensaje) {
-        setterMensaje(err.mensaje);
+        setterMensaje(error.mensaje);
       } else {
-        setErrorGeneral(err.mensaje);
+        setErrorGeneral(error.mensaje);
       }
     }
-  };
+  }, [limpiarEstadoLocal, redirigirPorSesionVencida]);
 
-  const cargarDatosSociales = async () => {
+  const cargarDatosSociales = useCallback(async () => {
     try {
       const res = await listarAmistades();
       setAmigos(res.amigos);
       setSolicitudesRecibidas(res.solicitudes_recibidas);
       setSolicitudesEnviadas(res.solicitudes_enviadas);
-    } catch (err: any) {
+    } catch (err: unknown) {
       await manejarErrorContrato(err);
     }
-  };
+  }, [manejarErrorContrato]);
 
   useEffect(() => {
     const inicializar = async () => {
@@ -121,18 +124,19 @@ export default function AmigosPage() {
 
         setSesionActiva(true);
         await cargarDatosSociales();
-      } catch (err: any) {
-        if (err?.sin_conexion) {
+      } catch (err: unknown) {
+        const error = err as ErrorTauri;
+        if (error?.sin_conexion) {
           setSinConexion(true);
-        } else if (err?.mensaje) {
-          setErrorGeneral(err.mensaje);
+        } else if (error?.mensaje) {
+          setErrorGeneral(error.mensaje);
         }
       } finally {
         setCargando(false);
       }
     };
     inicializar();
-  }, [router]);
+  }, [router, cargarDatosSociales, redirigirPorSesionVencida]);
 
   // Buscador exacto por nombre_usuario
   const handleBuscarAmigo = async (e: React.FormEvent) => {
@@ -148,7 +152,7 @@ export default function AmigosPage() {
     try {
       const usuarioEncontrado = await buscarUsuario(termino);
       setResultadoBusqueda(usuarioEncontrado);
-    } catch (err: any) {
+    } catch (err: unknown) {
       await manejarErrorContrato(err, setAvisoBusqueda);
     } finally {
       setBuscando(false);
@@ -163,7 +167,7 @@ export default function AmigosPage() {
       setTerminoBusqueda('');
       setAviso(`Solicitud de amistad enviada a ${amigo.nombre_visible}.`);
       await cargarDatosSociales();
-    } catch (err: any) {
+    } catch (err: unknown) {
       await manejarErrorContrato(err, setAviso);
     }
   };
@@ -174,7 +178,7 @@ export default function AmigosPage() {
       await responderAmistad(sol.id, true);
       setAviso(`Ahora eres amigo de ${sol.usuario.nombre_visible}.`);
       await cargarDatosSociales();
-    } catch (err: any) {
+    } catch (err: unknown) {
       await manejarErrorContrato(err, setAviso);
     }
   };
@@ -185,7 +189,7 @@ export default function AmigosPage() {
       await responderAmistad(idSolicitud, false);
       setAviso('Solicitud rechazada.');
       await cargarDatosSociales();
-    } catch (err: any) {
+    } catch (err: unknown) {
       await manejarErrorContrato(err, setAviso);
     }
   };
@@ -196,7 +200,7 @@ export default function AmigosPage() {
       await eliminarAmistad(idAmigo);
       setAviso('Amigo eliminado de tu lista.');
       await cargarDatosSociales();
-    } catch (err: any) {
+    } catch (err: unknown) {
       await manejarErrorContrato(err, setAviso);
     }
   };

@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { estadoSesion, DatosUsuario } from '../../services/authService';
 import { useRouter } from 'next/navigation';
 import MenuNavegacion from '../../components/MenuNavegacion';
+
+type ErrorPerfil = { sin_conexion?: boolean; mensaje?: string };
 
 export default function PerfilPage() {
   const router = useRouter();
@@ -11,14 +13,13 @@ export default function PerfilPage() {
   const [usuario, setUsuario] = useState<DatosUsuario | null>(null);
   const [sinConexion, setSinConexion] = useState(false);
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
-  
 
   // Redirección cuando estado_sesion() devuelve vencida: true (llega una sola vez)
-  const redirigirPorSesionVencida = () => {
+  const redirigirPorSesionVencida = useCallback(() => {
     setUsuario(null);
     localStorage.setItem('aviso_sesion', 'Tu sesión venció, inicia sesión de nuevo');
     router.push('/login');
-  };
+  }, [router]);
 
   // Cierre de sesión desde el menú
   const alCerrarSesion = () => {
@@ -48,20 +49,21 @@ export default function PerfilPage() {
 
         // 3. Sesión activa válida
         setUsuario(sesion.usuario);
-      } catch (err: any) {
+      } catch (err: unknown) {
+        const error = err as ErrorPerfil;
         // Solo manejamos los errores definidos en el contrato Tauri:
         // { sin_conexion: true } o { campo?, mensaje }
-        if (err?.sin_conexion) {
+        if (error?.sin_conexion) {
           setSinConexion(true);
-        } else if (err?.mensaje) {
-          setErrorGeneral(err.mensaje);
+        } else if (error?.mensaje) {
+          setErrorGeneral(error.mensaje);
         }
       } finally {
         setCargando(false);
       }
     }
     cargar();
-  }, [router]);
+  }, [router, redirigirPorSesionVencida]);
 
   if (cargando) {
     return (
@@ -77,10 +79,7 @@ export default function PerfilPage() {
         
         <div className="flex justify-between items-center mb-6 gap-4 shrink-0 px-1 -ml-2">
           <div className="flex items-center gap-3 relative">
-            
             <MenuNavegacion onSesionCerrada={alCerrarSesion} />
-
-
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 mt-1">Mi Perfil</h1>
           </div>
         </div>
@@ -135,8 +134,6 @@ export default function PerfilPage() {
               <span className="font-semibold text-slate-900">{usuario?.correo || 'No especificado'}</span>
             </div>
           </div>
-
-        
         </div>
 
       </div>

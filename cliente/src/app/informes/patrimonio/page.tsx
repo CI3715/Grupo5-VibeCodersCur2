@@ -97,41 +97,65 @@ export default function PantallaPatrimonio() {
   };
 
   useEffect(() => {
-    cargarPatrimonio(fechaConsulta);
+    let activo = true;
+
+    consultarPatrimonio(fechaConsulta)
+      .then((resultado) => {
+        if (!activo) return;
+        setError(null);
+        setDatosPatrimonio(resultado);
+      })
+      .catch((err: unknown) => {
+        if (!activo) return;
+        setError(typeof err === 'string' ? err : 'Error al consultar el patrimonio histórico.');
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
   }, [fechaConsulta]);
 
-  const cargarInforme = async (fDesde: string, fHasta: string, fCuentaId: string) => {
-    setCargandoInforme(true);
-    setErrorInforme(null);
-    try {
-      const resultado = await informePatrimonio({
-        desde: fDesde,
-        hasta: fHasta,
-        cuenta_id: fCuentaId || null,
-      });
-      setInforme(resultado);
-    } catch (err: unknown) {
-      const msg =
-        typeof err === 'string'
-          ? err
-          : err && typeof err === 'object' && 'mensaje' in err
-            ? String((err as { mensaje: string }).mensaje)
-            : err instanceof Error
-              ? err.message
-              : 'Error al consultar el informe de evolución de patrimonio.';
-      setErrorInforme(msg);
-    } finally {
-      setCargandoInforme(false);
-    }
-  };
-
   useEffect(() => {
-    cargarInforme(desde, hasta, cuentaId);
+    let activo = true;
+
+    informePatrimonio({
+      desde,
+      hasta,
+      cuenta_id: cuentaId || null,
+    })
+      .then((resultado) => {
+        if (!activo) return;
+        setErrorInforme(null);
+        setInforme(resultado);
+      })
+      .catch((err: unknown) => {
+        if (!activo) return;
+        const msg =
+          typeof err === 'string'
+            ? err
+            : err && typeof err === 'object' && 'mensaje' in err
+              ? String((err as { mensaje: string }).mensaje)
+              : err instanceof Error
+                ? err.message
+                : 'Error al consultar el informe de evolución de patrimonio.';
+        setErrorInforme(msg);
+      })
+      .finally(() => {
+        if (activo) setCargandoInforme(false);
+      });
+
+    return () => {
+      activo = false;
+    };
   }, [desde, hasta, cuentaId, monedaBase]);
 
   const handleCambiarBase = async (nuevaBase: string) => {
     try {
       await cambiarMonedaBase(nuevaBase);
+      setCargandoInforme(true);
       setMonedaBase(nuevaBase);
       await cargarPatrimonio(fechaConsulta);
     } catch {
@@ -238,7 +262,10 @@ export default function PantallaPatrimonio() {
               type="date"
               value={fechaConsulta}
               max={hoyStr}
-              onChange={(e) => setFechaConsulta(e.target.value)}
+              onChange={(e) => {
+                setCargando(true);
+                setFechaConsulta(e.target.value);
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
             />
           </div>
@@ -378,7 +405,10 @@ export default function PantallaPatrimonio() {
               type="date"
               value={desde}
               max={hasta}
-              onChange={(e) => setDesde(e.target.value)}
+              onChange={(e) => {
+                setCargandoInforme(true);
+                setDesde(e.target.value);
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 w-full"
             />
           </div>
@@ -389,7 +419,10 @@ export default function PantallaPatrimonio() {
               type="date"
               value={hasta}
               max={hoyStr}
-              onChange={(e) => setHasta(e.target.value)}
+              onChange={(e) => {
+                setCargandoInforme(true);
+                setHasta(e.target.value);
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 w-full"
             />
           </div>
@@ -398,7 +431,10 @@ export default function PantallaPatrimonio() {
             <label className="text-xs font-medium text-slate-500 mb-1">Cuenta</label>
             <select
               value={cuentaId}
-              onChange={(e) => setCuentaId(e.target.value)}
+              onChange={(e) => {
+                setCargandoInforme(true);
+                setCuentaId(e.target.value);
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 w-full"
             >
               <option value="">Todas las cuentas</option>

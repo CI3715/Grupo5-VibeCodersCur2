@@ -32,7 +32,6 @@ export default function PantallaPatrimonio() {
   // Estados de autenticación y sesión (autónomos respecto al patrimonio local)
   const [avisoSesionVencida, setAvisoSesionVencida] = useState<string | null>(null);
 
-
   useEffect(() => {
     async function init() {
       // Cargar catálogo y moneda base local (siempre funciona sin servidor)
@@ -67,7 +66,7 @@ export default function PantallaPatrimonio() {
     try {
       const resultado = await consultarPatrimonio(fecha);
       setDatosPatrimonio(resultado);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(typeof err === 'string' ? err : 'Error al consultar el patrimonio histórico.');
     } finally {
       setCargando(false);
@@ -75,7 +74,25 @@ export default function PantallaPatrimonio() {
   };
 
   useEffect(() => {
-    cargarPatrimonio(fechaConsulta);
+    let activo = true;
+
+    consultarPatrimonio(fechaConsulta)
+      .then((resultado) => {
+        if (!activo) return;
+        setError(null);
+        setDatosPatrimonio(resultado);
+      })
+      .catch((err: unknown) => {
+        if (!activo) return;
+        setError(typeof err === 'string' ? err : 'Error al consultar el patrimonio histórico.');
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
   }, [fechaConsulta]);
 
   const handleCambiarBase = async (nuevaBase: string) => {
@@ -156,7 +173,10 @@ export default function PantallaPatrimonio() {
               type="date"
               value={fechaConsulta}
               max={hoyStr}
-              onChange={(e) => setFechaConsulta(e.target.value)}
+              onChange={(e) => {
+                setCargando(true);
+                setFechaConsulta(e.target.value);
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
             />
           </div>

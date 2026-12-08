@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import CaracterContraseñaConRetraso from '../../components/caracterContraseñaConRetraso';
 
+type ErrorRegistro = { sin_conexion?: boolean; campo?: string; mensaje?: string };
+
 export default function RegistroPage() {
   const router = useRouter();
   const [nombreUsuario, setNombreUsuario] = useState('');
@@ -34,15 +36,16 @@ export default function RegistroPage() {
       });
       // POST /usuarios responde 201 sin token; llevamos al usuario a iniciar sesión
       router.push('/login');
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const error = err as ErrorRegistro;
       // Respetamos estrictamente el contrato de errores Tauri:
       // { sin_conexion: true } o { campo?, mensaje }
-      if (err?.sin_conexion) {
+      if (error?.sin_conexion) {
         setSinConexion(true);
-      } else if (err?.campo && err?.mensaje) {
-        setErroresCampo({ [err.campo]: err.mensaje });
-      } else if (err?.mensaje) {
-        setErrorGeneral(err.mensaje);
+      } else if (error?.campo && error?.mensaje) {
+        setErroresCampo({ [error.campo]: error.mensaje });
+      } else if (error?.mensaje) {
+        setErrorGeneral(error.mensaje);
       }
     } finally {
       setCargando(false);

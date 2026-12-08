@@ -58,7 +58,7 @@ export default function ImportarLibroPage() {
       setResultadoImportacion(resp);
       setArchivoImportado(ruta.trim());
       setFrase('');
-    } catch (err: any) {
+    } catch (err: unknown) {
       setErrorContrato(formatearErrorLibro(err));
     } finally {
       setImportando(false);

@@ -68,41 +68,47 @@ export default function PantallaGastoPorCategoria() {
     init();
   }, []);
 
-  const cargarReporte = async () => {
-    if (!desde || !hasta) return;
-    setCargando(true);
-    setError(null);
-    try {
-      const lista = await informeGastoCategoria({
-        desde,
-        hasta,
-        cuenta_id: cuentaId || null,
-      });
-      setResultados(lista);
-      setCategoriaSeleccionadaId((prev) =>
-        prev && lista.some((c) => c.categoria_id === prev) ? prev : ''
-      );
-    } catch (err: unknown) {
-      const msg =
-        typeof err === 'string'
-          ? err
-          : err && typeof err === 'object' && 'mensaje' in err
-            ? String((err as { mensaje: string }).mensaje)
-            : 'No se pudo calcular el gasto por categoría.';
-      setError(msg);
-      setResultados([]);
-    } finally {
-      setCargando(false);
-    }
-  };
-
   useEffect(() => {
-    cargarReporte();
+    if (!desde || !hasta) return;
+    let activo = true;
+
+    informeGastoCategoria({
+      desde,
+      hasta,
+      cuenta_id: cuentaId || null,
+    })
+      .then((lista) => {
+        if (!activo) return;
+        setError(null);
+        setResultados(lista);
+        setCategoriaSeleccionadaId((prev) =>
+          prev && lista.some((c) => c.categoria_id === prev) ? prev : ''
+        );
+      })
+      .catch((err: unknown) => {
+        if (!activo) return;
+        const msg =
+          typeof err === 'string'
+            ? err
+            : err && typeof err === 'object' && 'mensaje' in err
+              ? String((err as { mensaje: string }).mensaje)
+              : 'No se pudo calcular el gasto por categoría.';
+        setError(msg);
+        setResultados([]);
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
   }, [desde, hasta, cuentaId, monedaBase]);
 
   const handleCambiarBase = async (nuevaBase: string) => {
     try {
       await cambiarMonedaBase(nuevaBase);
+      if (desde && hasta) setCargando(true);
       setMonedaBase(nuevaBase);
     } catch {
       setError('No se pudo cambiar la moneda base.');
@@ -250,7 +256,10 @@ export default function PantallaGastoPorCategoria() {
               <input
                 type="date"
                 value={desde}
-                onChange={(e) => setDesde(e.target.value)}
+                onChange={(e) => {
+                  if (e.target.value && hasta) setCargando(true);
+                  setDesde(e.target.value);
+                }}
                 className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
               />
             </div>
@@ -260,7 +269,10 @@ export default function PantallaGastoPorCategoria() {
               <input
                 type="date"
                 value={hasta}
-                onChange={(e) => setHasta(e.target.value)}
+                onChange={(e) => {
+                  if (desde && e.target.value) setCargando(true);
+                  setHasta(e.target.value);
+                }}
                 className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
               />
             </div>
@@ -273,7 +285,10 @@ export default function PantallaGastoPorCategoria() {
               </label>
               <select
                 value={cuentaId}
-                onChange={(e) => setCuentaId(e.target.value)}
+                onChange={(e) => {
+                  if (desde && hasta) setCargando(true);
+                  setCuentaId(e.target.value);
+                }}
                 className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
               >
                 <option value="">Todas las cuentas</option>

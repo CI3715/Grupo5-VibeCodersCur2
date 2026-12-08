@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import CaracterContraseñaConRetraso from '../../components/caracterContraseñaConRetraso';
 
+type ErrorLogin = { sin_conexion?: boolean; campo?: string; mensaje?: string };
+
 export default function LoginPage() {
   const router = useRouter();
   const [correo, setCorreo] = useState('');
@@ -21,8 +23,8 @@ export default function LoginPage() {
   useEffect(() => {
     const aviso = localStorage.getItem('aviso_sesion');
     if (aviso) {
-      setAvisoSesionExpirada(aviso);
       localStorage.removeItem('aviso_sesion');
+      queueMicrotask(() => setAvisoSesionExpirada(aviso));
     }
   }, []);
 
@@ -37,15 +39,16 @@ export default function LoginPage() {
       await iniciarSesion({ correo, contrasena });
       // Redirigir a cuentas al iniciar sesión con éxito
       router.push('/');
-    } catch (err: any) {
-      if (err?.sin_conexion) {
+    } catch (err: unknown) {
+      const error = err as ErrorLogin;
+      if (error?.sin_conexion) {
         setErrorGeneral('No hay conexión con el servidor.');
-      } else if (err?.campo === 'correo') {
-        setErrorCorreo(err.mensaje);
-      } else if (err?.campo === 'contrasena') {
-        setErrorContrasena(err.mensaje);
+      } else if (error?.campo === 'correo') {
+        setErrorCorreo(error.mensaje ?? null);
+      } else if (error?.campo === 'contrasena') {
+        setErrorContrasena(error.mensaje ?? null);
       } else {
-        setErrorGeneral(err?.mensaje || 'Correo o contraseña incorrectos.');
+        setErrorGeneral(error?.mensaje || 'Correo o contraseña incorrectos.');
       }
     } finally {
       setCargando(false);
