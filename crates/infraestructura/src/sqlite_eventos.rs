@@ -3141,9 +3141,10 @@ mod tests {
         use std::time::Instant;
 
         use aplicacion::casos_uso::{
-            CambiarMonedaBase, ConsultarAvancePresupuestario, ConsultarPatrimonio, CrearCategoria,
-            CrearCuenta, DefinirPresupuesto, DetalleCuenta, RegistrarTasa, SolicitudCrearCategoria,
-            SolicitudCrearCuenta, SolicitudDefinirPresupuesto, SolicitudRegistrarTasa,
+            CambiarMonedaBase, ConsultarAvancePresupuestario, ConsultarEvolucionMensual,
+            ConsultarPatrimonio, CrearCategoria, CrearCuenta, DefinirPresupuesto, DetalleCuenta,
+            RegistrarTasa, SolicitudCrearCategoria, SolicitudCrearCuenta,
+            SolicitudDefinirPresupuesto, SolicitudRegistrarTasa,
         };
         use aplicacion::fakes::{GeneradorIdsFalso, IdentificadorDispositivoFalso, RelojFalso};
         use chrono::Datelike;
@@ -3407,45 +3408,26 @@ mod tests {
             duraciones_patrimonio[2]
         );
 
-        // --- 3. Evolución mensual de ingresos/gastos/neto: no existe ni
-        // como función de aplicacion. Solo se mide la lectura cruda +
-        // una agregación manual aquí mismo, como piso de lo que tardaría
-        // leer los datos (sin conversión de moneda ni reglas de negocio). ---
+        // --- 3. Evolución mensual de ingresos/gastos/neto. ---
 
-        let duracion_evolucion = {
+        let duraciones_evolucion = tres_corridas(|| {
             let inicio = Instant::now();
-            let eventos = AlmacenEventosSqlite::listar(&almacen).expect("listar eventos crudos");
-            let mut por_mes: std::collections::BTreeMap<String, (i64, i64)> =
-                std::collections::BTreeMap::new();
-            for evento in &eventos {
-                if evento.tipo != "MovimientoRegistrado" {
-                    continue;
-                }
-                let mes = &evento.registrado_en[..7];
-                let es_ingreso = evento.datos.contains("\"ingreso\"");
-                let entrada = por_mes.entry(mes.to_string()).or_default();
-                if es_ingreso {
-                    entrada.0 += 1;
-                } else {
-                    entrada.1 += 1;
-                }
-            }
-            let duracion = inicio.elapsed();
-            println!(
-                "Evolución mensual, SOLO lectura cruda + conteo en esta prueba \
-                 (NO es la función final: falta convertir a la moneda base y \
-                 calcular montos, no solo contar) sobre {} meses: {duracion:?}",
-                por_mes.len()
-            );
-            duracion
-        };
+            let informe = ConsultarEvolucionMensual::nuevo(&almacen)
+                .ejecutar(&desde_patrimonio, hasta_patrimonio, None)
+                .expect("evolución mensual de ingresos, gastos y neto");
+            assert_eq!(informe.len(), 12);
+            inicio.elapsed()
+        });
         println!(
-            "Falta (Jose): una función de aplicacion que, en un solo recorrido, \
-             devuelva ingreso/gasto/neto por mes de un año en la moneda base \
-             (con el mismo manejo de tasa faltante que ya tiene \
-             ConsultarAvancePresupuestario)."
+            "Evolución mensual de ingresos/gastos/neto, de {desde_patrimonio} a {hasta_patrimonio}: \
+             min {:?} / mediana {:?} / max {:?}",
+            duraciones_evolucion[0], duraciones_evolucion[1], duraciones_evolucion[2]
         );
-        let _ = duracion_evolucion;
+        assert!(
+            duraciones_evolucion[2].as_secs_f64() < 1.0,
+            "la evolución mensual de ingresos/gastos/neto tardó {:?}, se esperaba menos de 1s",
+            duraciones_evolucion[2]
+        );
 
         // --- 4. Saldo de cuenta, de referencia (existe) ---
 

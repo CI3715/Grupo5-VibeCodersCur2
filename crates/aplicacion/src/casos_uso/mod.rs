@@ -3,6 +3,7 @@ mod cambiar_moneda_base;
 mod cambios_grupo;
 mod categorias;
 mod consultar_avance_presupuestario;
+mod consultar_evolucion_mensual;
 mod consultar_patrimonio;
 mod corregir_movimiento;
 mod crear_categoria;
@@ -82,6 +83,10 @@ pub use consultar_patrimonio::{
 pub use consultar_avance_presupuestario::{
     AvancePresupuesto, ConsultarAvancePresupuestario, ErrorConsultarAvance, GastoPorCategoria,
     InformeAvancePresupuestario, SubtotalGasto, TasaFaltantePresupuestaria,
+};
+
+pub use consultar_evolucion_mensual::{
+    ConsultarEvolucionMensual, ErrorConsultarEvolucionMensual, MesEvolucion, TasaFaltanteEvolucion,
 };
 
 pub use sesion::{
