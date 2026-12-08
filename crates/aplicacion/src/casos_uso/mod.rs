@@ -74,8 +74,9 @@ pub use cambiar_moneda_base::{CambiarMonedaBase, ErrorCambiarMonedaBase};
 pub use obtener_moneda_base::{ErrorObtenerMonedaBase, ObtenerMonedaBase};
 
 pub use consultar_patrimonio::{
-    ConsolidadoPatrimonio, ConsultarPatrimonio, CuentaPatrimonio, ErrorConsultarPatrimonio,
-    ResultadoPatrimonio, SubtotalPatrimonio, TasaFaltantePatrimonio, TasaUsadaPatrimonio,
+    ComposicionInformePatrimonio, ConsolidadoPatrimonio, ConsultarPatrimonio, CuentaPatrimonio,
+    ErrorConsultarPatrimonio, InformePatrimonio, MesInformePatrimonio, ResultadoPatrimonio,
+    SubtotalPatrimonio, TasaFaltantePatrimonio, TasaUsadaPatrimonio,
 };
 
 pub use consultar_avance_presupuestario::{

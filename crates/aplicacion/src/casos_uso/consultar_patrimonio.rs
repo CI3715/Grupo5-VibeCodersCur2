@@ -1,16 +1,17 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, Datelike, FixedOffset, Months, NaiveDate};
+use rust_decimal::Decimal;
 
 use crate::puertos::{AlmacenEventos, DatosEvento, Reloj};
 
 use dominio::cambio::{
-    ConversionMoneda, ErrorConversion, ErrorMonto, ErrorTasa, Monto, Tasa,
-    consolidar_en_moneda_base, seleccionar_tasa_vigente,
+    ConversionMoneda, ErrorConversion, ErrorMonto, ErrorTasa, Moneda, Monto, Tasa,
+    catalogo_de_fabrica, consolidar_en_moneda_base, seleccionar_tasa_vigente,
 };
 
 use dominio::libro::{
-    Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Fecha, Movimiento, calcular_saldo,
+    Ajuste, Cuenta, ErrorCuenta, ErrorMovimiento, Fecha, Movimiento, TipoMovimiento, calcular_saldo,
 };
 
 use super::monedas::{moneda_base_vigente, monedas_disponibles};
@@ -61,6 +62,28 @@ pub struct TasaFaltantePatrimonio {
     pub hasta_fecha: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComposicionInformePatrimonio {
+    pub cuenta: String,
+    pub moneda: String,
+    pub saldo: String,
+    pub valor_base: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MesInformePatrimonio {
+    pub mes: String,
+    pub total: Option<String>,
+    pub faltante: Option<TasaFaltantePatrimonio>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InformePatrimonio {
+    pub moneda_base: String,
+    pub composicion: Vec<ComposicionInformePatrimonio>,
+    pub evolucion: Vec<MesInformePatrimonio>,
+}
+
 /// Resultado completo de ConsultarPatrimonio.
 ///
 /// Si existe aunque sea una tasa faltante,
@@ -83,6 +106,12 @@ pub enum ErrorConsultarPatrimonio<E> {
 
     /// La aplicación no permite consultar una fecha futura.
     FechaFutura,
+
+    RangoInvalido,
+
+    CuentaNoExiste {
+        cuenta_id: String,
+    },
 
     /// La fecha entregada por el reloj es inválida.
     FechaActualInvalida {
@@ -114,8 +143,38 @@ impl<E> ErrorConsultarPatrimonio<E> {
     pub fn campo(&self) -> Option<&str> {
         match self {
             Self::FechaConsulta(_) | Self::FechaFutura => Some("fecha"),
+            Self::RangoInvalido => Some("desde"),
+            Self::CuentaNoExiste { .. } => Some("cuenta_id"),
 
             _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CambioSaldo {
+    fecha: Fecha,
+    delta: Decimal,
+    orden: String,
+}
+
+struct CuentaConCambios {
+    cuenta: Cuenta,
+    creada: Fecha,
+    cambios: Vec<CambioSaldo>,
+    siguiente_cambio: usize,
+    saldo: Decimal,
+}
+
+impl CuentaConCambios {
+    fn nuevo(cuenta: Cuenta, creada: Fecha) -> Self {
+        let saldo = cuenta.saldo_inicial().cantidad();
+        Self {
+            cuenta,
+            creada,
+            cambios: Vec::new(),
+            siguiente_cambio: 0,
+            saldo,
         }
     }
 }
@@ -138,6 +197,236 @@ where
 {
     pub fn nuevo(almacen: &'a A, reloj: &'a R) -> Self {
         Self { almacen, reloj }
+    }
+
+    /// Calcula la composición a `hasta` y los cierres mensuales del rango
+    /// leyendo y clasificando los eventos una sola vez.
+    pub fn ejecutar_rango(
+        &self,
+        desde: &str,
+        hasta: &str,
+        cuenta_id: Option<&str>,
+    ) -> Result<InformePatrimonio, ErrorConsultarPatrimonio<A::Error>> {
+        let desde_fecha = NaiveDate::parse_from_str(desde, "%Y-%m-%d")
+            .map_err(|_| ErrorConsultarPatrimonio::RangoInvalido)?;
+        let hasta_fecha = NaiveDate::parse_from_str(hasta, "%Y-%m-%d")
+            .map_err(|_| ErrorConsultarPatrimonio::RangoInvalido)?;
+        if desde_fecha > hasta_fecha {
+            return Err(ErrorConsultarPatrimonio::RangoInvalido);
+        }
+
+        let texto_hoy = self.reloj.hoy();
+        let hoy = Fecha::desde_texto(&texto_hoy)
+            .map_err(|_| ErrorConsultarPatrimonio::FechaActualInvalida { texto: texto_hoy })?;
+        let hasta_fecha_dominio =
+            Fecha::desde_texto(hasta).map_err(ErrorConsultarPatrimonio::FechaConsulta)?;
+        if hasta_fecha_dominio > hoy {
+            return Err(ErrorConsultarPatrimonio::FechaFutura);
+        }
+
+        let eventos = self
+            .almacen
+            .listar()
+            .map_err(ErrorConsultarPatrimonio::Almacen)?;
+        let mut catalogo = catalogo_de_fabrica();
+        let mut codigo_base = "USD".to_string();
+        let mut cuentas_eventos = Vec::new();
+        let mut ids_cuentas = HashSet::new();
+        let mut movimientos_eventos = Vec::new();
+        let mut gastos_grupales_eventos = Vec::new();
+        let mut ajustes_eventos = Vec::new();
+        let mut tasas_eventos = Vec::new();
+        let mut tasas_eliminadas = HashSet::new();
+
+        for evento in &eventos {
+            match &evento.datos {
+                DatosEvento::MonedaCreada(datos)
+                    if !catalogo
+                        .iter()
+                        .any(|moneda| moneda.codigo() == datos.codigo) =>
+                {
+                    catalogo.push(Moneda::desde_evento(datos));
+                }
+                DatosEvento::MonedaBaseCambiada(datos) => codigo_base = datos.codigo.clone(),
+                DatosEvento::CuentaCreada(datos) => {
+                    ids_cuentas.insert(datos.cuenta_id.as_str());
+                    cuentas_eventos.push((evento, datos));
+                }
+                DatosEvento::MovimientoRegistrado(datos) => {
+                    movimientos_eventos.push((evento, datos));
+                }
+                DatosEvento::GastoDeGrupoAplicado(datos) => {
+                    gastos_grupales_eventos.push((evento, datos));
+                }
+                DatosEvento::MovimientoCorregido(datos) => ajustes_eventos.push((evento, datos)),
+                DatosEvento::TasaRegistrada(datos) => tasas_eventos.push(datos),
+                DatosEvento::TasaEliminada(datos) => {
+                    tasas_eliminadas.insert(datos.tasa_id.as_str());
+                }
+                _ => {}
+            }
+        }
+
+        let moneda_base = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == codigo_base)
+            .cloned()
+            .ok_or_else(|| ErrorConsultarPatrimonio::MonedaBaseNoExiste {
+                codigo: codigo_base.clone(),
+            })?;
+
+        let mut cuentas = HashMap::<String, CuentaConCambios>::new();
+        for (evento, datos) in cuentas_eventos {
+            if cuenta_id.is_some_and(|id| id != datos.cuenta_id) {
+                continue;
+            }
+            let creada = fecha_desde_momento(&evento.momento)
+                .map_err(ErrorConsultarPatrimonio::Movimiento)?;
+            let cuenta =
+                Cuenta::desde_evento(datos, &catalogo).map_err(ErrorConsultarPatrimonio::Cuenta)?;
+            cuentas.insert(
+                datos.cuenta_id.clone(),
+                CuentaConCambios::nuevo(cuenta, creada),
+            );
+        }
+        if let Some(id) = cuenta_id
+            && !ids_cuentas.contains(id)
+        {
+            return Err(ErrorConsultarPatrimonio::CuentaNoExiste {
+                cuenta_id: id.to_string(),
+            });
+        }
+
+        for (evento, datos) in movimientos_eventos {
+            let Some(historial) = cuentas.get_mut(&datos.cuenta_id) else {
+                continue;
+            };
+            let movimiento = Movimiento::desde_evento(datos, &historial.cuenta)
+                .map_err(ErrorConsultarPatrimonio::Movimiento)?;
+            let cantidad = movimiento.monto().cantidad();
+            let delta = match movimiento.tipo() {
+                TipoMovimiento::Ingreso => cantidad,
+                TipoMovimiento::Gasto => Decimal::ZERO
+                    .checked_sub(cantidad)
+                    .ok_or(ErrorConsultarPatrimonio::Monto(ErrorMonto::Desbordamiento))?,
+            };
+            historial.cambios.push(CambioSaldo {
+                fecha: movimiento.fecha(),
+                delta,
+                orden: evento.id.clone(),
+            });
+        }
+
+        for (evento, datos) in gastos_grupales_eventos {
+            let Some(historial) = cuentas.get_mut(&datos.cuenta_id) else {
+                continue;
+            };
+            let movimiento = Movimiento::desde_gasto_de_grupo(datos, &historial.cuenta)
+                .map_err(ErrorConsultarPatrimonio::Movimiento)?;
+            let delta = Decimal::ZERO
+                .checked_sub(movimiento.monto().cantidad())
+                .ok_or(ErrorConsultarPatrimonio::Monto(ErrorMonto::Desbordamiento))?;
+            historial.cambios.push(CambioSaldo {
+                fecha: movimiento.fecha(),
+                delta,
+                orden: evento.id.clone(),
+            });
+        }
+
+        for (_, datos) in ajustes_eventos {
+            let Some(historial) = cuentas.get_mut(&datos.cuenta_id) else {
+                continue;
+            };
+            let ajuste = Ajuste::desde_evento(datos, &historial.cuenta)
+                .map_err(ErrorConsultarPatrimonio::Movimiento)?;
+            historial.cambios.push(CambioSaldo {
+                fecha: ajuste.fecha(),
+                delta: ajuste.diferencia().cantidad(),
+                orden: datos.ajuste_id.clone(),
+            });
+        }
+
+        for historial in cuentas.values_mut() {
+            historial
+                .cambios
+                .sort_by(|a, b| (&a.fecha, &a.orden).cmp(&(&b.fecha, &b.orden)));
+        }
+
+        let tasas = tasas_eventos
+            .into_iter()
+            .filter(|tasa| !tasas_eliminadas.contains(tasa.tasa_id.as_str()))
+            .map(|tasa| Tasa::desde_evento(tasa, &catalogo).map_err(ErrorConsultarPatrimonio::Tasa))
+            .collect::<Result<Vec<_>, _>>()?;
+        let cierres = cierres_mensuales(desde_fecha, hasta_fecha)?;
+        let mut evolucion = Vec::with_capacity(cierres.len());
+        let mut composicion = Vec::new();
+
+        for (indice_cierre, (mes, fecha_cierre)) in cierres.iter().enumerate() {
+            let mut subtotales = BTreeMap::<String, Decimal>::new();
+            let mut composicion_cierre = Vec::new();
+
+            for historial in cuentas.values_mut() {
+                if historial.creada > *fecha_cierre {
+                    continue;
+                }
+                while historial
+                    .cambios
+                    .get(historial.siguiente_cambio)
+                    .is_some_and(|cambio| cambio.fecha <= *fecha_cierre)
+                {
+                    let cambio = &historial.cambios[historial.siguiente_cambio];
+                    historial.saldo = historial
+                        .saldo
+                        .checked_add(cambio.delta)
+                        .ok_or(ErrorConsultarPatrimonio::Monto(ErrorMonto::Desbordamiento))?;
+                    historial.siguiente_cambio += 1;
+                }
+
+                let codigo_moneda = historial.cuenta.moneda().codigo().to_string();
+                let subtotal = subtotales.entry(codigo_moneda.clone()).or_default();
+                *subtotal = subtotal
+                    .checked_add(historial.saldo)
+                    .ok_or(ErrorConsultarPatrimonio::Monto(ErrorMonto::Desbordamiento))?;
+
+                if indice_cierre + 1 == cierres.len() {
+                    composicion_cierre.push(ComposicionInformePatrimonio {
+                        cuenta: historial.cuenta.nombre().to_string(),
+                        moneda: codigo_moneda.clone(),
+                        saldo: Monto::nuevo(historial.saldo, historial.cuenta.moneda())
+                            .map_err(ErrorConsultarPatrimonio::Monto)?
+                            .cantidad()
+                            .to_string(),
+                        valor_base: consolidar_subtotales(
+                            &BTreeMap::from([(codigo_moneda.clone(), historial.saldo)]),
+                            &moneda_base,
+                            *fecha_cierre,
+                            &tasas,
+                            &catalogo,
+                        )?
+                        .0,
+                    });
+                }
+            }
+
+            let (total, faltante) =
+                consolidar_subtotales(&subtotales, &moneda_base, *fecha_cierre, &tasas, &catalogo)?;
+            evolucion.push(MesInformePatrimonio {
+                mes: mes.clone(),
+                total,
+                faltante,
+            });
+
+            if indice_cierre + 1 == cierres.len() {
+                composicion = composicion_cierre;
+            }
+        }
+
+        composicion.sort_by(|a, b| (&a.cuenta, &a.moneda).cmp(&(&b.cuenta, &b.moneda)));
+        Ok(InformePatrimonio {
+            moneda_base: moneda_base.codigo().to_string(),
+            composicion,
+            evolucion,
+        })
     }
 
     /// Reconstruye cuentas, saldos históricos,
@@ -437,6 +726,106 @@ where
     }
 }
 
+fn cierres_mensuales<E>(
+    desde: NaiveDate,
+    hasta: NaiveDate,
+) -> Result<Vec<(String, Fecha)>, ErrorConsultarPatrimonio<E>> {
+    let mut mes = NaiveDate::from_ymd_opt(desde.year(), desde.month(), 1)
+        .ok_or(ErrorConsultarPatrimonio::RangoInvalido)?;
+    let ultimo_mes = NaiveDate::from_ymd_opt(hasta.year(), hasta.month(), 1)
+        .ok_or(ErrorConsultarPatrimonio::RangoInvalido)?;
+    let mut cierres = Vec::new();
+
+    while mes <= ultimo_mes {
+        let siguiente = mes
+            .checked_add_months(Months::new(1))
+            .ok_or(ErrorConsultarPatrimonio::RangoInvalido)?;
+        let cierre_mes = siguiente
+            .pred_opt()
+            .ok_or(ErrorConsultarPatrimonio::RangoInvalido)?;
+        let cierre = cierre_mes.min(hasta);
+        let fecha = Fecha::desde_texto(&cierre.to_string())
+            .map_err(ErrorConsultarPatrimonio::FechaConsulta)?;
+        cierres.push((mes.format("%Y-%m").to_string(), fecha));
+        mes = siguiente;
+    }
+
+    Ok(cierres)
+}
+
+fn consolidar_subtotales<E>(
+    subtotales: &BTreeMap<String, Decimal>,
+    moneda_base: &Moneda,
+    fecha: Fecha,
+    tasas: &[Tasa],
+    catalogo: &[Moneda],
+) -> Result<(Option<String>, Option<TasaFaltantePatrimonio>), ErrorConsultarPatrimonio<E>> {
+    let mut conversiones = Vec::new();
+    let mut faltante = None;
+
+    for (codigo, total) in subtotales {
+        let moneda = catalogo
+            .iter()
+            .find(|moneda| moneda.codigo() == codigo)
+            .cloned()
+            .ok_or_else(|| {
+                ErrorConsultarPatrimonio::Cuenta(ErrorCuenta::MonedaDesconocida {
+                    codigo: codigo.clone(),
+                })
+            })?;
+        let monto = Monto::nuevo(*total, &moneda).map_err(ErrorConsultarPatrimonio::Monto)?;
+
+        if codigo == moneda_base.codigo() {
+            conversiones.push(ConversionMoneda::sin_tasa(monto));
+            continue;
+        }
+
+        let directas: Vec<Tasa> = tasas
+            .iter()
+            .filter(|tasa| {
+                tasa.origen().codigo() == codigo && tasa.destino().codigo() == moneda_base.codigo()
+            })
+            .cloned()
+            .collect();
+        if let Some(tasa) = seleccionar_tasa_vigente(&directas, fecha) {
+            conversiones.push(ConversionMoneda::con_tasa(monto, tasa.clone(), false));
+            continue;
+        }
+
+        let inversas: Vec<Tasa> = tasas
+            .iter()
+            .filter(|tasa| {
+                tasa.origen().codigo() == moneda_base.codigo() && tasa.destino().codigo() == codigo
+            })
+            .cloned()
+            .collect();
+        if let Some(tasa) = seleccionar_tasa_vigente(&inversas, fecha) {
+            conversiones.push(ConversionMoneda::con_tasa(monto, tasa.clone(), true));
+            continue;
+        }
+
+        if faltante.is_none() {
+            faltante = Some(TasaFaltantePatrimonio {
+                origen: codigo.clone(),
+                destino: moneda_base.codigo().to_string(),
+                hasta_fecha: fecha.to_string(),
+            });
+        }
+    }
+
+    if faltante.is_some() {
+        return Ok((None, faltante));
+    }
+
+    let total = if conversiones.is_empty() {
+        Monto::cero(moneda_base)
+    } else {
+        consolidar_en_moneda_base(moneda_base, &conversiones)
+            .map_err(ErrorConsultarPatrimonio::Conversion)?
+    };
+    Ok((Some(total.cantidad().to_string()), None))
+}
+
 /// Extrae la parte AAAA-MM-DD del momento
 /// almacenado en EventoLibro.
 ///
@@ -484,10 +873,9 @@ mod tests {
     use crate::fakes::{AlmacenEventosMemoria, RelojFalso};
 
     use crate::puertos::{AlmacenEventos, EventoLibro};
-
     use dominio::libro::{
-        CuentaCreada, MovimientoCorregido, MovimientoRegistrado, TasaRegistrada, TipoCuenta,
-        TipoMovimiento,
+        CuentaCreada, GastoDeGrupoAplicado, MovimientoCorregido, MovimientoRegistrado,
+        TasaRegistrada, TipoCuenta, TipoMovimiento,
     };
 
     /// Evento sencillo para crear una cuenta
@@ -792,5 +1180,167 @@ mod tests {
             .ejecutar("2026-10-20")
             .unwrap();
         assert_eq!(patrimonio.cuentas[0].saldo, "920.00");
+    }
+
+    #[test]
+    fn calcula_cierres_de_doce_meses_en_un_recorrido_y_conserva_meses_sin_movimientos() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        let mut evento_cuenta = cuenta("ev-cuenta", "c-1", "Banco", "USD", "100.00");
+        evento_cuenta.momento = "2025-12-15T10:00:00Z".to_string();
+        almacen.guardar(evento_cuenta).unwrap();
+
+        for mes in 1..=12 {
+            if mes == 6 {
+                continue;
+            }
+            let fecha_ingreso = format!("2026-{mes:02}-05");
+            let fecha_gasto = format!("2026-{mes:02}-10");
+            for (id, fecha, tipo, monto) in [
+                (
+                    format!("ingreso-{mes}"),
+                    fecha_ingreso,
+                    TipoMovimiento::Ingreso,
+                    "10.00",
+                ),
+                (
+                    format!("gasto-{mes}"),
+                    fecha_gasto,
+                    TipoMovimiento::Gasto,
+                    "3.00",
+                ),
+            ] {
+                almacen
+                    .guardar(EventoLibro {
+                        id: format!("ev-{id}"),
+                        momento: format!("{fecha}T12:00:00Z"),
+                        dispositivo_origen: "test".to_string(),
+                        datos: DatosEvento::MovimientoRegistrado(MovimientoRegistrado {
+                            movimiento_id: id,
+                            cuenta_id: "c-1".to_string(),
+                            tipo,
+                            monto: monto.to_string(),
+                            fecha,
+                            categoria_id: if tipo == TipoMovimiento::Ingreso {
+                                "cat-salario".to_string()
+                            } else {
+                                "cat-comida".to_string()
+                            },
+                            nota: None,
+                        }),
+                    })
+                    .unwrap();
+            }
+            if mes == 4 {
+                almacen
+                    .guardar(EventoLibro {
+                        id: "ev-ajuste-abril".to_string(),
+                        momento: "2026-04-11T12:00:00Z".to_string(),
+                        dispositivo_origen: "test".to_string(),
+                        datos: DatosEvento::MovimientoCorregido(MovimientoCorregido {
+                            ajuste_id: "ajuste-abril".to_string(),
+                            cuenta_id: "c-1".to_string(),
+                            movimiento_id: "gasto-4".to_string(),
+                            monto_correcto: "2.00".to_string(),
+                            diferencia: "1.00".to_string(),
+                            fecha: "2026-04-10".to_string(),
+                        }),
+                    })
+                    .unwrap();
+                almacen
+                    .guardar(EventoLibro {
+                        id: "ev-grupo-abril".to_string(),
+                        momento: "2026-04-12T12:00:00Z".to_string(),
+                        dispositivo_origen: "test".to_string(),
+                        datos: DatosEvento::GastoDeGrupoAplicado(GastoDeGrupoAplicado {
+                            origen_id: "parte-abril".to_string(),
+                            cuenta_id: "c-1".to_string(),
+                            grupo_id: "grupo-1".to_string(),
+                            categoria_id: "cat-comida".to_string(),
+                            grupo_nombre: "Viaje".to_string(),
+                            gasto_id: "gasto-grupo-abril".to_string(),
+                            concepto: "Hospedaje".to_string(),
+                            monto: "4.00".to_string(),
+                            fecha: "2026-04-12".to_string(),
+                            con_residuo: false,
+                        }),
+                    })
+                    .unwrap();
+            }
+        }
+
+        let reloj = RelojFalso::nuevo("2027-01-15T12:00:00Z");
+        let informe = ConsultarPatrimonio::nuevo(&almacen, &reloj)
+            .ejecutar_rango("2026-01-01", "2026-12-31", None)
+            .unwrap();
+
+        assert_eq!(informe.evolucion.len(), 12);
+        assert_eq!(informe.evolucion[0].total.as_deref(), Some("107.00"));
+        assert_eq!(informe.evolucion[3].total.as_deref(), Some("125.00"));
+        assert_eq!(informe.evolucion[5].mes, "2026-06");
+        assert_eq!(informe.evolucion[5].total.as_deref(), Some("132.00"));
+        assert_eq!(informe.evolucion[11].total.as_deref(), Some("174.00"));
+        assert_eq!(informe.composicion[0].saldo, "174.00");
+        assert_eq!(informe.composicion[0].valor_base.as_deref(), Some("174.00"));
+    }
+
+    #[test]
+    fn marca_el_mes_y_la_composicion_cuando_falta_tasa() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        let mut evento_cuenta = cuenta("ev-eur", "c-eur", "Euro", "EUR", "25.00");
+        evento_cuenta.momento = "2025-12-15T10:00:00Z".to_string();
+        almacen.guardar(evento_cuenta).unwrap();
+
+        let reloj = RelojFalso::nuevo("2027-01-15T12:00:00Z");
+        let informe = ConsultarPatrimonio::nuevo(&almacen, &reloj)
+            .ejecutar_rango("2026-01-01", "2026-01-31", None)
+            .unwrap();
+
+        assert_eq!(informe.evolucion[0].total, None);
+        assert_eq!(
+            informe.evolucion[0].faltante,
+            Some(TasaFaltantePatrimonio {
+                origen: "EUR".to_string(),
+                destino: "USD".to_string(),
+                hasta_fecha: "2026-01-31".to_string(),
+            })
+        );
+        assert_eq!(informe.composicion[0].valor_base, None);
+    }
+
+    #[test]
+    fn usa_la_tasa_historica_vigente_en_cada_cierre_mensual() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        let mut evento_cuenta = cuenta("ev-eur", "c-eur", "Euro", "EUR", "10.00");
+        evento_cuenta.momento = "2025-12-15T10:00:00Z".to_string();
+        almacen.guardar(evento_cuenta).unwrap();
+        almacen
+            .guardar(tasa(
+                "ev-tasa-enero",
+                "tasa-enero",
+                "EUR",
+                "USD",
+                "2.00",
+                "2026-01-01",
+            ))
+            .unwrap();
+        almacen
+            .guardar(tasa(
+                "ev-tasa-febrero",
+                "tasa-febrero",
+                "EUR",
+                "USD",
+                "3.00",
+                "2026-02-01",
+            ))
+            .unwrap();
+
+        let reloj = RelojFalso::nuevo("2026-03-15T12:00:00Z");
+        let informe = ConsultarPatrimonio::nuevo(&almacen, &reloj)
+            .ejecutar_rango("2026-01-01", "2026-02-28", None)
+            .unwrap();
+
+        assert_eq!(informe.evolucion[0].total.as_deref(), Some("20.00"));
+        assert_eq!(informe.evolucion[1].total.as_deref(), Some("30.00"));
+        assert_eq!(informe.composicion[0].valor_base.as_deref(), Some("30.00"));
     }
 }
