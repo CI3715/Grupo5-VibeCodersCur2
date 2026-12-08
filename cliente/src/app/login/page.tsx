@@ -131,7 +131,7 @@ export default function LoginPage() {
 
         <p className="text-center text-sm text-slate-500 mt-6">
           ¿No tienes una cuenta?{' '}
-          <Link href="/registro" className="text-blue-600 font-semibold">
+          <Link href="/registro" prefetch={false} className="text-blue-600 font-semibold">
             Regístrate aquí
           </Link>
         </p>

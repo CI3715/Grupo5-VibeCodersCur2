@@ -137,7 +137,7 @@ export default function PantallaTasas() {
           <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm flex justify-between items-center">
             <span>
               {avisoSesionVencida}.{' '}
-              <Link href="/login" className="font-semibold underline hover:text-amber-950">
+              <Link href="/login" prefetch={false} className="font-semibold underline hover:text-amber-950">
                 Ir a iniciar sesión
               </Link>
             </span>

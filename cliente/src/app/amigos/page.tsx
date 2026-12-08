@@ -247,12 +247,14 @@ export default function AmigosPage() {
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
               <Link
                 href="/login"
+                prefetch={false}
                 className="bg-blue-600 hover:bg-blue-500 text-white font-medium px-5 py-2.5 rounded-xl text-sm transition shadow-sm"
               >
                 Iniciar sesión
               </Link>
               <Link
                 href="/registro"
+                prefetch={false}
                 className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium px-5 py-2.5 rounded-xl text-sm transition"
               >
                 Crear cuenta

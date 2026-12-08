@@ -209,6 +209,7 @@ export default function PantallaPatrimonio() {
 
           <Link
             href="/tasas"
+            prefetch={false}
             className="bg-white hover:bg-slate-50 text-slate-800 font-medium text-xs sm:text-sm px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl border border-slate-200 shadow-sm transition flex items-center gap-2 cursor-pointer"
           >
             <span>+ Registrar Tasa</span>
