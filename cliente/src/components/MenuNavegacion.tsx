@@ -206,6 +206,7 @@ export default function MenuNavegacion({ onSesionCerrada }: Props) {
           {!sesionActiva ? (
             <Link
               href="/login"
+              prefetch={false}
               onClick={cerrar}
               className="block px-4 py-2.5 text-sm font-medium text-blue-600 border-t border-slate-100 hover:bg-slate-50 transition"
             >
@@ -215,6 +216,7 @@ export default function MenuNavegacion({ onSesionCerrada }: Props) {
             <div className="border-t border-slate-100">
               <Link
                 href="/perfil"
+                prefetch={false}
                 onClick={cerrar}
                 aria-current={rutaActual === '/perfil' ? 'page' : undefined}
                 className="block px-4 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50 transition truncate"
