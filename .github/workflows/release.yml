@@ -1,4 +1,4 @@
-name: Release escritorio Windows y Linux
+name: Release Windows Linux y Android
 
 on:
   pull_request:
@@ -110,10 +110,128 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  android:
+    name: Compilar android-arm64 y verificar firma APK
+    needs: validar
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cliente/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '.'
+      - name: Instalar Android SDK/NDK y utilidades de compilación
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake clang pkg-config perl make libssl-dev zlib1g-dev
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            'platforms;android-36' \
+            'build-tools;36.0.0' \
+            'ndk;28.2.13676358'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Instalar dependencias de Next/Tauri
+        working-directory: cliente
+        run: npm ci
+      - name: Inicializar proyecto Android de Tauri
+        working-directory: cliente
+        run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Compilar APK Android ARM64
+        working-directory: cliente
+        run: npm run tauri -- android build --apk --target aarch64 --ci
+      - name: Localizar y alinear APK de release
+        shell: bash
+        run: |
+          set -euo pipefail
+          directorio=cliente/src-tauri/gen/android/app/build/outputs/apk
+          mapfile -d '' archivos < <(find "$directorio" -type f \
+            -name '*release*.apk' ! -name '*debug*' -print0)
+          if [[ ${#archivos[@]} -ne 1 ]]; then
+            echo "Se esperaba exactamente un APK de release; encontrados ${#archivos[@]}"
+            find "$directorio" -type f -name '*.apk' -print || true
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -f -p 4 \
+            "${archivos[0]}" "$RUNNER_TEMP/cuentas-claras-alineado.apk"
+      - name: Firmar APK con clave temporal (PR / ejecución manual)
+        if: github.ref_type != 'tag'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Esta clave se crea y descarta por ejecución. NO sirve para actualizaciones.
+          keytool -genkeypair -noprompt -keyalg RSA -keysize 3072 \
+            -validity 2 -alias ci-prueba -storetype PKCS12 \
+            -keystore "$RUNNER_TEMP/ci-prueba.p12" \
+            -storepass 'clave-solo-para-ci' -keypass 'clave-solo-para-ci' \
+            -dname 'CN=Cuentas Claras CI PR, O=Grupo5'
+          mkdir -p dist
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/ci-prueba.p12" \
+            --ks-type PKCS12 --ks-key-alias ci-prueba \
+            --ks-pass pass:clave-solo-para-ci \
+            --key-pass pass:clave-solo-para-ci \
+            --out "dist/cuentas-claras-${{ needs.validar.outputs.version }}-android-arm64.apk" \
+            "$RUNNER_TEMP/cuentas-claras-alineado.apk"
+      - name: Firmar APK con el certificado del equipo (solo tag)
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEY_BASE64" || { echo 'Falta secreto ANDROID_KEY_BASE64'; exit 1; }
+          test -n "$ANDROID_KEY_PASSWORD" || { echo 'Falta secreto ANDROID_KEY_PASSWORD'; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo 'Falta secreto ANDROID_KEY_ALIAS'; exit 1; }
+          printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/release-keystore"
+          chmod 600 "$RUNNER_TEMP/release-keystore"
+          mkdir -p dist
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/release-keystore" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEY_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "dist/cuentas-claras-${{ needs.validar.outputs.version }}-android-arm64.apk" \
+            "$RUNNER_TEMP/cuentas-claras-alineado.apk"
+      - name: Verificar que el APK está firmado y contiene ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="dist/cuentas-claras-${{ needs.validar.outputs.version }}-android-arm64.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify \
+            --verbose --print-certs "$apk"
+          unzip -Z1 "$apk" | grep -F 'lib/arm64-v8a/' >/dev/null || {
+            echo 'El APK no contiene bibliotecas ARM64'; exit 1;
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-apk
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
   publicar:
     name: Publicar Release con SHA-256 y licencias
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [validar, escritorio]
+    needs: [validar, escritorio, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -131,7 +249,8 @@ jobs:
           cd release-assets
           test "$(find . -maxdepth 1 -name '*.msi' | wc -l)" -eq 1
           test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" -eq 1
-          sha256sum ./*.msi ./*.deb > SHA256SUMS.txt
+          test "$(find . -maxdepth 1 -name '*.apk' | wc -l)" -eq 1
+          sha256sum ./*.msi ./*.deb ./*.apk > SHA256SUMS.txt
           cp ../LICENSE .
           cp ../THIRD-PARTY-NOTICES .
       - name: Publicar archivos del Release
