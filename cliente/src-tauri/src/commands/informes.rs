@@ -5,7 +5,10 @@
 //! rango, lista vacía. Si falta una tasa, la fila lleva `faltante` y ningún
 //! total.
 
-use aplicacion::casos_uso::TasaFaltantePresupuestaria;
+use aplicacion::casos_uso::{
+    ComposicionInformePatrimonio, ConsultarPatrimonio, InformePatrimonio, MesInformePatrimonio,
+    TasaFaltantePatrimonio, TasaFaltantePresupuestaria,
+};
 use serde::Serialize;
 use tauri::State;
 
@@ -92,15 +95,37 @@ pub struct VersionAppDto {
 /// `invoke('informe_patrimonio', { desde, hasta, cuenta_id? })`.
 #[tauri::command(rename_all = "snake_case")]
 pub fn informe_patrimonio(
+    servicios: State<'_, Servicios>,
     desde: String,
     hasta: String,
     cuenta_id: Option<String>,
 ) -> Result<InformePatrimonioDto, ErrorCampoDto> {
-    let _ = (desde, hasta, cuenta_id);
-    // Falta la función de un solo recorrido del núcleo (Jose). Llamar
-    // ConsultarPatrimonio una vez por mes no cumple el segundo con 50.000
-    // movimientos (docs/deuda-tecnica.md).
-    Err(pendiente())
+    const NO_SE_PUDO_CALCULAR: &str =
+        "No se pudo calcular el informe de patrimonio. Intenta de nuevo.";
+
+    let almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|error| ErrorCampoDto::general(error, NO_SE_PUDO_CALCULAR))?;
+    let informe = ConsultarPatrimonio::nuevo(&*almacen, &servicios.reloj)
+        .ejecutar_rango(&desde, &hasta, cuenta_id.as_deref())
+        .map_err(|error| match error.campo() {
+            Some("desde") => ErrorCampoDto {
+                campo: "desde".to_string(),
+                mensaje: "El rango de fechas no es válido.".to_string(),
+            },
+            Some("cuenta_id") => ErrorCampoDto {
+                campo: "cuenta_id".to_string(),
+                mensaje: "La cuenta seleccionada no existe.".to_string(),
+            },
+            Some("fecha") => ErrorCampoDto {
+                campo: "hasta".to_string(),
+                mensaje: format!("«{hasta}» no es una fecha válida o es futura."),
+            },
+            _ => ErrorCampoDto::general(error, NO_SE_PUDO_CALCULAR),
+        })?;
+
+    Ok(informe_patrimonio_dto(informe))
 }
 
 /// `invoke('informe_gasto_categoria', { desde, hasta, cuenta_id?, categoria_id? })`.
@@ -145,6 +170,47 @@ fn pendiente() -> ErrorCampoDto {
     ErrorCampoDto {
         campo: "general".to_string(),
         mensaje: "Este informe todavía no está disponible.".to_string(),
+    }
+}
+
+fn informe_patrimonio_dto(informe: InformePatrimonio) -> InformePatrimonioDto {
+    InformePatrimonioDto {
+        moneda_base: informe.moneda_base,
+        composicion: informe
+            .composicion
+            .into_iter()
+            .map(composicion_dto)
+            .collect(),
+        evolucion: informe
+            .evolucion
+            .into_iter()
+            .map(mes_patrimonio_dto)
+            .collect(),
+    }
+}
+
+fn composicion_dto(composicion: ComposicionInformePatrimonio) -> ComposicionDto {
+    ComposicionDto {
+        cuenta: composicion.cuenta,
+        moneda: composicion.moneda,
+        saldo: composicion.saldo,
+        valor_base: composicion.valor_base,
+    }
+}
+
+fn mes_patrimonio_dto(mes: MesInformePatrimonio) -> MesPatrimonioDto {
+    MesPatrimonioDto {
+        mes: mes.mes,
+        total: mes.total,
+        faltante: mes.faltante.map(faltante_patrimonio_dto),
+    }
+}
+
+fn faltante_patrimonio_dto(tasa: TasaFaltantePatrimonio) -> FaltanteDto {
+    FaltanteDto {
+        origen: tasa.origen,
+        destino: tasa.destino,
+        hasta_fecha: tasa.hasta_fecha,
     }
 }
 
@@ -259,5 +325,50 @@ mod tests {
         let servicios = Servicios::en_memoria();
         let filas = gasto_en_rango(&servicios, "2020-01-01", "2020-12-31", None).unwrap();
         assert!(filas.is_empty());
+    }
+
+    #[test]
+    fn patrimonio_dto_conserva_composicion_y_meses_con_tasa_faltante() {
+        let dto = informe_patrimonio_dto(InformePatrimonio {
+            moneda_base: "USD".to_string(),
+            composicion: vec![ComposicionInformePatrimonio {
+                cuenta: "Ahorros".to_string(),
+                moneda: "EUR".to_string(),
+                saldo: "10.00".to_string(),
+                valor_base: None,
+            }],
+            evolucion: vec![
+                MesInformePatrimonio {
+                    mes: "2026-01".to_string(),
+                    total: None,
+                    faltante: Some(TasaFaltantePatrimonio {
+                        origen: "EUR".to_string(),
+                        destino: "USD".to_string(),
+                        hasta_fecha: "2026-01-31".to_string(),
+                    }),
+                },
+                MesInformePatrimonio {
+                    mes: "2026-02".to_string(),
+                    total: Some("12.00".to_string()),
+                    faltante: None,
+                },
+            ],
+        });
+
+        let json = serde_json::to_value(dto).unwrap();
+        assert_eq!(json["moneda_base"], "USD");
+        assert_eq!(json["composicion"][0]["saldo"], "10.00");
+        assert!(json["composicion"][0].get("valor_base").is_none());
+        assert!(json["evolucion"][0].get("total").is_none());
+        assert_eq!(
+            json["evolucion"][0]["faltante"],
+            serde_json::json!({
+                "origen": "EUR",
+                "destino": "USD",
+                "hasta_fecha": "2026-01-31"
+            })
+        );
+        assert_eq!(json["evolucion"][1]["total"], "12.00");
+        assert!(json["evolucion"][1].get("faltante").is_none());
     }
 }
