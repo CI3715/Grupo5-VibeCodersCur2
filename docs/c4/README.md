@@ -9,6 +9,14 @@ Arquitectura de Cuentas Claras con el modelo C4: de lo general (quién usa el si
 | [Nivel 3 — Componentes](3-componentes.md) | Las piezas del núcleo de la app y de la API del servidor: casos de uso, puertos y adaptadores. |
 | [Despliegue](despliegue.md) | Dónde corre cada contenedor en producción: el equipo del usuario, Render, Neon y GitHub. |
 
+## Diagramas de secuencia
+
+| Secuencia | Qué muestra |
+|---|---|
+| [Gasto de grupo hasta los balances](secuencia-gasto-de-grupo.md) | La cola con `Idempotency-Key`, el cálculo en el servidor, la parte que llega a cada libro con `GET /cambios` y los balances. |
+| [Sincronización del libro](secuencia-sincronizacion-del-libro.md) | Lotes cifrados entre los dispositivos del mismo usuario, por Git o por carpeta, sin pasar por el servidor. |
+| [Solicitud de cobro aceptada](secuencia-solicitud-de-cobro.md) | **Diseño propuesto, no implementado:** cómo llegaría la deuda a los libros de ambos usuarios. |
+
 ## Cómo leerlos
 
 Los diagramas están escritos en [Mermaid](https://mermaid.js.org/) dentro de cada archivo. GitHub los dibuja directamente; en VS Code, la vista previa de Markdown necesita la extensión *Markdown Preview Mermaid Support*.
