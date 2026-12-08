@@ -38,3 +38,27 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Revisar licencias de producción
         run: node scripts/verificar-licencias-npm.mjs
+
+  avisos:
+    name: THIRD-PARTY-NOTICES al día
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # Misma version que la usada para generar el archivo
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cliente/package-lock.json
+      - name: Instalar dependencias del cliente
+        working-directory: cliente
+        run: npm ci --no-audit --no-fund
+      # cargo about corre con --frozen: las fuentes de los crates deben estar descargadas
+      - name: Descargar crates
+        run: cargo fetch --locked
+      - name: Comparar con el archivo generado
+        run: node scripts/generar-third-party-notices.mjs --verificar

@@ -21,6 +21,9 @@ export const PERMITIDAS = new Set([
 // Solo se usan al compilar con Next; no llegan al instalador (ADR 0006)
 export const SOLO_COMPILACION = [
   { prefijo: '@img/sharp-', motivo: 'optimizador de imagenes de Next; la app es un export estatico sin optimizar imagenes' },
+  { prefijo: 'sharp@', motivo: 'optimizador de imagenes de Next; la app es un export estatico sin optimizar imagenes' },
+  { prefijo: '@next/safe-image-optimization-', motivo: 'optimizador de imagenes de Next; la app es un export estatico sin optimizar imagenes' },
+  { prefijo: '@next/swc-', motivo: 'compilador de Next, distinto en cada plataforma' },
   { prefijo: 'caniuse-lite@', motivo: 'datos de navegadores que Next consulta al compilar' },
 ];
 
