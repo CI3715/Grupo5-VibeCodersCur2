@@ -229,13 +229,10 @@ cargo test -p infraestructura --release -- --ignored --nocapture banco_de_50_000
 ```
 
 Banco de 50.000 movimientos (Entrega 10): mide los informes reales de
-`aplicacion` (gasto por categoría anual y mensual con límites, que sí
-existen) y documenta, con una medición explícita, qué le falta todavía a
-Jose para el patrimonio con evolución de 12 meses y para la evolución
-mensual de ingresos/gastos/neto (ver el propio test para el detalle).
-También corre en modo release:
+`aplicacion` para gasto por categoría y patrimonio, y documenta la medición
+de lectura cruda para la evolución mensual de ingresos/gastos/neto, que aún
+falta implementar. También corre en modo release:
 
 ```bash
 cargo test -p infraestructura --release -- --ignored --nocapture banco_de_50_000_movimientos_informes_anuales_entrega_10
 ```
-

@@ -13,20 +13,17 @@ algún momento se retoma, hay que revisar desde cero los requisitos de
 firma, permisos y empaquetado de Android — nada de esto se evaluó ni se
 preparó para esta entrega.
 
-## Informes anuales que todavía no existen (Entrega 10)
+## Informes anuales de la Entrega 10
 
 El banco de rendimiento de la Entrega 10
 (`cargo test -p infraestructura --release -- --ignored --nocapture banco_de_50_000_movimientos_informes_anuales_entrega_10`)
-mide los informes reales que ya existen (gasto por categoría anual y
-mensual con límites, de Jose) y deja documentado, con una medición
-explícita, lo que falta:
+mide los informes reales con un libro de 50.000 movimientos:
 
-- **Patrimonio con evolución de 12 meses en un solo recorrido:** no
-  existe. Solo hay `ConsultarPatrimonio::ejecutar(fecha)`, de un solo
-  día. Llamarla 12 veces (una por mes) como sustituto tardó ~1.4s sobre
-  50.000 movimientos — ya por encima del segundo que pide la Entrega 10,
-  así que la función de un solo recorrido no es una mejora cosmética,
-  hace falta para cumplir el requisito de rendimiento.
+- **Gasto por categoría anual y mensual con límites:** implementado en
+  `ConsultarAvancePresupuestario::ejecutar_rango`.
+- **Patrimonio con evolución mensual:** implementado en
+  `ConsultarPatrimonio::ejecutar_rango`; clasifica los eventos una sola vez
+  y mantiene saldos incrementales entre cierres mensuales.
 - **Evolución mensual de ingresos/gastos/neto de un año:** no existe ni
   como función de `aplicacion`. Solo se midió la lectura cruda de
   eventos (sin convertir moneda ni aplicar reglas de negocio): ~94ms
