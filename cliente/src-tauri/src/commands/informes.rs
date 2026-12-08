@@ -6,8 +6,9 @@
 //! total.
 
 use aplicacion::casos_uso::{
-    ComposicionInformePatrimonio, ConsultarPatrimonio, InformePatrimonio, MesInformePatrimonio,
-    TasaFaltantePatrimonio, TasaFaltantePresupuestaria,
+    ComposicionInformePatrimonio, ConsultarEvolucionMensual, ConsultarPatrimonio,
+    ErrorConsultarEvolucionMensual, InformePatrimonio, MesEvolucion, MesInformePatrimonio,
+    TasaFaltanteEvolucion, TasaFaltantePatrimonio, TasaFaltantePresupuestaria,
 };
 use serde::Serialize;
 use tauri::State;
@@ -147,13 +148,32 @@ pub fn informe_gasto_categoria(
 /// `invoke('informe_evolucion_mensual', { desde, hasta, cuenta_id? })`.
 #[tauri::command(rename_all = "snake_case")]
 pub fn informe_evolucion_mensual(
+    servicios: State<'_, Servicios>,
     desde: String,
     hasta: String,
     cuenta_id: Option<String>,
 ) -> Result<Vec<MesEvolucionDto>, ErrorCampoDto> {
-    let _ = (desde, hasta, cuenta_id);
-    // Falta el cálculo de ingresos, gastos y neto por mes en el núcleo (Jose).
-    Err(pendiente())
+    const NO_SE_PUDO_CALCULAR: &str = "No se pudo calcular la evolución mensual. Intenta de nuevo.";
+
+    let almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|error| ErrorCampoDto::general(error, NO_SE_PUDO_CALCULAR))?;
+    let meses = ConsultarEvolucionMensual::nuevo(&*almacen)
+        .ejecutar(&desde, &hasta, cuenta_id.as_deref())
+        .map_err(|error| match error {
+            ErrorConsultarEvolucionMensual::RangoInvalido => ErrorCampoDto {
+                campo: "desde".to_string(),
+                mensaje: "El rango de fechas no es válido.".to_string(),
+            },
+            ErrorConsultarEvolucionMensual::CuentaNoExiste { .. } => ErrorCampoDto {
+                campo: "cuenta_id".to_string(),
+                mensaje: "La cuenta seleccionada no existe.".to_string(),
+            },
+            otro => ErrorCampoDto::general(otro, NO_SE_PUDO_CALCULAR),
+        })?;
+
+    Ok(meses.into_iter().map(evolucion_mensual_dto).collect())
 }
 
 /// `invoke('version_app')`.
@@ -163,13 +183,6 @@ pub fn version_app(app: tauri::AppHandle) -> VersionAppDto {
         version: app.package_info().version.to_string(),
         plataforma: std::env::consts::OS.to_string(),
         servidor: crate::servidor_url::url_servidor(),
-    }
-}
-
-fn pendiente() -> ErrorCampoDto {
-    ErrorCampoDto {
-        campo: "general".to_string(),
-        mensaje: "Este informe todavía no está disponible.".to_string(),
     }
 }
 
@@ -186,6 +199,24 @@ fn informe_patrimonio_dto(informe: InformePatrimonio) -> InformePatrimonioDto {
             .into_iter()
             .map(mes_patrimonio_dto)
             .collect(),
+    }
+}
+
+fn evolucion_mensual_dto(mes: MesEvolucion) -> MesEvolucionDto {
+    MesEvolucionDto {
+        mes: mes.mes,
+        ingresos: mes.ingresos,
+        gastos: mes.gastos,
+        neto: mes.neto,
+        faltante: mes.faltante.map(faltante_evolucion_dto),
+    }
+}
+
+fn faltante_evolucion_dto(tasa: TasaFaltanteEvolucion) -> FaltanteDto {
+    FaltanteDto {
+        origen: tasa.origen,
+        destino: tasa.destino,
+        hasta_fecha: tasa.hasta_fecha,
     }
 }
 
@@ -370,5 +401,34 @@ mod tests {
         );
         assert_eq!(json["evolucion"][1]["total"], "12.00");
         assert!(json["evolucion"][1].get("faltante").is_none());
+    }
+
+    #[test]
+    fn evolucion_dto_omite_totales_si_falta_la_tasa() {
+        let dto = evolucion_mensual_dto(MesEvolucion {
+            mes: "2026-01".to_string(),
+            ingresos: None,
+            gastos: None,
+            neto: None,
+            faltante: Some(TasaFaltanteEvolucion {
+                origen: "EUR".to_string(),
+                destino: "USD".to_string(),
+                hasta_fecha: "2026-01-20".to_string(),
+            }),
+        });
+
+        let json = serde_json::to_value(dto).unwrap();
+        assert_eq!(json["mes"], "2026-01");
+        assert!(json.get("ingresos").is_none());
+        assert!(json.get("gastos").is_none());
+        assert!(json.get("neto").is_none());
+        assert_eq!(
+            json["faltante"],
+            serde_json::json!({
+                "origen": "EUR",
+                "destino": "USD",
+                "hasta_fecha": "2026-01-20"
+            })
+        );
     }
 }
