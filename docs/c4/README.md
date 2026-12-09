@@ -4,10 +4,10 @@ Arquitectura de Cuentas Claras con el modelo C4: de lo general (quién usa el si
 
 | Diagrama | Qué muestra |
 |---|---|
-| [Nivel 1 — Contexto](1-contexto.md) | Las personas, las dos piezas desplegables (app de escritorio y servidor) y los sistemas externos. |
+| [Nivel 1 — Contexto](1-contexto.md) | Las personas, las dos piezas desplegables (la app, para escritorio y Android, y el servidor) y los sistemas externos. |
 | [Nivel 2 — Contenedores](2-contenedores.md) | Qué corre dentro de cada pieza: interfaz, núcleo, base local, API y base del servidor. |
 | [Nivel 3 — Componentes](3-componentes.md) | Las piezas del núcleo de la app y de la API del servidor: casos de uso, puertos y adaptadores. |
-| [Despliegue](despliegue.md) | Dónde corre cada contenedor en producción: el equipo del usuario, Render, Neon y GitHub. |
+| [Despliegue](despliegue.md) | Dónde corre cada contenedor en producción: la computadora o el teléfono del usuario, Render, Neon y GitHub. |
 
 ## Diagramas de secuencia
 

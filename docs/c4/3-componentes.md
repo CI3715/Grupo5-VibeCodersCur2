@@ -68,9 +68,9 @@ flowchart TB
 | División, Sugerencia, Cifrado | `crates/division`, `crates/sugerencia`, `crates/cifrado` | Funciones puras aparte. `division` es el mismo crate que usa el servidor, así que la vista previa no puede diferir del cálculo que vale. |
 | Sincronización con el servidor | `cliente/src-tauri/src/sincronizacion` | Primero envía la cola de gastos de grupo, en orden; después pide `GET /cambios` en bucle. Cada lote y el nuevo cursor se guardan en una sola transacción. Un 401 detiene todo y pide iniciar sesión. |
 | Almacén de eventos | `crates/infraestructura/src/sqlite_eventos.rs` | Guarda y lee eventos, con migraciones al abrir. Nunca actualiza ni borra un evento. |
-| Transportes del libro | `crates/infraestructura/src/transporte_git.rs`, `transporte_carpeta.rs` | Publican y traen lotes cifrados. Cada dispositivo escribe solo en su carpeta, así que no hay conflictos. |
+| Transportes del libro | `crates/infraestructura/src/transporte_git.rs`, `transporte_carpeta.rs` | Publican y traen lotes cifrados. Cada dispositivo escribe solo en su carpeta, así que no hay conflictos. En Android no se usa `TransporteGit`. |
 | Cliente social | `cliente/src-tauri/src/adaptadores/cliente_social_http.rs` | Registro, inicio de sesión, amistades y grupos contra la API. |
-| Adaptadores de secretos | `cliente/src-tauri/src/adaptadores` | El token de sesión, la frase de paso y las credenciales de Git, en el almacén del sistema. |
+| Adaptadores de secretos | `cliente/src-tauri/src/adaptadores` | El token de sesión, la frase de paso y las credenciales de Git, en el almacén del sistema. En Android usan `keyring-core` con `android-native-keyring-store`, que guarda los secretos cifrados con el Android Keystore. |
 
 ## API del servidor
 
