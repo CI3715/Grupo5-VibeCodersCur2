@@ -14,8 +14,8 @@ accepted = [
     "MPL-2.0",
     "CDLA-Permissive-2.0",
 ]
-# Los dos instaladores que se publican
-targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+# Los tres instaladores que se publican: .msi, .deb y .apk (ARM64)
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-linux-android"]
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 # Los crates del proyecto son MIT (LICENSE)

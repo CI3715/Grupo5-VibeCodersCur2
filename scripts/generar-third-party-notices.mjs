@@ -19,9 +19,10 @@ que se reproducen abajo.
 Este archivo se genera con "node scripts/generar-third-party-notices.mjs"
 y no se edita a mano: el CI falla si queda desactualizado.
 
-  1. Crates de Rust de la aplicación (Windows x64 y Linux x64)
+  1. Crates de Rust de la aplicación (Windows x64, Linux x64 y Android ARM64)
   2. Bibliotecas nativas compiladas dentro de la aplicación
   3. Paquetes de npm de la interfaz
+  4. Bibliotecas de Android (Java y Kotlin) dentro del .apk
 `;
 
 const SQLITE = `SQLite no tiene licencia: su código está en el dominio público. En lugar
@@ -36,28 +37,28 @@ const NATIVAS = [
   {
     nombre: 'libgit2',
     crate: 'libgit2-sys',
-    plataformas: 'Windows y Linux',
+    plataformas: 'Windows, Linux y Android',
     licencia: 'GPL-2.0 con excepción de enlace: permite distribuirla enlazada dentro de otro programa sin las restricciones de la GPL. El texto incluye también las licencias de las bibliotecas que libgit2 trae consigo.',
     archivo: 'libgit2/COPYING',
   },
   {
     nombre: 'OpenSSL',
     crate: 'openssl-src',
-    plataformas: 'Linux',
+    plataformas: 'Linux y Android',
     licencia: 'Apache-2.0',
     archivo: 'openssl/LICENSE.txt',
   },
   {
     nombre: 'zlib',
     crate: 'libz-sys',
-    plataformas: 'Windows; en Linux solo si el sistema no tiene zlib',
+    plataformas: 'Windows; en Linux solo si el sistema no tiene zlib; en Android se usa la del sistema',
     licencia: 'Zlib',
     archivo: 'src/zlib/LICENSE',
   },
   {
     nombre: 'SQLite',
     crate: 'libsqlite3-sys',
-    plataformas: 'Windows y Linux',
+    plataformas: 'Windows, Linux y Android',
     licencia: 'dominio público',
     texto: SQLITE,
   },
@@ -68,6 +69,21 @@ const NATIVAS = [
     licencia: 'licencia tipo BSD de Microsoft. El crate no trae el texto; se copió del paquete NuGet Microsoft.Web.WebView2.',
     propio: 'scripts/licencias/microsoft-webview2.txt',
   },
+];
+
+// Bibliotecas Java del .apk (Gradle); ni cargo-about ni license-checker las ven.
+// Las piden la biblioteca Android de tauri, tauri-plugin-opener y la plantilla de "tauri android init"
+const ANDROID = [
+  'androidx.activity:activity-ktx',
+  'androidx.appcompat:appcompat',
+  'androidx.browser:browser',
+  'androidx.core:core-ktx',
+  'androidx.lifecycle:lifecycle-process',
+  'androidx.webkit:webkit',
+  'com.google.android.material:material',
+  'org.jetbrains.kotlin:kotlin-stdlib',
+  'com.fasterxml.jackson.core:jackson-databind, jackson-core y jackson-annotations 2.15.3',
+  'com.fasterxml.jackson.datatype:jackson-datatype-json-org 2.15.3',
 ];
 
 function seccion(titulo) {
@@ -114,6 +130,17 @@ function nativas() {
   }).join(`\n${'-'.repeat(80)}\n\n`);
 }
 
+/** Todas son Apache-2.0: va el texto una vez y el NOTICE de Jackson, que la licencia exige. */
+function bibliotecasAndroid() {
+  const tauri = fuentesDeCrates().get('tauri');
+  const apache = readFileSync(path.join(tauri.carpeta, 'LICENSE-APACHE-2.0'), 'utf8');
+  const jackson = readFileSync(path.join(RAIZ, 'scripts/licencias/jackson-2.15.3.txt'), 'utf8');
+  return [
+    `Instaladores: Android\nLicencia: Apache-2.0, igual que las bibliotecas de AndroidX y Kotlin que Gradle\nagrega como dependencias de estas.\nUsado por:\n${ANDROID.map((b) => `  ${b}`).join('\n')}\n\n${limpiar(apache)}\n`,
+    `Avisos de Jackson (NOTICE de jackson-core 2.15.3, que incluye FastDoubleParser y bigint)\n\n${limpiar(jackson)}\n`,
+  ].join(`\n${'-'.repeat(80)}\n\n`);
+}
+
 /** Paquetes que llegan al instalador, agrupados por texto de licencia identico. */
 function paquetesNpm() {
   const grupos = new Map();
@@ -148,6 +175,8 @@ function generar() {
       nativas(),
       seccion('3. Paquetes de npm de la interfaz'),
       paquetesNpm(),
+      seccion('4. Bibliotecas de Android (Java y Kotlin) dentro del .apk'),
+      bibliotecasAndroid(),
     ].join('\n'),
   ) + '\n';
 }
