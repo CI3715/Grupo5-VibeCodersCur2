@@ -157,7 +157,7 @@ export default function Home() {
           <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm mb-3 flex justify-between items-center font-medium shrink-0">
             <span>
               Tu sesión venció, inicia sesión de nuevo.{' '}
-              <Link href="/login" className="font-semibold underline hover:text-amber-950">
+              <Link href="/login" prefetch={false} className="font-semibold underline hover:text-amber-950">
                 Ir a iniciar sesión
               </Link>
             </span>

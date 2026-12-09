@@ -116,6 +116,7 @@ export default function PantallaPatrimonio() {
 
           <Link
             href="/tasas" 
+            prefetch={false}
             className="bg-white hover:bg-slate-50 text-slate-800 font-medium text-sm px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm transition flex items-center gap-2 cursor-pointer"
           >
             <span>+ Registrar Tasa</span>
@@ -127,7 +128,7 @@ export default function PantallaPatrimonio() {
           <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-xl text-sm flex justify-between items-center">
             <span>
               {avisoSesionVencida}.{' '}
-              <Link href="/login" className="font-semibold underline hover:text-amber-950">
+              <Link href="/login" prefetch={false} className="font-semibold underline hover:text-amber-950">
                 Ir a iniciar sesión
               </Link>
             </span>
