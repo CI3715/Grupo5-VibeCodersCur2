@@ -12,6 +12,7 @@ accepted = [
     "0BSD",
     "BSL-1.0",
     "MPL-2.0",
+    "CDLA-Permissive-2.0",
 ]
 # Los dos instaladores que se publican
 targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
