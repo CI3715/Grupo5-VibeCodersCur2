@@ -5,6 +5,18 @@
 use aplicacion::puertos::{AlmacenSesion, SesionGuardada, UsuarioSocial};
 use serde::{Deserialize, Serialize};
 
+#[cfg(target_os = "android")]
+pub(crate) use keyring_core::{
+    Entry as EntradaKeyring,
+    Error as ErrorKeyring,
+};
+
+#[cfg(not(target_os = "android"))]
+pub(crate) use keyring::{
+    Entry as EntradaKeyring,
+    Error as ErrorKeyring,
+};
+
 const SERVICIO: &str = "com.vibecoders.cuentasclaras";
 const CUENTA: &str = "sesion";
 
@@ -19,14 +31,14 @@ pub enum ErrorAlmacenKeyring {
     Fallo(#[allow(dead_code)] String),
 }
 
-impl From<keyring::Error> for ErrorAlmacenKeyring {
-    fn from(error: keyring::Error) -> Self {
+impl From<ErrorKeyring> for ErrorAlmacenKeyring {
+    fn from(error: ErrorKeyring) -> Self {
         match error {
-            keyring::Error::NoDefaultStore | keyring::Error::NoStorageAccess(_) => {
+            ErrorKeyring::NoDefaultStore | ErrorKeyring::NoStorageAccess(_) => {
                 Self::NoDisponible
             }
             // Estas variantes llevan los bytes guardados: no se copian.
-            keyring::Error::BadEncoding(_) | keyring::Error::BadDataFormat(..) => {
+            ErrorKeyring::BadEncoding(_) | ErrorKeyring::BadDataFormat(..) => {
                 Self::Fallo("la sesión guardada no se puede leer".to_string())
             }
             otro => Self::Fallo(otro.to_string()),
@@ -69,8 +81,8 @@ impl AlmacenSesionKeyring {
         }
     }
 
-    fn entrada(&self) -> Result<keyring::Entry, ErrorAlmacenKeyring> {
-        Ok(keyring::Entry::new(&self.servicio, &self.cuenta)?)
+    fn entrada(&self) -> Result<EntradaKeyring, ErrorAlmacenKeyring> {
+        Ok(EntradaKeyring::new(&self.servicio, &self.cuenta)?)
     }
 }
 
@@ -97,7 +109,7 @@ impl AlmacenSesion for AlmacenSesionKeyring {
     fn leer(&self) -> Result<Option<SesionGuardada>, Self::Error> {
         let texto = match self.entrada()?.get_password() {
             Ok(texto) => texto,
-            Err(keyring::Error::NoEntry) => return Ok(None),
+            Err(ErrorKeyring::NoEntry) => return Ok(None),
             Err(error) => return Err(error.into()),
         };
 
@@ -124,7 +136,7 @@ impl AlmacenSesion for AlmacenSesionKeyring {
 
     fn borrar(&self) -> Result<(), Self::Error> {
         match self.entrada()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(ErrorKeyring::NoEntry) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -137,7 +149,7 @@ mod tests {
     #[test]
     fn el_error_no_copia_los_bytes_guardados() {
         let error =
-            ErrorAlmacenKeyring::from(keyring::Error::BadEncoding(b"token-secreto".to_vec()));
+            ErrorAlmacenKeyring::from(ErrorKeyring::BadEncoding(b"token-secreto".to_vec()));
 
         assert!(!format!("{error:?}").contains("token-secreto"));
     }

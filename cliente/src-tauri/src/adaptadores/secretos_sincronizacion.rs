@@ -9,7 +9,11 @@
 use infraestructura::transporte_git::CredencialesGit;
 use serde::{Deserialize, Serialize};
 
-use super::almacen_sesion_keyring::ErrorAlmacenKeyring;
+use super::almacen_sesion_keyring::{
+    EntradaKeyring,
+    ErrorAlmacenKeyring,
+    ErrorKeyring,
+};
 
 const PREFIJO_SERVICIO: &str = "com.vibecoders.cuentasclaras.sincronizacion-libro";
 const CUENTA_FRASE: &str = "frase";
@@ -48,21 +52,21 @@ impl SecretosSincronizacionKeyring {
         }
     }
 
-    fn entrada(&self, cuenta: &str) -> Result<keyring::Entry, ErrorAlmacenKeyring> {
-        Ok(keyring::Entry::new(&self.servicio, cuenta)?)
+    fn entrada(&self, cuenta: &str) -> Result<EntradaKeyring, ErrorAlmacenKeyring> {
+        Ok(EntradaKeyring::new(&self.servicio, cuenta)?)
     }
 
     fn leer(&self, cuenta: &str) -> Result<Option<String>, ErrorAlmacenKeyring> {
         match self.entrada(cuenta)?.get_password() {
             Ok(texto) => Ok(Some(texto)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(ErrorKeyring::NoEntry) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
 
     fn borrar(&self, cuenta: &str) -> Result<(), ErrorAlmacenKeyring> {
         match self.entrada(cuenta)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(ErrorKeyring::NoEntry) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }

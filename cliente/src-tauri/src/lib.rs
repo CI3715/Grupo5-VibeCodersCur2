@@ -103,6 +103,15 @@ pub fn run() {
             comandos(invoke)
         })
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            {
+                let almacen =
+                    android_native_keyring_store::Store::new_with_configuration(
+                        &std::collections::HashMap::new(),
+                    )?;
+
+                keyring_core::set_default_store(almacen);
+            }
             // Logs en consola solo en desarrollo (`npm run tauri dev`).
             if cfg!(debug_assertions) {
                 app.handle().plugin(
