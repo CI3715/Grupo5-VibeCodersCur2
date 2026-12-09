@@ -1,6 +1,6 @@
 # Manual de Instalación — Cuentas Claras
 
-Este manual explica cómo descargar, instalar, actualizar y desinstalar Cuentas Claras en Windows y Linux, y dónde quedan tus datos en cada sistema. Para usar la aplicación una vez instalada, ver el [Manual de Usuario](manual-usuario.md).
+Este manual explica cómo descargar, instalar, actualizar y desinstalar Cuentas Claras en Windows, Linux y Android, y dónde quedan tus datos en cada sistema. Para usar la aplicación una vez instalada, ver el [Manual de Usuario](manual-usuario.md).
 
 No necesitas instalar Rust, Node, bases de datos ni ningún otro programa: el instalador trae todo lo que la aplicación usa (RNF-12).
 
@@ -17,13 +17,12 @@ Cada versión (por ejemplo, `v0.1.0`) trae estos archivos:
 |---|---|
 | `cuentas-claras-<versión>-windows-x64.msi` | Instalador para Windows 10 y 11 de 64 bits. |
 | `cuentas-claras-<versión>-linux-x64.deb` | Paquete para Ubuntu 22.04 o posterior, Debian 12 o posterior y derivadas (Linux Mint, Pop!_OS…), de 64 bits. |
+| `cuentas-claras-<versión>-android-arm64.apk` | Instalador para teléfonos y tabletas con Android 7.0 o posterior y procesador ARM64. |
 | `SHA256SUMS.txt` | Suma SHA-256 de cada instalador, para comprobar que la descarga está completa y no fue alterada. |
 | `LICENSE` | Licencia de Cuentas Claras (MIT). |
 | `THIRD-PARTY-NOTICES` | Licencias de los componentes de terceros que incluyen los instaladores. |
 
-Los dos instaladores de una versión se generan automáticamente desde el mismo *commit*, a partir de la etiqueta de versión.
-
-**Android:** no hay instalador para teléfono. El proyecto se entrega como aplicación de escritorio para Windows y Linux; el `.apk` no forma parte de esta entrega (ver `docs/deuda-tecnica.md`).
+Los tres instaladores de una versión se generan automáticamente desde el mismo *commit*, a partir de la etiqueta de versión.
 
 ---
 
@@ -42,6 +41,8 @@ El valor de `Hash` debe ser igual al que aparece junto al `.msi` en `SHA256SUMS.
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 Debe responder `OK` para el archivo descargado. Si dice `FAILED`, borra el archivo y descárgalo de nuevo.
+
+**Android:** descarga el `.apk` en la computadora, compruébalo con cualquiera de los dos comandos anteriores y después pásalo al teléfono.
 
 ---
 
@@ -138,7 +139,52 @@ Igual que en Windows, desinstalar **no borra tus datos**. Para borrarlo todo, el
 
 ---
 
-## 5. Conexión con el servidor
+## 5. Android (`.apk`)
+
+### 5.1 Requisitos
+
+- Un teléfono o tableta con **Android 7.0 o posterior** y procesador **ARM64** (`arm64-v8a`), el de casi todos los teléfonos actuales. El `.apk` no funciona en equipos de 32 bits ni en emuladores x86.
+- La interfaz usa el WebView del sistema (*Android System WebView*). Mantenlo actualizado desde Google Play.
+
+La aplicación es la misma que en escritorio, con dos diferencias:
+
+- **No está la sincronización por Git.**
+- **Desinstalar borra tus datos** (sección 5.5).
+
+### 5.2 Instalar
+
+1. Descarga `cuentas-claras-<versión>-android-arm64.apk` de la página de *Releases*, en el teléfono o en la computadora (sección 2).
+2. Abre el archivo desde la notificación de descarga o desde la app **Archivos**.
+3. **Permiso para instalar apps desconocidas.** Como el `.apk` no viene de Google Play, Android pide permitir que el navegador o la app de archivos instale aplicaciones. Toca **Configuración**, activa **Permitir de esta fuente** y vuelve atrás. Los nombres cambian un poco según la marca del teléfono.
+4. Toca **Instalar**.
+5. **Aviso de Play Protect.** Google Play Protect puede advertir que la app es desconocida, porque no está publicada en Google Play. Si comprobaste la suma SHA-256, toca **Más detalles** y después **Instalar de todas formas**.
+6. Abre **Cuentas Claras** desde el cajón de aplicaciones.
+
+### 5.3 Dónde se guardan tus datos
+
+| Qué | Dónde |
+|---|---|
+| Tu libro | `/data/user/0/com.vibecoders.cuentasclaras/cuentas-claras.db` |
+| Identificador de este dispositivo | `/data/user/0/com.vibecoders.cuentasclaras/device_id.txt` |
+| Sesión y frase de paso | En las preferencias privadas de la app, cifradas con una clave del **Android Keystore**, que no sale del teléfono. |
+
+Esa carpeta es privada de la aplicación: ni otras apps ni el explorador de archivos pueden verla, salvo en un teléfono con acceso *root*. Para tener una copia de tu libro, usa **☰ → Exportar libro**.
+
+### 5.4 Actualizar a una versión nueva
+
+Instala el `.apk` de la versión nueva encima, igual que en la sección 5.2. Android reemplaza la app y conserva tus datos si el `.apk` nuevo está firmado con el mismo certificado que el instalado. Los `.apk` de la página de *Releases* se firman todos con el certificado del equipo, así que se cumple.
+
+Si Android responde *"No se instaló la app"* o dice que el paquete entra en conflicto con uno existente, la firma no coincide (por ejemplo, porque el `.apk` instalado no salió de *Releases*). En ese caso la única forma de cambiar de versión es desinstalar, y eso borra tus datos: exporta el libro, desinstala, instala la versión nueva e importa la copia.
+
+### 5.5 Desinstalar
+
+Mantén presionado el ícono de **Cuentas Claras** y toca **Desinstalar**, o ve a **Ajustes → Aplicaciones → Cuentas Claras → Desinstalar**.
+
+> **A diferencia de Windows y Linux, en Android desinstalar borra tus datos.** Android elimina la carpeta privada de la app y sus claves del Keystore. Si quieres conservar tu libro, expórtalo antes con **☰ → Exportar libro**.
+
+---
+
+## 6. Conexión con el servidor
 
 Las funciones personales (cuentas, movimientos, presupuestos, informes, exportar e importar) **no necesitan internet**. El servidor solo se usa para iniciar sesión, amigos y grupos.
 
@@ -148,12 +194,16 @@ Los instaladores ya vienen configurados con el servidor del proyecto (`https://c
 
 ---
 
-## 6. Problemas frecuentes
+## 7. Problemas frecuentes
 
 | Síntoma | Causa y solución |
 |---|---|
 | Windows muestra *"Windows protegió su PC"* | El instalador no tiene firma comercial. Comprueba la suma SHA-256 y usa **Más información → Ejecutar de todas formas** (sección 3.1). |
 | La instalación en Windows falla sin internet | Falta WebView2 y el instalador no pudo descargarlo. Conéctate a internet y vuelve a instalar. |
 | *"No se pudo guardar la sesión en el almacén seguro de este dispositivo."* (Linux) | No hay almacén de secretos en ejecución. Instala GNOME Keyring (sección 4.2). |
-| Iniciar sesión o abrir Grupos tarda casi un minuto | El servidor estaba suspendido. Es normal la primera vez; las siguientes peticiones son rápidas (sección 5). |
+| Iniciar sesión o abrir Grupos tarda casi un minuto | El servidor estaba suspendido. Es normal la primera vez; las siguientes peticiones son rápidas (sección 6). |
 | *"Sin conexión con el servidor"* en Grupos | No hay internet o el servidor no responde. Puedes seguir usando la aplicación: los gastos de grupo quedan en cola y se envían cuando vuelve la conexión. |
+| Android no deja instalar el `.apk` | Falta el permiso para instalar apps desconocidas desde el navegador o la app de archivos (sección 5.2). |
+| Play Protect bloquea la instalación | La app no está en Google Play. Comprueba la suma SHA-256 y usa **Más detalles → Instalar de todas formas** (sección 5.2). |
+| *"No se instaló la app"* al actualizar en Android | El `.apk` nuevo está firmado con otro certificado. Exporta el libro, desinstala, instala e importa la copia (sección 5.4). |
+| Android dice que la app no es compatible con el teléfono | El teléfono tiene una versión anterior a Android 7.0 o un procesador que no es ARM64 (sección 5.1). |
