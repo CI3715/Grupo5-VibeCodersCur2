@@ -3,6 +3,7 @@ mod cambiar_moneda_base;
 mod cambios_grupo;
 mod categorias;
 mod consultar_avance_presupuestario;
+mod consultar_evolucion_mensual;
 mod consultar_patrimonio;
 mod corregir_movimiento;
 mod crear_categoria;
@@ -74,13 +75,18 @@ pub use cambiar_moneda_base::{CambiarMonedaBase, ErrorCambiarMonedaBase};
 pub use obtener_moneda_base::{ErrorObtenerMonedaBase, ObtenerMonedaBase};
 
 pub use consultar_patrimonio::{
-    ConsolidadoPatrimonio, ConsultarPatrimonio, CuentaPatrimonio, ErrorConsultarPatrimonio,
-    ResultadoPatrimonio, SubtotalPatrimonio, TasaFaltantePatrimonio, TasaUsadaPatrimonio,
+    ComposicionInformePatrimonio, ConsolidadoPatrimonio, ConsultarPatrimonio, CuentaPatrimonio,
+    ErrorConsultarPatrimonio, InformePatrimonio, MesInformePatrimonio, ResultadoPatrimonio,
+    SubtotalPatrimonio, TasaFaltantePatrimonio, TasaUsadaPatrimonio,
 };
 
 pub use consultar_avance_presupuestario::{
     AvancePresupuesto, ConsultarAvancePresupuestario, ErrorConsultarAvance, GastoPorCategoria,
     InformeAvancePresupuestario, SubtotalGasto, TasaFaltantePresupuestaria,
+};
+
+pub use consultar_evolucion_mensual::{
+    ConsultarEvolucionMensual, ErrorConsultarEvolucionMensual, MesEvolucion, TasaFaltanteEvolucion,
 };
 
 pub use sesion::{

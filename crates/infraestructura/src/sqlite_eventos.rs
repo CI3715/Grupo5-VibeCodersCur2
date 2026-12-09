@@ -3141,9 +3141,10 @@ mod tests {
         use std::time::Instant;
 
         use aplicacion::casos_uso::{
-            CambiarMonedaBase, ConsultarAvancePresupuestario, ConsultarPatrimonio, CrearCategoria,
-            CrearCuenta, DefinirPresupuesto, DetalleCuenta, RegistrarTasa, SolicitudCrearCategoria,
-            SolicitudCrearCuenta, SolicitudDefinirPresupuesto, SolicitudRegistrarTasa,
+            CambiarMonedaBase, ConsultarAvancePresupuestario, ConsultarEvolucionMensual,
+            ConsultarPatrimonio, CrearCategoria, CrearCuenta, DefinirPresupuesto, DetalleCuenta,
+            RegistrarTasa, SolicitudCrearCategoria, SolicitudCrearCuenta,
+            SolicitudDefinirPresupuesto, SolicitudRegistrarTasa,
         };
         use aplicacion::fakes::{GeneradorIdsFalso, IdentificadorDispositivoFalso, RelojFalso};
         use chrono::Datelike;
@@ -3163,6 +3164,7 @@ mod tests {
 
         let hoy = chrono::NaiveDate::parse_from_str(HOY_TEXTO, "%Y-%m-%d").unwrap();
         let reloj = RelojFalso::nuevo(format!("{HOY_TEXTO}T12:00:00Z"));
+        let reloj_cuentas = RelojFalso::nuevo("2024-01-01T12:00:00Z");
         let dispositivo = IdentificadorDispositivoFalso::nuevo("dispositivo-banco");
         let ids: Vec<String> = (1..=2_000).map(|i| format!("banco-{i:06}")).collect();
         let generador_ids = GeneradorIdsFalso::nuevo(ids);
@@ -3175,7 +3177,7 @@ mod tests {
 
         let crear_cuenta =
             |almacen: &mut AlmacenEventosSqlite, nombre: &str, tipo: &str, moneda: &str| {
-                CrearCuenta::nuevo(almacen, &reloj, &generador_ids, &dispositivo)
+                CrearCuenta::nuevo(almacen, &reloj_cuentas, &generador_ids, &dispositivo)
                     .ejecutar(SolicitudCrearCuenta {
                         nombre: nombre.to_string(),
                         tipo: tipo.to_string(),
@@ -3368,9 +3370,7 @@ mod tests {
             duraciones_mes[0], duraciones_mes[1], duraciones_mes[2]
         );
 
-        // --- 2. Patrimonio: NO existe la evolución de 12 meses en un solo
-        // recorrido (es de Jose). Cota superior ingenua: 12 llamadas a la
-        // consulta de un solo día, una por cada fin de mes. ---
+        // --- 2. Patrimonio: evolución de los últimos 12 meses completos. ---
 
         // Los 12 fines de mes de los últimos 12 meses YA TERMINADOS (no el
         // mes en curso: su "fin de mes" todavía es una fecha futura, y
@@ -3387,67 +3387,47 @@ mod tests {
                     .to_string()
             })
             .collect();
+        let desde_patrimonio = format!("{}-01", &fines_de_mes[11][..7]);
+        let hasta_patrimonio = &fines_de_mes[0];
         let duraciones_patrimonio = tres_corridas(|| {
             let inicio = Instant::now();
-            for fecha in &fines_de_mes {
-                ConsultarPatrimonio::nuevo(&almacen, &reloj)
-                    .ejecutar(fecha)
-                    .expect("consulta de patrimonio de un día");
-            }
+            let informe = ConsultarPatrimonio::nuevo(&almacen, &reloj)
+                .ejecutar_rango(&desde_patrimonio, hasta_patrimonio, None)
+                .expect("informe anual de patrimonio");
+            assert_eq!(informe.evolucion.len(), 12);
             inicio.elapsed()
         });
         println!(
-            "Patrimonio, 12 llamadas de un solo día (NO es la función final, \
-             la de Jose debe recorrer una sola vez): \
+            "Patrimonio, evolución mensual de {desde_patrimonio} a {hasta_patrimonio}: \
              min {:?} / mediana {:?} / max {:?}",
             duraciones_patrimonio[0], duraciones_patrimonio[1], duraciones_patrimonio[2]
         );
-        println!(
-            "Falta (Jose): una función que calcule composición + evolución de 12 \
-             meses de patrimonio en un solo recorrido de eventos, con una firma \
-             parecida a ConsultarPatrimonio::ejecutar pero recibiendo el mes final \
-             y devolviendo un resultado por cada uno de los 12 meses."
+        assert!(
+            duraciones_patrimonio[2].as_secs_f64() < 1.0,
+            "el informe anual de patrimonio tardó {:?}, se esperaba menos de 1s",
+            duraciones_patrimonio[2]
         );
 
-        // --- 3. Evolución mensual de ingresos/gastos/neto: no existe ni
-        // como función de aplicacion. Solo se mide la lectura cruda +
-        // una agregación manual aquí mismo, como piso de lo que tardaría
-        // leer los datos (sin conversión de moneda ni reglas de negocio). ---
+        // --- 3. Evolución mensual de ingresos/gastos/neto. ---
 
-        let duracion_evolucion = {
+        let duraciones_evolucion = tres_corridas(|| {
             let inicio = Instant::now();
-            let eventos = AlmacenEventosSqlite::listar(&almacen).expect("listar eventos crudos");
-            let mut por_mes: std::collections::BTreeMap<String, (i64, i64)> =
-                std::collections::BTreeMap::new();
-            for evento in &eventos {
-                if evento.tipo != "MovimientoRegistrado" {
-                    continue;
-                }
-                let mes = &evento.registrado_en[..7];
-                let es_ingreso = evento.datos.contains("\"ingreso\"");
-                let entrada = por_mes.entry(mes.to_string()).or_default();
-                if es_ingreso {
-                    entrada.0 += 1;
-                } else {
-                    entrada.1 += 1;
-                }
-            }
-            let duracion = inicio.elapsed();
-            println!(
-                "Evolución mensual, SOLO lectura cruda + conteo en esta prueba \
-                 (NO es la función final: falta convertir a la moneda base y \
-                 calcular montos, no solo contar) sobre {} meses: {duracion:?}",
-                por_mes.len()
-            );
-            duracion
-        };
+            let informe = ConsultarEvolucionMensual::nuevo(&almacen)
+                .ejecutar(&desde_patrimonio, hasta_patrimonio, None)
+                .expect("evolución mensual de ingresos, gastos y neto");
+            assert_eq!(informe.len(), 12);
+            inicio.elapsed()
+        });
         println!(
-            "Falta (Jose): una función de aplicacion que, en un solo recorrido, \
-             devuelva ingreso/gasto/neto por mes de un año en la moneda base \
-             (con el mismo manejo de tasa faltante que ya tiene \
-             ConsultarAvancePresupuestario)."
+            "Evolución mensual de ingresos/gastos/neto, de {desde_patrimonio} a {hasta_patrimonio}: \
+             min {:?} / mediana {:?} / max {:?}",
+            duraciones_evolucion[0], duraciones_evolucion[1], duraciones_evolucion[2]
         );
-        let _ = duracion_evolucion;
+        assert!(
+            duraciones_evolucion[2].as_secs_f64() < 1.0,
+            "la evolución mensual de ingresos/gastos/neto tardó {:?}, se esperaba menos de 1s",
+            duraciones_evolucion[2]
+        );
 
         // --- 4. Saldo de cuenta, de referencia (existe) ---
 
