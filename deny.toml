@@ -1,0 +1,28 @@
+# Licencias del workspace compatibles con MIT (ADR 0006, Guia 2.5): cargo deny check licenses
+[graph]
+all-features = true
+
+[licenses]
+# Misma lista que scripts/verificar-licencias-npm.mjs
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unlicense",
+    "0BSD",
+    "BSL-1.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.93
+
+# Permisivas que no estan en la ADR 0006: solo para estos crates
+exceptions = [
+    # Apache-2.0 con una excepcion que quita requisitos; dependencia de compilacion de GTK en Linux
+    { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    # Licencia de datos de los certificados raiz de Mozilla; solo el servidor, via sqlx
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
