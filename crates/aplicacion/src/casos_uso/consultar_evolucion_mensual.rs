@@ -279,14 +279,19 @@ impl<'a, A: AlmacenEventos> ConsultarEvolucionMensual<'a, A> {
                         faltante: acumulado.faltante,
                     });
                 }
-                let neto = acumulado
-                    .ingresos
-                    .checked_sub(acumulado.gastos)
+                // INV-03: se suma con toda la precisión y se redondea una sola
+                // vez, al final, a los decimales de la moneda base. El neto sale
+                // de los valores ya redondeados, así cuadra con lo que se ve.
+                let decimales = moneda_base.decimales();
+                let ingresos = acumulado.ingresos.round_dp(decimales);
+                let gastos = acumulado.gastos.round_dp(decimales);
+                let neto = ingresos
+                    .checked_sub(gastos)
                     .ok_or(ErrorConsultarEvolucionMensual::Desbordamiento)?;
                 Ok(MesEvolucion {
                     mes,
-                    ingresos: Some(acumulado.ingresos.to_string()),
-                    gastos: Some(acumulado.gastos.to_string()),
+                    ingresos: Some(ingresos.to_string()),
+                    gastos: Some(gastos.to_string()),
                     neto: Some(neto.to_string()),
                     faltante: None,
                 })
@@ -554,6 +559,55 @@ mod tests {
         let meses = consultar(&almacen, "2026-01-01", "2026-02-28");
         assert_eq!(meses[0].ingresos.as_deref(), Some("20.00"));
         assert_eq!(meses[1].ingresos.as_deref(), Some("30.00"));
+    }
+
+    #[test]
+    fn redondea_una_vez_a_los_decimales_de_la_moneda_base() {
+        // 3 gastos de 0.35 EUR a 1.11 USD: cada uno vale 0.3885 USD. Sumados
+        // dan 1.1655, que se redondea una vez a 1.17 (redondear cada uno a
+        // 0.39 daría 1.17 también, pero el texto no puede tener 4 decimales).
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        almacen.guardar(cuenta("c-1", "EUR")).unwrap();
+        for (i, dia) in ["2026-01-10", "2026-01-11", "2026-01-12"]
+            .iter()
+            .enumerate()
+        {
+            almacen
+                .guardar(movimiento(
+                    &format!("gasto-{i}"),
+                    TipoMovimiento::Gasto,
+                    "0.35",
+                    dia,
+                ))
+                .unwrap();
+        }
+        almacen
+            .guardar(movimiento(
+                "ingreso",
+                TipoMovimiento::Ingreso,
+                "1.01",
+                "2026-01-15",
+            ))
+            .unwrap();
+        almacen
+            .guardar(evento(
+                "tasa-1",
+                DatosEvento::TasaRegistrada(TasaRegistrada {
+                    tasa_id: "tasa-1".to_string(),
+                    origen: "EUR".to_string(),
+                    destino: "USD".to_string(),
+                    valor: "1.11".to_string(),
+                    fecha: "2026-01-01".to_string(),
+                    fuente: "test".to_string(),
+                }),
+            ))
+            .unwrap();
+
+        let meses = consultar(&almacen, "2026-01-01", "2026-01-31");
+        assert_eq!(meses[0].gastos.as_deref(), Some("1.17"));
+        // 1.01 EUR * 1.11 = 1.1211 -> 1.12
+        assert_eq!(meses[0].ingresos.as_deref(), Some("1.12"));
+        assert_eq!(meses[0].neto.as_deref(), Some("-0.05"));
     }
 
     #[test]
