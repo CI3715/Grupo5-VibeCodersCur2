@@ -56,7 +56,7 @@ pub struct ComposicionMonedaDto {
 pub struct InformePatrimonioDto {
     pub moneda_base: String,
     pub composicion: Vec<ComposicionDto>,
-    pub composicion_moneda: Vec<ComposicionMonedaDto>, 
+    pub composicion_moneda: Vec<ComposicionMonedaDto>,
     pub evolucion: Vec<MesPatrimonioDto>,
 }
 
@@ -380,8 +380,7 @@ mod tests {
     fn patrimonio_dto_conserva_composicion_y_meses_con_tasa_faltante() {
         let dto = informe_patrimonio_dto(InformePatrimonio {
             moneda_base: "USD".to_string(),
-            composicion: vec![ComposicionInformePatrimonio
- {
+            composicion: vec![ComposicionInformePatrimonio {
                 cuenta: "Ahorros".to_string(),
                 moneda: "EUR".to_string(),
                 saldo: "10.00".to_string(),

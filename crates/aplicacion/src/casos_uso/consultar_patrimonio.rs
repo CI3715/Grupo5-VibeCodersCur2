@@ -1383,4 +1383,56 @@ mod tests {
         assert_eq!(informe.evolucion[1].total.as_deref(), Some("30.00"));
         assert_eq!(informe.composicion[0].valor_base.as_deref(), Some("30.00"));
     }
+
+    #[test]
+    fn composicion_por_moneda_suma_las_cuentas_de_cada_moneda() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        for (ev, id, nombre, moneda, saldo) in [
+            ("ev-usd-1", "c-usd-1", "Corriente", "USD", "100.00"),
+            ("ev-usd-2", "c-usd-2", "Ahorros", "USD", "50.50"),
+            ("ev-eur", "c-eur", "Euro", "EUR", "10.00"),
+            ("ev-ves", "c-ves", "Bolivares", "VES", "400.00"),
+        ] {
+            let mut evento = cuenta(ev, id, nombre, moneda, saldo);
+            evento.momento = "2025-12-15T10:00:00Z".to_string();
+            almacen.guardar(evento).unwrap();
+        }
+        almacen
+            .guardar(tasa(
+                "ev-tasa-eur",
+                "tasa-eur",
+                "EUR",
+                "USD",
+                "2.00",
+                "2026-01-01",
+            ))
+            .unwrap();
+
+        let reloj = RelojFalso::nuevo("2026-02-15T12:00:00Z");
+        let informe = ConsultarPatrimonio::nuevo(&almacen, &reloj)
+            .ejecutar_rango("2026-01-01", "2026-01-31", None)
+            .unwrap();
+
+        // Una fila por moneda, no por cuenta; sin tasa VES→USD no hay valor base.
+        assert_eq!(
+            informe.composicion_moneda,
+            vec![
+                ComposicionMonedaInformePatrimonio {
+                    moneda: "EUR".to_string(),
+                    total_original: "10.00".to_string(),
+                    valor_base: Some("20.00".to_string()),
+                },
+                ComposicionMonedaInformePatrimonio {
+                    moneda: "USD".to_string(),
+                    total_original: "150.50".to_string(),
+                    valor_base: Some("150.50".to_string()),
+                },
+                ComposicionMonedaInformePatrimonio {
+                    moneda: "VES".to_string(),
+                    total_original: "400.00".to_string(),
+                    valor_base: None,
+                },
+            ]
+        );
+    }
 }
