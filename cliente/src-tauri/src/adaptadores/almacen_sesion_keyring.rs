@@ -6,16 +6,10 @@ use aplicacion::puertos::{AlmacenSesion, SesionGuardada, UsuarioSocial};
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "android")]
-pub(crate) use keyring_core::{
-    Entry as EntradaKeyring,
-    Error as ErrorKeyring,
-};
+pub(crate) use keyring_core::{Entry as EntradaKeyring, Error as ErrorKeyring};
 
 #[cfg(not(target_os = "android"))]
-pub(crate) use keyring::{
-    Entry as EntradaKeyring,
-    Error as ErrorKeyring,
-};
+pub(crate) use keyring::{Entry as EntradaKeyring, Error as ErrorKeyring};
 
 const SERVICIO: &str = "com.vibecoders.cuentasclaras";
 const CUENTA: &str = "sesion";
@@ -34,9 +28,7 @@ pub enum ErrorAlmacenKeyring {
 impl From<ErrorKeyring> for ErrorAlmacenKeyring {
     fn from(error: ErrorKeyring) -> Self {
         match error {
-            ErrorKeyring::NoDefaultStore | ErrorKeyring::NoStorageAccess(_) => {
-                Self::NoDisponible
-            }
+            ErrorKeyring::NoDefaultStore | ErrorKeyring::NoStorageAccess(_) => Self::NoDisponible,
             // Estas variantes llevan los bytes guardados: no se copian.
             ErrorKeyring::BadEncoding(_) | ErrorKeyring::BadDataFormat(..) => {
                 Self::Fallo("la sesión guardada no se puede leer".to_string())
@@ -148,8 +140,7 @@ mod tests {
 
     #[test]
     fn el_error_no_copia_los_bytes_guardados() {
-        let error =
-            ErrorAlmacenKeyring::from(ErrorKeyring::BadEncoding(b"token-secreto".to_vec()));
+        let error = ErrorAlmacenKeyring::from(ErrorKeyring::BadEncoding(b"token-secreto".to_vec()));
 
         assert!(!format!("{error:?}").contains("token-secreto"));
     }

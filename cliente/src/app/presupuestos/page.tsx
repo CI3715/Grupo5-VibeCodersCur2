@@ -16,6 +16,8 @@ import {
 import { fechaDeHoy, formatearMonto } from '../../utils/montos';
 import MenuNavegacion from '../../components/MenuNavegacion';
 
+type ErrorPresupuesto = { campo?: string; mensaje?: string };
+
 export default function PantallaPresupuestos() {
   const hoyStr = fechaDeHoy();
   const [fechaConsulta, setFechaConsulta] = useState(hoyStr);
@@ -37,7 +39,6 @@ export default function PantallaPresupuestos() {
   const [umbralForm, setUmbralForm] = useState('80');
   const [errorForm, setErrorForm] = useState<{ campo?: string; mensaje: string } | null>(null);
   const [guardando, setGuardando] = useState(false);
-
 
   useEffect(() => {
     async function init() {
@@ -63,17 +64,36 @@ export default function PantallaPresupuestos() {
     try {
       const lista = await listarPresupuestos(mes);
       setPresupuestos(lista);
-    } catch (err: any) {
-      setError(err?.mensaje ?? 'Error al cargar los presupuestos del mes.');
+    } catch (err: unknown) {
+      const e = err as ErrorPresupuesto;
+      setError(e?.mensaje ?? 'Error al cargar los presupuestos del mes.');
     } finally {
       setCargando(false);
     }
   };
 
   useEffect(() => {
-    if (mesConsulta.length === 7) {
-      cargarPresupuestos(mesConsulta);
-    }
+    if (mesConsulta.length !== 7) return;
+    let activo = true;
+
+    listarPresupuestos(mesConsulta)
+      .then((lista) => {
+        if (!activo) return;
+        setError(null);
+        setPresupuestos(lista);
+      })
+      .catch((err: unknown) => {
+        if (!activo) return;
+        const e = err as ErrorPresupuesto;
+        setError(e?.mensaje ?? 'Error al cargar los presupuestos del mes.');
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
   }, [mesConsulta]);
 
   const abrirModalNuevo = () => {
@@ -106,10 +126,11 @@ export default function PantallaPresupuestos() {
       });
       setModalAbierto(false);
       await cargarPresupuestos(mesConsulta);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const e = err as ErrorPresupuesto;
       setErrorForm({
-        campo: err?.campo,
-        mensaje: err?.mensaje ?? 'No se pudo guardar el presupuesto.',
+        campo: e?.campo,
+        mensaje: e?.mensaje ?? 'No se pudo guardar el presupuesto.',
       });
     } finally {
       setGuardando(false);
@@ -120,8 +141,9 @@ export default function PantallaPresupuestos() {
     try {
       await quitarPresupuesto(categoriaId);
       await cargarPresupuestos(mesConsulta);
-    } catch (err: any) {
-      setError(err?.mensaje ?? 'No se pudo quitar el presupuesto.');
+    } catch (err: unknown) {
+      const e = err as ErrorPresupuesto;
+      setError(e?.mensaje ?? 'No se pudo quitar el presupuesto.');
     }
   };
 
@@ -176,7 +198,13 @@ export default function PantallaPresupuestos() {
             <input
               type="date"
               value={fechaConsulta}
-              onChange={(e) => setFechaConsulta(e.target.value)}
+              onChange={(e) => {
+                const nuevaFecha = e.target.value;
+                if (nuevaFecha.slice(0, 7) !== mesConsulta && nuevaFecha.slice(0, 7).length === 7) {
+                  setCargando(true);
+                }
+                setFechaConsulta(nuevaFecha);
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
             />
           </div>
@@ -188,7 +216,7 @@ export default function PantallaPresupuestos() {
           </div>
         )}
 
-        {/* Listado de Presupuestos (mismo ancho que Mis Cuentas, 4 tarjetas visibles + barra deslizadora) */}
+        {/* Listado de Presupuestos */}
         {cargando ? (
           <div className="text-center py-12 text-slate-400 animate-pulse text-lg">
             Calculando avance de presupuestos...
@@ -215,22 +243,22 @@ export default function PantallaPresupuestos() {
                     <div>
                       <div className="flex items-center gap-2">
                         <h3 className="text-base font-bold text-slate-900">{item.categoria}</h3>
- 			{item.estado === 'excedido' && (
-                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
-                              Excedido
-                           </span>
-                       )}
+                        {item.estado === 'excedido' && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                            Excedido
+                          </span>
+                        )}
                         {item.estado === 'cerca' && (
-                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-                              Cerca del límite
-                           </span>
-                       )}
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                            Cerca del límite
+                          </span>
+                        )}
                         {item.estado !== 'excedido' &&
-                           item.estado !== 'cerca' &&
-                           item.estado !== 'sin_calcular' && (
-                             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
-                                 En orden
-                             </span>
+                          item.estado !== 'cerca' &&
+                          item.estado !== 'sin_calcular' && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
+                              En orden
+                            </span>
                           )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
@@ -266,7 +294,6 @@ export default function PantallaPresupuestos() {
                         ⚠️ No se puede calcular el porcentaje porque falta la tasa:{' '}
                         <strong className="font-bold">{item.tasa_faltante}</strong>
                       </span>
-                     
                     </div>
                   ) : (
                     <div className="space-y-1.5">
@@ -279,8 +306,8 @@ export default function PantallaPresupuestos() {
                             item.estado === 'excedido'
                               ? 'text-rose-600'
                               : item.estado === 'cerca'
-                              ? 'text-amber-600'
-                              : 'text-slate-700'
+                                ? 'text-amber-600'
+                                : 'text-slate-700'
                           }
                         >
                           {item.porcentaje}%
@@ -294,8 +321,8 @@ export default function PantallaPresupuestos() {
                             item.estado === 'excedido'
                               ? 'bg-rose-500'
                               : item.estado === 'cerca'
-                              ? 'bg-amber-500'
-                              : 'bg-emerald-500'
+                                ? 'bg-amber-500'
+                                : 'bg-emerald-500'
                           }`}
                         />
                       </div>
@@ -315,8 +342,8 @@ export default function PantallaPresupuestos() {
             <div className="flex justify-between items-center">
               <h2 className="text-lg font-bold text-slate-900">
                 {editandoCategoria
-                   ? `Editar presupuesto · ${editandoCategoria}`
-                   : 'Configurar Presupuesto Mensual'}
+                  ? `Editar presupuesto · ${editandoCategoria}`
+                  : 'Configurar Presupuesto Mensual'}
               </h2>
               <button
                 onClick={() => setModalAbierto(false)}
@@ -330,24 +357,24 @@ export default function PantallaPresupuestos() {
               {!editandoCategoria && (
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">
-                     Categoría o subcategoría de gasto
+                    Categoría o subcategoría de gasto
                   </label>
                   <select
-                     value={categoriaIdForm}
-                     onChange={(e) => setCategoriaIdForm(e.target.value)}
-                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-500"
+                    value={categoriaIdForm}
+                    onChange={(e) => setCategoriaIdForm(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-500"
                   >
-                     {opcionesCategoria(categoriasGasto).map((c) => (
-                       <option key={c.id} value={c.id}>
-                         {c.etiqueta}
-                       </option>
-                     ))}
+                    {opcionesCategoria(categoriasGasto).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.etiqueta}
+                      </option>
+                    ))}
                   </select>
                   {errorForm?.campo === 'categoria_id' && (
-                     <p className="text-xs text-rose-600 mt-1">{errorForm.mensaje}</p>
-                   )}
-                 </div>
-                )}
+                    <p className="text-xs text-rose-600 mt-1">{errorForm.mensaje}</p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">

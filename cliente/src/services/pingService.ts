@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { MonedaCatalogo } from './cambioService';
 
 export interface Cuenta {
   id?: string;
@@ -51,16 +52,16 @@ export interface RespuestaPatrimonio {
   faltantes: FaltanteTasa[];
 }
 
-export async function obtenerMonedas(): Promise<any[]> {
-  return await invoke<any[]>('listar_monedas');
+export async function obtenerMonedas(): Promise<MonedaCatalogo[]> {
+  return await invoke<MonedaCatalogo[]>('listar_monedas');
 }
 
 export async function obtenerCuentas(): Promise<ListarCuentasResponse> {
   return await invoke<ListarCuentasResponse>('listar_cuentas');
 }
 
-export async function crearCuenta(data: CrearCuentaRequest): Promise<any> {
-  return await invoke('crear_cuenta', { ...data });
+export async function crearCuenta(data: CrearCuentaRequest): Promise<Cuenta> {
+  return await invoke<Cuenta>('crear_cuenta', { ...data });
 }
 
 export async function consultarPatrimonio(fecha: string): Promise<RespuestaPatrimonio> {

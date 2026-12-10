@@ -72,7 +72,7 @@ export default function ExportarLibroPage() {
       setRutaExportada(ruta.trim());
       setFrase('');
       setConfirmarFrase('');
-    } catch (err: any) {
+    } catch (err: unknown) {
       setErrorContrato(formatearErrorLibro(err));
     } finally {
       setExportando(false);

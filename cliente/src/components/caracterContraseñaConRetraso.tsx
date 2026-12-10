@@ -27,12 +27,9 @@ export default function CaracterContraseñaConRetraso({
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // Limpiar el temporizador si el componente se desmonta o si se vacía el valor
+  // Limpiar el temporizador si se vacía el valor (el carácter visible se oculta abajo)
   useEffect(() => {
-    if (valor === '') {
-      setIndiceVisible(null);
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    }
+    if (valor === '' && timeoutRef.current) clearTimeout(timeoutRef.current);
   }, [valor]);
 
   useEffect(() => {
@@ -44,7 +41,7 @@ export default function CaracterContraseñaConRetraso({
   // Construimos lo que se ve en pantalla a partir de `valor` real y `indiceVisible`
   const textoVisible = valor
     .split('')
-    .map((char, idx) => (idx === indiceVisible ? char : '•'))
+    .map((char, idx) => (valor !== '' && idx === indiceVisible ? char : '•'))
     .join('');
 
   const dispararOnChange = (valorReal: string) => {
