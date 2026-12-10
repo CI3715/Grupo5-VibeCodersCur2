@@ -78,9 +78,17 @@ pub struct MesInformePatrimonio {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComposicionMonedaInformePatrimonio {
+    pub moneda: String,
+    pub total_original: String,
+    pub valor_base: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InformePatrimonio {
     pub moneda_base: String,
     pub composicion: Vec<ComposicionInformePatrimonio>,
+    pub composicion_moneda: Vec<ComposicionMonedaInformePatrimonio>,
     pub evolucion: Vec<MesInformePatrimonio>,
 }
 
@@ -360,6 +368,7 @@ where
         let cierres = cierres_mensuales(desde_fecha, hasta_fecha)?;
         let mut evolucion = Vec::with_capacity(cierres.len());
         let mut composicion = Vec::new();
+        let mut composicion_moneda = Vec::new();
 
         for (indice_cierre, (mes, fecha_cierre)) in cierres.iter().enumerate() {
             let mut subtotales = BTreeMap::<String, Decimal>::new();
@@ -418,6 +427,36 @@ where
 
             if indice_cierre + 1 == cierres.len() {
                 composicion = composicion_cierre;
+
+                for (codigo_moneda, total_decimal) in &subtotales {
+                    let moneda_obj = catalogo
+                        .iter()
+                        .find(|m| m.codigo() == codigo_moneda)
+                        .ok_or_else(|| {
+                            ErrorConsultarPatrimonio::Cuenta(ErrorCuenta::MonedaDesconocida {
+                                codigo: codigo_moneda.clone(),
+                            })
+                        })?;
+
+                    let total_original = Monto::nuevo(*total_decimal, moneda_obj)
+                        .map_err(ErrorConsultarPatrimonio::Monto)?
+                        .cantidad()
+                        .to_string();
+
+                    let valor_base = consolidar_subtotales(
+                        &BTreeMap::from([(codigo_moneda.clone(), *total_decimal)]),
+                        &moneda_base,
+                        *fecha_cierre,
+                        &tasas,
+                        &catalogo,
+                    )?
+                    .0;
+                    composicion_moneda.push(ComposicionMonedaInformePatrimonio {
+                        moneda: codigo_moneda.clone(),
+                        total_original,
+                        valor_base,
+                    });
+                }
             }
         }
 
@@ -425,6 +464,7 @@ where
         Ok(InformePatrimonio {
             moneda_base: moneda_base.codigo().to_string(),
             composicion,
+            composicion_moneda,
             evolucion,
         })
     }
@@ -1342,5 +1382,57 @@ mod tests {
         assert_eq!(informe.evolucion[0].total.as_deref(), Some("20.00"));
         assert_eq!(informe.evolucion[1].total.as_deref(), Some("30.00"));
         assert_eq!(informe.composicion[0].valor_base.as_deref(), Some("30.00"));
+    }
+
+    #[test]
+    fn composicion_por_moneda_suma_las_cuentas_de_cada_moneda() {
+        let mut almacen = AlmacenEventosMemoria::nuevo();
+        for (ev, id, nombre, moneda, saldo) in [
+            ("ev-usd-1", "c-usd-1", "Corriente", "USD", "100.00"),
+            ("ev-usd-2", "c-usd-2", "Ahorros", "USD", "50.50"),
+            ("ev-eur", "c-eur", "Euro", "EUR", "10.00"),
+            ("ev-ves", "c-ves", "Bolivares", "VES", "400.00"),
+        ] {
+            let mut evento = cuenta(ev, id, nombre, moneda, saldo);
+            evento.momento = "2025-12-15T10:00:00Z".to_string();
+            almacen.guardar(evento).unwrap();
+        }
+        almacen
+            .guardar(tasa(
+                "ev-tasa-eur",
+                "tasa-eur",
+                "EUR",
+                "USD",
+                "2.00",
+                "2026-01-01",
+            ))
+            .unwrap();
+
+        let reloj = RelojFalso::nuevo("2026-02-15T12:00:00Z");
+        let informe = ConsultarPatrimonio::nuevo(&almacen, &reloj)
+            .ejecutar_rango("2026-01-01", "2026-01-31", None)
+            .unwrap();
+
+        // Una fila por moneda, no por cuenta; sin tasa VES→USD no hay valor base.
+        assert_eq!(
+            informe.composicion_moneda,
+            vec![
+                ComposicionMonedaInformePatrimonio {
+                    moneda: "EUR".to_string(),
+                    total_original: "10.00".to_string(),
+                    valor_base: Some("20.00".to_string()),
+                },
+                ComposicionMonedaInformePatrimonio {
+                    moneda: "USD".to_string(),
+                    total_original: "150.50".to_string(),
+                    valor_base: Some("150.50".to_string()),
+                },
+                ComposicionMonedaInformePatrimonio {
+                    moneda: "VES".to_string(),
+                    total_original: "400.00".to_string(),
+                    valor_base: None,
+                },
+            ]
+        );
     }
 }

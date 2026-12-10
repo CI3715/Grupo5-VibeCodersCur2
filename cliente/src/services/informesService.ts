@@ -29,9 +29,16 @@ export interface MesPatrimonio {
   faltante?: Faltante;
 }
 
+export interface ComposicionMoneda {
+  moneda: string;
+  total_original: string;
+  valor_base?: string;
+}
+
 export interface InformePatrimonio {
   moneda_base: string;
   composicion: ComposicionPatrimonio[];
+  composicion_moneda: ComposicionMoneda[]; 
   evolucion: MesPatrimonio[];
 }
 

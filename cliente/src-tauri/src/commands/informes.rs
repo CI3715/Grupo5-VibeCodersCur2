@@ -45,9 +45,18 @@ pub struct MesPatrimonioDto {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ComposicionMonedaDto {
+    pub moneda: String,
+    pub total_original: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valor_base: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct InformePatrimonioDto {
     pub moneda_base: String,
     pub composicion: Vec<ComposicionDto>,
+    pub composicion_moneda: Vec<ComposicionMonedaDto>,
     pub evolucion: Vec<MesPatrimonioDto>,
 }
 
@@ -193,6 +202,15 @@ fn informe_patrimonio_dto(informe: InformePatrimonio) -> InformePatrimonioDto {
             .composicion
             .into_iter()
             .map(composicion_dto)
+            .collect(),
+        composicion_moneda: informe
+            .composicion_moneda
+            .into_iter()
+            .map(|c| ComposicionMonedaDto {
+                moneda: c.moneda,
+                total_original: c.total_original,
+                valor_base: c.valor_base,
+            })
             .collect(),
         evolucion: informe
             .evolucion
@@ -368,6 +386,7 @@ mod tests {
                 saldo: "10.00".to_string(),
                 valor_base: None,
             }],
+            composicion_moneda: vec![],
             evolucion: vec![
                 MesInformePatrimonio {
                     mes: "2026-01".to_string(),
