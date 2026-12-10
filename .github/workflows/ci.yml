@@ -1,0 +1,98 @@
+# Integración continua: si algo falla, el PR no se integra (main está
+# protegida y exige estos dos checks). Corre las pruebas de Rust (incluidas
+# las pruebas de aptitud de la arquitectura) y revisa el cliente.
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # La misma versión con la que el equipo compila; así una lint nueva de
+  # clippy no rompe el CI de un día para otro.
+  RUST_VERSION: 1.99.0
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy y pruebas)
+    runs-on: ubuntu-22.04
+    services:
+      # Las pruebas de los repositorios del servidor se saltan sin
+      # DATABASE_URL; aquí corren contra un Postgres de verdad.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cuentas_claras
+          POSTGRES_PASSWORD: cuentas_claras
+          POSTGRES_DB: cuentas_claras
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cuentas_claras -d cuentas_claras"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://cuentas_claras:cuentas_claras@localhost:5432/cuentas_claras
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '.'
+      - name: Dependencias nativas de Linux (Tauri 2)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libsecret-1-dev libdbus-1-dev
+      - name: Carpeta de la interfaz para compilar la app
+        # Tauri incrusta cliente/out al compilar; para las pruebas basta
+        # una página vacía (el build real lo revisa el job del cliente).
+        run: |
+          mkdir -p cliente/out
+          echo '<!doctype html><title>CI</title>' > cliente/out/index.html
+      - name: Formato
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Pruebas (dominio, casos de uso, contratos, sistema y aptitud)
+        run: cargo test --workspace
+
+  cliente:
+    name: Cliente (lint, tipos y build)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: cliente
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: cliente/package-lock.json
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+      - name: Lint
+        run: npm run lint
+      - name: Tipos y build estático
+        # next build revisa los tipos de TypeScript antes de compilar.
+        run: npm run build
