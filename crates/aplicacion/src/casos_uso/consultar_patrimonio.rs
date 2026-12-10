@@ -78,9 +78,17 @@ pub struct MesInformePatrimonio {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComposicionMonedaInformePatrimonio {
+    pub moneda: String,
+    pub total_original: String,
+    pub valor_base: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InformePatrimonio {
     pub moneda_base: String,
     pub composicion: Vec<ComposicionInformePatrimonio>,
+    pub composicion_moneda: Vec<ComposicionMonedaInformePatrimonio>,
     pub evolucion: Vec<MesInformePatrimonio>,
 }
 
@@ -360,6 +368,7 @@ where
         let cierres = cierres_mensuales(desde_fecha, hasta_fecha)?;
         let mut evolucion = Vec::with_capacity(cierres.len());
         let mut composicion = Vec::new();
+        let mut composicion_moneda = Vec::new();
 
         for (indice_cierre, (mes, fecha_cierre)) in cierres.iter().enumerate() {
             let mut subtotales = BTreeMap::<String, Decimal>::new();
@@ -418,6 +427,36 @@ where
 
             if indice_cierre + 1 == cierres.len() {
                 composicion = composicion_cierre;
+
+                for (codigo_moneda, total_decimal) in &subtotales {
+                    let moneda_obj = catalogo
+                        .iter()
+                        .find(|m| m.codigo() == codigo_moneda)
+                        .ok_or_else(|| {
+                            ErrorConsultarPatrimonio::Cuenta(ErrorCuenta::MonedaDesconocida {
+                                codigo: codigo_moneda.clone(),
+                            })
+                        })?;
+
+                    let total_original = Monto::nuevo(*total_decimal, moneda_obj)
+                        .map_err(ErrorConsultarPatrimonio::Monto)?
+                        .cantidad()
+                        .to_string();
+
+                    let valor_base = consolidar_subtotales(
+                        &BTreeMap::from([(codigo_moneda.clone(), *total_decimal)]),
+                        &moneda_base,
+                        *fecha_cierre,
+                        &tasas,
+                        &catalogo,
+                    )?
+                    .0;
+                    composicion_moneda.push(ComposicionMonedaInformePatrimonio {
+                        moneda: codigo_moneda.clone(),
+                        total_original,
+                        valor_base,
+                    });
+                }
             }
         }
 
@@ -425,6 +464,7 @@ where
         Ok(InformePatrimonio {
             moneda_base: moneda_base.codigo().to_string(),
             composicion,
+            composicion_moneda,
             evolucion,
         })
     }

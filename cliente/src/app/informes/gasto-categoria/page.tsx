@@ -72,6 +72,7 @@ export default function PantallaGastoPorCategoria() {
     if (!desde || !hasta) return;
     setCargando(true);
     setError(null);
+
     try {
       const lista = await informeGastoCategoria({
         desde,
@@ -137,11 +138,34 @@ export default function PantallaGastoPorCategoria() {
     return [categoriaPadreActiva];
   }, [resultados, categoriaPadreActiva]);
 
+  // Tabla de valores exactos debajo de la gráfica (categorías + subcategorías)
+  const filasTabla = useMemo(() => {
+    if (categoriaPadreActiva) {
+      const subs = categoriaPadreActiva.subcategorias ?? [];
+      if (subs.length > 0) {
+        return [
+          { ...categoriaPadreActiva, esSub: false },
+          ...subs.map((sub) => ({ ...sub, esSub: true })),
+        ];
+      }
+      return [{ ...categoriaPadreActiva, esSub: false }];
+    }
+
+    const filas: Array<GastoCategoriaInforme & { esSub: boolean }> = [];
+    for (const cat of resultados) {
+      filas.push({ ...cat, esSub: false });
+      for (const sub of cat.subcategorias ?? []) {
+        filas.push({ ...sub, esSub: true });
+      }
+    }
+    return filas;
+  }, [resultados, categoriaPadreActiva]);
+
   const renderMonto = (total?: string, faltante?: Faltante) =>
     faltante || total === undefined ? (
-      <span className="text-xs sm:text-sm font-semibold text-amber-700">
+      <span className="inline-block bg-amber-100 text-amber-900 text-xs font-semibold px-2 py-0.5 rounded-lg">
         {faltante
-          ? `Sin calcular · falta tasa ${faltante.origen} → ${faltante.destino} (hasta ${formatearFechaCorta(
+          ? `Falta tasa ${faltante.origen} → ${faltante.destino} (hasta ${formatearFechaCorta(
               faltante.hasta_fecha
             )})`
           : 'Sin calcular'}
@@ -231,7 +255,7 @@ export default function PantallaGastoPorCategoria() {
 
   return (
     <main className="min-h-screen bg-slate-100 text-slate-800 px-3 py-5 sm:px-6 md:p-10 flex flex-col items-center">
-      <div className="max-w-2xl w-full flex-1 flex flex-col space-y-4 pb-6">
+      <div className="max-w-4xl w-full flex-1 flex flex-col space-y-4 pb-6">
         {/* Encabezado */}
         <div className="flex justify-between items-center mb-1 shrink-0">
           <div className="flex items-center gap-2.5 sm:gap-3">
@@ -250,6 +274,7 @@ export default function PantallaGastoPorCategoria() {
               <input
                 type="date"
                 value={desde}
+                max={hasta}
                 onChange={(e) => setDesde(e.target.value)}
                 className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
               />
@@ -260,6 +285,7 @@ export default function PantallaGastoPorCategoria() {
               <input
                 type="date"
                 value={hasta}
+                max={hoyStr}
                 onChange={(e) => setHasta(e.target.value)}
                 className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
               />
@@ -328,11 +354,11 @@ export default function PantallaGastoPorCategoria() {
           </div>
         </div>
 
-        {/* Gráfica fija (fuera del área deslizable) */}
-        {!cargando && !error && datosGrafica.length > 0 && (
-          <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2 shrink-0">
+        {/* Gráfica + Tabla de valores exactos */}
+        {!cargando && !error && resultadosVisibles.length > 0 && (
+          <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-4 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
                 {categoriaPadreActiva
                   ? (categoriaPadreActiva.subcategorias ?? []).length > 0
                     ? `Subcategorías de ${categoriaPadreActiva.categoria} (${monedaBase})`
@@ -340,31 +366,73 @@ export default function PantallaGastoPorCategoria() {
                   : `Barras por categoría (${monedaBase})`}
               </h3>
               {limiteGrafica !== null && (
-                <span className="text-xs font-semibold text-blue-700">
+                <span className="text-xs font-semibold text-rose-600">
                   Límite presupuesto: {simboloBase()} {formatearMontoBase(limiteGrafica)}
                 </span>
               )}
             </div>
-            <div className="h-44 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={datosGrafica}
-                  margin={{ top: 8, right: 8, left: 0, bottom: 8 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="etiqueta" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} width={48} />
-                  {limiteGrafica !== null && (
-                    <ReferenceLine
-                      y={limiteGrafica}
-                      stroke="#dc2626"
-                      strokeDasharray="4 4"
-                      strokeWidth={2}
-                    />
-                  )}
-                  <Bar dataKey="monto" fill="#2563eb" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+
+            {datosGrafica.length > 0 && (
+              <div className="h-52 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={datosGrafica}
+                    margin={{ top: 8, right: 8, left: 0, bottom: 8 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="etiqueta" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} width={56} />
+                    {limiteGrafica !== null && (
+                      <ReferenceLine
+                        y={limiteGrafica}
+                        stroke="#dc2626"
+                        strokeDasharray="4 4"
+                        strokeWidth={2}
+                      />
+                    )}
+                    <Bar dataKey="monto" fill="#2563eb" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+
+            {/* Tabla de valores exactos debajo de la gráfica */}
+            <div className="overflow-x-auto border-t border-slate-100 pt-3">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="py-2 pr-2 font-semibold">Categoría</th>
+                    <th className="py-2 px-2 font-semibold text-right">Límite ({monedaBase})</th>
+                    <th className="py-2 pl-2 font-semibold text-right">Gasto ({monedaBase})</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filasTabla.map((fila) => (
+                    <tr
+                      key={`${fila.esSub ? 'sub' : 'cat'}-${fila.categoria_id}`}
+                      className={fila.esSub ? 'bg-slate-50/60' : ''}
+                    >
+                      <td
+                        className={`py-2 pr-2 ${
+                          fila.esSub
+                            ? 'pl-4 font-medium text-slate-700'
+                            : 'font-bold text-slate-900'
+                        }`}
+                      >
+                        {fila.esSub ? `↳ ${fila.categoria}` : fila.categoria}
+                      </td>
+                      <td className="py-2 px-2 text-right font-medium text-slate-600 whitespace-nowrap">
+                        {fila.limite
+                          ? `${simboloBase()} ${formatearMontoBase(fila.limite)}`
+                          : '—'}
+                      </td>
+                      <td className="py-2 pl-2 text-right font-bold text-slate-900 whitespace-nowrap">
+                        {renderMonto(fila.total, fila.faltante)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
@@ -375,7 +443,7 @@ export default function PantallaGastoPorCategoria() {
           </div>
         )}
 
-        {/* Listado fijo deslizable de categorías */}
+        {/* Listado desplegable con estado de presupuesto */}
         {cargando ? (
           <div className="py-10 flex items-center justify-center text-slate-400 animate-pulse text-lg">
             Calculando gastos por categoría...
@@ -396,11 +464,10 @@ export default function PantallaGastoPorCategoria() {
                   className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-col space-y-3"
                 >
                   {/* Fila principal de categoría padre */}
-                  <div className="flex justify-between items-start gap-3">
+                  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-2">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-base font-bold text-slate-900">{item.categoria}</h3>
-
                         {renderBadgeEstado(item.estado, item.limite)}
                       </div>
 
@@ -419,7 +486,7 @@ export default function PantallaGastoPorCategoria() {
                       )}
                     </div>
 
-                    <div className="text-right shrink-0">
+                    <div className="sm:text-right shrink-0">
                       <span className="text-lg font-bold text-slate-900 block">
                         {renderMonto(item.total, item.faltante)}
                       </span>
@@ -435,7 +502,7 @@ export default function PantallaGastoPorCategoria() {
                       {item.subcategorias.map((sub) => (
                         <div
                           key={sub.categoria_id}
-                          className="flex justify-between items-center gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/70"
+                          className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1.5 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/70"
                         >
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs text-slate-400">↳</span>

@@ -38,6 +38,7 @@ import {
 
 import { fechaDeHoy, formatearMonto } from '../../../utils/montos';
 
+
 function formatearFechaCorta(fechaIso: string): string {
   const partes = fechaIso.split('-');
   if (partes.length !== 3) return fechaIso;
@@ -164,19 +165,18 @@ export default function PantallaPatrimonio() {
 
   const datosBarras = useMemo(() => {
     if (!informe) return [];
-    const items = informe.composicion.map((item) => ({
-      etiqueta:
-        modoComposicion === 'cuenta'
-          ? item.cuenta
-          : `${item.moneda} (${item.cuenta})`,
-      cuenta: item.cuenta,
-      moneda: item.moneda,
-      saldoTexto: item.saldo,
+
+    if (modoComposicion === 'moneda') {
+      return (informe.composicion_moneda ?? []).map((item) => ({
+        etiqueta: item.moneda,
+        valorBase: item.valor_base ?? '0',
+      }));
+    }
+
+    return informe.composicion.map((item) => ({
+      etiqueta: item.cuenta,
       valorBase: item.valor_base ?? '0',
     }));
-    return modoComposicion === 'moneda'
-      ? [...items].sort((a, b) => a.moneda.localeCompare(b.moneda))
-      : items;
   }, [informe, modoComposicion]);
 
   const datosLinea = useMemo(() => {
@@ -496,40 +496,73 @@ export default function PantallaPatrimonio() {
               </div>
 
               <div className="overflow-x-auto border-t border-slate-100 pt-3">
-                <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="py-2 pr-2 font-semibold">Cuenta</th>
-                      <th className="py-2 px-2 font-semibold">Moneda</th>
-                      <th className="py-2 px-2 font-semibold text-right">Saldo</th>
-                      <th className="py-2 pl-2 font-semibold text-right">
-                        Valor ({baseActiva})
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {informe.composicion.map((item, idx) => (
-                      <tr key={`${item.cuenta}-${item.moneda}-${idx}`}>
-                        <td className="py-2 pr-2 font-bold text-slate-900">
-                          {item.cuenta}
-                        </td>
-                        <td className="py-2 px-2 font-bold text-slate-900">{item.moneda}</td>
-                        <td className="py-2 px-2 text-right font-bold text-slate-900 whitespace-nowrap">
-                          {simboloMoneda(item.moneda)}{' '}
-                          {formatearConDecimalesMoneda(item.saldo, item.moneda)}
-                        </td>
-                        <td className="py-2 pl-2 text-right font-bold text-slate-900 whitespace-nowrap">
-                          {item.valor_base
-                            ? `${simboloMoneda(baseActiva)} ${formatearConDecimalesMoneda(
-                                item.valor_base,
-                                baseActiva
-                              )}`
-                            : 'Falta tasa'}
-                        </td>
+                {modoComposicion === 'cuenta' ? (
+                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-2 pr-2 font-semibold">Cuenta</th>
+                        <th className="py-2 px-2 font-semibold">Moneda</th>
+                        <th className="py-2 px-2 font-semibold text-right">Saldo</th>
+                        <th className="py-2 pl-2 font-semibold text-right">
+                          Valor ({baseActiva})
+                        </th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {informe.composicion.map((item, idx) => (
+                        <tr key={`${item.cuenta}-${item.moneda}-${idx}`}>
+                          <td className="py-2 pr-2 font-bold text-slate-900">
+                            {item.cuenta}
+                          </td>
+                          <td className="py-2 px-2 font-bold text-slate-900">{item.moneda}</td>
+                          <td className="py-2 px-2 text-right font-bold text-slate-900 whitespace-nowrap">
+                            {simboloMoneda(item.moneda)}{' '}
+                            {formatearConDecimalesMoneda(item.saldo, item.moneda)}
+                          </td>
+                          <td className="py-2 pl-2 text-right font-bold text-slate-900 whitespace-nowrap">
+                            {item.valor_base
+                              ? `${simboloMoneda(baseActiva)} ${formatearConDecimalesMoneda(
+                                  item.valor_base,
+                                  baseActiva
+                                )}`
+                              : 'Falta tasa'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-2 pr-2 font-semibold">Moneda</th>
+                        <th className="py-2 px-2 font-semibold text-right">Total original</th>
+                        <th className="py-2 pl-2 font-semibold text-right">
+                          Valor ({baseActiva})
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(informe.composicion_moneda ?? []).map((item) => (
+                        <tr key={item.moneda}>
+                          <td className="py-2 pr-2 font-bold text-slate-900">{item.moneda}</td>
+                          <td className="py-2 px-2 text-right font-bold text-slate-900 whitespace-nowrap">
+                            {simboloMoneda(item.moneda)}{' '}
+                            {formatearConDecimalesMoneda(item.total_original, item.moneda)}
+                          </td>
+                          <td className="py-2 pl-2 text-right font-bold text-slate-900 whitespace-nowrap">
+                            {item.valor_base
+                              ? `${simboloMoneda(baseActiva)} ${formatearConDecimalesMoneda(
+                                  item.valor_base,
+                                  baseActiva
+                                )}`
+                              : 'Falta tasa'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </div>
             </div>
 
