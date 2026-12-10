@@ -14,7 +14,6 @@ import CaracterContraseñaConRetraso from '../../components/caracterContraseñaC
 import MenuNavegacion from '../../components/MenuNavegacion';
 
 export default function SincronizacionPage() {
-
   // Estado actual de sincronización
   const [cargandoEstado, setCargandoEstado] = useState(true);
   const [estadoSync, setEstadoSync] =
@@ -45,7 +44,7 @@ export default function SincronizacionPage() {
       setEstadoSync(estado);
       if (estado.tipo) setTipoDestino(estado.tipo);
       if (estado.destino) setDestino(estado.destino);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setErrorContrato(formatearErrorLibro(err));
     } finally {
       setCargandoEstado(false);
@@ -53,8 +52,27 @@ export default function SincronizacionPage() {
   }, []);
 
   useEffect(() => {
-    cargarEstadoSincronizacion();
-  }, [cargarEstadoSincronizacion]);
+    let activo = true;
+
+    estadoSincronizacionLibro()
+      .then((estado) => {
+        if (!activo) return;
+        setEstadoSync(estado);
+        if (estado.tipo) setTipoDestino(estado.tipo);
+        if (estado.destino) setDestino(estado.destino);
+      })
+      .catch((err: unknown) => {
+        if (!activo) return;
+        setErrorContrato(formatearErrorLibro(err));
+      })
+      .finally(() => {
+        if (activo) setCargandoEstado(false);
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, []);
 
   const handleGuardarConfiguracion = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,7 +108,7 @@ export default function SincronizacionPage() {
       setFrase('');
       setMensajeConfigOk('Configuración de sincronización guardada.');
       await cargarEstadoSincronizacion();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setErrorContrato(formatearErrorLibro(err));
     } finally {
       setGuardandoConfig(false);
@@ -115,7 +133,7 @@ export default function SincronizacionPage() {
             }
           : prev
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       setErrorContrato(formatearErrorLibro(err));
     } finally {
       setSincronizando(false);
@@ -190,7 +208,7 @@ export default function SincronizacionPage() {
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-              <div className="bg-white border border-emerald-200  shadow-xs rounded-xl p-3">
+              <div className="bg-white border border-emerald-200 shadow-xs rounded-xl p-3">
                 <span className="text-xs font-medium text-emerald-700 block">
                   Eventos enviados
                 </span>
@@ -198,7 +216,7 @@ export default function SincronizacionPage() {
                   {resultadoSync.enviados}
                 </span>
               </div>
-              <div className="bg-white border border-emerald-200  shadow-xs rounded-xl p-3">
+              <div className="bg-white border border-emerald-200 shadow-xs rounded-xl p-3">
                 <span className="text-xs font-medium text-emerald-700 block">
                   Eventos recibidos
                 </span>

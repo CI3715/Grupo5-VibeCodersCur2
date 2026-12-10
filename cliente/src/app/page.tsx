@@ -22,6 +22,8 @@ import FormularioCategoria from '../components/FormularioCategoria';
 import DialogoCorregir from '../components/DialogoCorregir';
 import MenuNavegacion from '../components/MenuNavegacion';
 
+type TipoCuenta = 'efectivo' | 'banco' | 'billetera' | 'tarjeta';
+
 export default function Home() {
   const [cuentas, setCuentas] = useState<Cuenta[]>([]);
   const [subtotales, setSubtotales] = useState<Subtotal[]>([]);
@@ -37,7 +39,7 @@ export default function Home() {
   const [cuentaSeleccionada, setCuentaSeleccionada] = useState<Cuenta | null>(null);
   const [mostrarModal, setMostrarModal] = useState(false);
   const [nombre, setNombre] = useState('');
-  const [tipo, setTipo] = useState<'efectivo' | 'banco' | 'billetera' | 'tarjeta'>('efectivo');
+  const [tipo, setTipo] = useState<TipoCuenta>('efectivo');
   const [monedaSeleccionada, setMonedaSeleccionada] = useState('VES');
   const [saldoInicial, setSaldoInicial] = useState('0.00');
   
@@ -100,7 +102,37 @@ export default function Home() {
   };
 
   useEffect(() => {
-    cargarDatos();
+    let activo = true;
+
+    Promise.all([obtenerMonedas(), obtenerCuentas()])
+      .then(([listaMonedas, respuestaCuentas]) => {
+        if (!activo) return;
+        setErrorGeneral(null);
+        setMonedas(listaMonedas);
+        if (listaMonedas.length > 0) {
+          setMonedaSeleccionada((prev) => prev || listaMonedas[0].codigo);
+        }
+        setCuentas(respuestaCuentas.cuentas);
+        setSubtotales(respuestaCuentas.subtotales);
+      })
+      .catch(() => {
+        if (activo) setErrorGeneral('No se pudo cargar la información de las cuentas.');
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    estadoSesion()
+      .then((estadoSesionActual) => {
+        if (activo) setSesionVencida(estadoSesionActual.vencida);
+      })
+      .catch(() => {
+        if (activo) setSesionVencida(false);
+      });
+
+    return () => {
+      activo = false;
+    };
   }, []);
 
   const handleCrearCuenta = async (e: React.FormEvent) => {
@@ -119,11 +151,12 @@ export default function Home() {
       setSaldoInicial('0.00');
       setMostrarModal(false);
       await cargarDatos();
-    } catch (err: any) {
-      if (err && typeof err === 'object' && err.campo) {
-        setErroresForm({ [err.campo]: err.mensaje || 'Error en el campo' });
+    } catch (err: unknown) {
+      const error = err as { campo?: string; mensaje?: string };
+      if (error && typeof error === 'object' && error.campo) {
+        setErroresForm({ [error.campo]: error.mensaje || 'Error en el campo' });
       } else {
-        setErroresForm({ general: err?.toString() || 'Ocurrió un error al crear la cuenta' });
+        setErroresForm({ general: String(err) || 'Ocurrió un error al crear la cuenta' });
       }
     }
   };
@@ -348,7 +381,7 @@ export default function Home() {
                   <label className="block text-xs font-medium text-slate-500 mb-1">Tipo</label>
                   <select
                     value={tipo}
-                    onChange={(e) => setTipo(e.target.value as any)}
+                    onChange={(e) => setTipo(e.target.value as TipoCuenta)}
                     className={`w-full bg-slate-50 border rounded-xl p-2.5 text-slate-900 text-sm focus:outline-none transition ${
                       erroresForm.tipo ? 'border-rose-500 bg-rose-50/30' : 'border-slate-300 focus:border-blue-500 focus:bg-white'
                     }`}

@@ -38,33 +38,54 @@ export default function CategoriasPage() {
   const [errorEliminar, setErrorEliminar] = useState<ErrorCampo | null>(null);
   const [procesandoEliminar, setProcesandoEliminar] = useState(false);
 
+  const aplicarListaCategorias = useCallback((lista: Categoria[]) => {
+    setCategorias(lista);
+    setExpandidas((prev) => {
+      const siguiente = { ...prev };
+      for (const cat of lista) {
+        if (cat.padre_id === null && siguiente[cat.id] === undefined) {
+          siguiente[cat.id] = true;
+        }
+      }
+      return siguiente;
+    });
+  }, []);
 
   const cargarCategorias = useCallback(async () => {
     setCargando(true);
     setErrorGeneral(undefined);
     try {
       const lista = await listarCategorias(incluirArchivadas);
-      setCategorias(lista);
-      setExpandidas((prev) => {
-        const siguiente = { ...prev };
-        for (const cat of lista) {
-          if (cat.padre_id === null && siguiente[cat.id] === undefined) {
-            siguiente[cat.id] = true;
-          }
-        }
-        return siguiente;
-      });
+      aplicarListaCategorias(lista);
     } catch (err) {
       const e = err as ErrorCampo;
       setErrorGeneral(e?.mensaje ?? 'No se pudieron cargar las categorías.');
     } finally {
       setCargando(false);
     }
-  }, [incluirArchivadas]);
+  }, [incluirArchivadas, aplicarListaCategorias]);
 
   useEffect(() => {
-    cargarCategorias();
-  }, [cargarCategorias]);
+    let activo = true;
+    listarCategorias(incluirArchivadas)
+      .then((lista) => {
+        if (!activo) return;
+        setErrorGeneral(undefined);
+        aplicarListaCategorias(lista);
+      })
+      .catch((err) => {
+        if (!activo) return;
+        const e = err as ErrorCampo;
+        setErrorGeneral(e?.mensaje ?? 'No se pudieron cargar las categorías.');
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [incluirArchivadas, aplicarListaCategorias]);
 
   const arbol = useMemo(() => {
     const padres = categorias.filter((c) => c.padre_id === null);
@@ -164,7 +185,10 @@ export default function CategoriasPage() {
                <input
                  type="checkbox"
                  checked={incluirArchivadas}
-                 onChange={(e) => setIncluirArchivadas(e.target.checked)}
+                 onChange={(e) => {
+                   setCargando(true);
+                   setIncluirArchivadas(e.target.checked);
+                 }}
                  className="w-4 h-4 rounded border-slate-300 accent-blue-600 focus:ring-blue-500 cursor-pointer"
               />
               Mostrar archivadas

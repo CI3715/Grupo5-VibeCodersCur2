@@ -78,40 +78,46 @@ export default function PantallaEvolucionMensual() {
     init();
   }, []);
 
-  const cargarEvolucion = async () => {
-    if (!desde || !hasta) return;
-    setCargando(true);
-    setError(null);
-    try {
-      const lista = await informeEvolucionMensual({
-        desde,
-        hasta,
-        cuenta_id: cuentaId || null,
-      });
-      setInforme(Array.isArray(lista) ? lista : []);
-    } catch (err: unknown) {
-      const msg =
-        typeof err === 'string'
-          ? err
-          : err && typeof err === 'object' && 'mensaje' in err
-            ? String((err as { mensaje: string }).mensaje)
-            : err instanceof Error
-              ? err.message
-              : 'No se pudo cargar la evolución mensual.';
-      setError(msg);
-      setInforme(null);
-    } finally {
-      setCargando(false);
-    }
-  };
-
   useEffect(() => {
-    cargarEvolucion();
+    if (!desde || !hasta) return;
+    let activo = true;
+
+    informeEvolucionMensual({
+      desde,
+      hasta,
+      cuenta_id: cuentaId || null,
+    })
+      .then((lista) => {
+        if (!activo) return;
+        setError(null);
+        setInforme(Array.isArray(lista) ? lista : []);
+      })
+      .catch((err: unknown) => {
+        if (!activo) return;
+        const msg =
+          typeof err === 'string'
+            ? err
+            : err && typeof err === 'object' && 'mensaje' in err
+              ? String((err as { mensaje: string }).mensaje)
+              : err instanceof Error
+                ? err.message
+                : 'No se pudo cargar la evolución mensual.';
+        setError(msg);
+        setInforme(null);
+      })
+      .finally(() => {
+        if (activo) setCargando(false);
+      });
+
+    return () => {
+      activo = false;
+    };
   }, [desde, hasta, cuentaId, monedaBase]);
 
   const handleCambiarBase = async (nuevaBase: string) => {
     try {
       await cambiarMonedaBase(nuevaBase);
+      if (desde && hasta) setCargando(true);
       setMonedaBase(nuevaBase);
     } catch {
       setError('No se pudo cambiar la moneda base.');
@@ -186,7 +192,10 @@ export default function PantallaEvolucionMensual() {
               type="date"
               value={desde}
               max={hasta}
-              onChange={(e) => setDesde(e.target.value)}
+              onChange={(e) => {
+                if (e.target.value && hasta) setCargando(true);
+                setDesde(e.target.value);
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
             />
           </div>
@@ -196,7 +205,10 @@ export default function PantallaEvolucionMensual() {
             <input
               type="date"
               value={hasta}
-              onChange={(e) => setHasta(e.target.value)}
+              onChange={(e) => {
+                if (desde && e.target.value) setCargando(true);
+                setHasta(e.target.value);
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
             />
           </div>
@@ -205,7 +217,10 @@ export default function PantallaEvolucionMensual() {
             <label className="block text-xs font-medium text-slate-500 mb-1">Cuenta</label>
             <select
               value={cuentaId}
-              onChange={(e) => setCuentaId(e.target.value)}
+              onChange={(e) => {
+                if (desde && hasta) setCargando(true);
+                setCuentaId(e.target.value);
+              }}
               className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer w-full"
             >
               <option value="">Todas las cuentas</option>
