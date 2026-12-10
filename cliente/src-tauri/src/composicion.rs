@@ -123,10 +123,20 @@ pub struct ServiciosSesion {
 
 impl ServiciosSesion {
     /// La dirección del servidor sale de `servidor_url::url_servidor`.
+    ///
+    /// Con [`VARIABLE_DISPOSITIVO`] cada instancia guarda su sesión aparte:
+    /// dos instancias en la misma máquina (como en la demo de la Entrega 8)
+    /// comparten el almacén de secretos del sistema, y sin esto la última en
+    /// iniciar sesión le pisaría el token a la otra. Sin la variable, la
+    /// entrada es la de siempre.
     pub fn desde_entorno() -> Self {
+        let almacen = match nombre_de_dispositivo_del_entorno() {
+            Ok(Some(dispositivo)) => AlmacenSesionKeyring::para_dispositivo(&dispositivo),
+            _ => AlmacenSesionKeyring::nuevo(),
+        };
         Self {
             cliente: ClienteSocialHttp::desde_entorno(),
-            almacen: AlmacenSesionKeyring::nuevo(),
+            almacen,
             reloj: RelojSistema,
         }
     }

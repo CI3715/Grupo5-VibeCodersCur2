@@ -55,6 +55,10 @@ struct UsuarioJson {
     fecha_alta: String,
 }
 
+fn cuenta_de_dispositivo(dispositivo: &str) -> String {
+    format!("{CUENTA}.{dispositivo}")
+}
+
 pub struct AlmacenSesionKeyring {
     servicio: String,
     cuenta: String,
@@ -63,6 +67,12 @@ pub struct AlmacenSesionKeyring {
 impl AlmacenSesionKeyring {
     pub fn nuevo() -> Self {
         Self::con_nombre(SERVICIO, CUENTA)
+    }
+
+    /// Una entrada por dispositivo, para varias instancias en la misma
+    /// máquina (ver `ServiciosSesion::desde_entorno`).
+    pub fn para_dispositivo(dispositivo: &str) -> Self {
+        Self::con_nombre(SERVICIO, &cuenta_de_dispositivo(dispositivo))
     }
 
     /// Permite usar otra entrada (por ejemplo, en pruebas manuales).
@@ -137,6 +147,20 @@ impl AlmacenSesion for AlmacenSesionKeyring {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cada_dispositivo_tiene_su_propia_sesion() {
+        let laptop = AlmacenSesionKeyring::para_dispositivo("laptop");
+        let telefono = AlmacenSesionKeyring::para_dispositivo("telefono");
+        let normal = AlmacenSesionKeyring::nuevo();
+        assert_ne!(laptop.cuenta, telefono.cuenta);
+        assert_ne!(laptop.cuenta, normal.cuenta);
+        assert_eq!(laptop.servicio, normal.servicio);
+        assert_eq!(
+            normal.cuenta, CUENTA,
+            "sin dispositivo, la entrada de siempre"
+        );
+    }
 
     #[test]
     fn el_error_no_copia_los_bytes_guardados() {
