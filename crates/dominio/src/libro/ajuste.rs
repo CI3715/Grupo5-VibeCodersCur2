@@ -200,7 +200,10 @@ mod tests {
     #[test]
     fn el_monto_vigente_suma_las_correcciones_del_original() {
         let gasto = movimiento(TipoMovimiento::Gasto, "100");
-        assert_eq!(texto(&Ajuste::monto_vigente(&gasto, &[]).unwrap()), "100.00");
+        assert_eq!(
+            texto(&Ajuste::monto_vigente(&gasto, &[]).unwrap()),
+            "100.00"
+        );
         let primera = corregir(&gasto, &[], "80");
         let segunda = corregir(&gasto, std::slice::from_ref(&primera), "130");
         assert_eq!(

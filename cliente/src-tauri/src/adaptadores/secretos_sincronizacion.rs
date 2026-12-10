@@ -9,11 +9,7 @@
 use infraestructura::transporte_git::CredencialesGit;
 use serde::{Deserialize, Serialize};
 
-use super::almacen_sesion_keyring::{
-    EntradaKeyring,
-    ErrorAlmacenKeyring,
-    ErrorKeyring,
-};
+use super::almacen_sesion_keyring::{EntradaKeyring, ErrorAlmacenKeyring, ErrorKeyring};
 
 const PREFIJO_SERVICIO: &str = "com.vibecoders.cuentasclaras.sincronizacion-libro";
 const CUENTA_FRASE: &str = "frase";
