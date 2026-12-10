@@ -3,15 +3,21 @@
 Partidas de alcance o diseño que quedaron fuera a propósito, con la razón,
 para no perderlas de vista ni redescubrirlas por sorpresa más adelante.
 
-## Android (.apk) fuera de alcance — decisión del profesor (Entrega 10)
+## Android: sin sincronización por Git y solo ARM64 (Entrega 10)
 
-La Entrega 10 solo entrega instaladores de Windows (`.msi`) y Linux
-(`.deb`). El profesor decidió explícitamente que el `.apk` de Android
-**no** se entrega esta vez: no se agregó soporte para Android en el
-pipeline de release, en `tauri.conf.json` ni en ningún otro lado. Si en
-algún momento se retoma, hay que revisar desde cero los requisitos de
-firma, permisos y empaquetado de Android — nada de esto se evaluó ni se
-preparó para esta entrega.
+**Qué y dónde:** desde la Entrega 10 se publica un `.apk` para Android (job `android` de `.github/workflows/release.yml`). Tiene dos límites:
+- La sincronización del libro por Git está desactivada en Android, en la interfaz y en el núcleo. En Windows y Linux funciona igual.
+- Solo se compila para ARM64 (`aarch64-linux-android`): no hay `.apk` para teléfonos de 32 bits (`armeabi-v7a`) ni para emuladores x86.
+
+**Por qué se aceptó:** el `.apk` se agregó al final de la Entrega 10, y se priorizó que las funciones personales y sociales funcionaran en el teléfono. La sincronización por Git en Android depende de `git2` con OpenSSL compilado para Android y de las credenciales en el Keystore, y no se probó en teléfonos. ARM64 cubre casi todos los teléfonos actuales, y cada arquitectura más alarga la compilación del release.
+
+**Impacto si no se paga:** quien usa la app en el teléfono no puede sincronizar el libro entre el teléfono y sus otros dispositivos. Los teléfonos de 32 bits no pueden instalarla.
+
+**Cómo resolverla:**
+1. Probar en un teléfono `git2` con el OpenSSL de Android: clonar, traer y publicar por HTTPS con token (3 h).
+2. Quitar la desactivación en la interfaz y en el núcleo (1 h).
+3. Prueba de sincronización entre un teléfono y una computadora con el mismo destino (2 h).
+4. Si hace falta, agregar `armv7-linux-androideabi` al job `android` de `release.yml` y a `about.toml` (2 h).
 
 ## Informes anuales de la Entrega 10
 
@@ -24,13 +30,14 @@ mide los informes reales con un libro de 50.000 movimientos:
 - **Patrimonio con evolución mensual:** implementado en
   `ConsultarPatrimonio::ejecutar_rango`; clasifica los eventos una sola vez
   y mantiene saldos incrementales entre cierres mensuales.
-- **Evolución mensual de ingresos/gastos/neto de un año:** no existe ni
-  como función de `aplicacion`. Solo se midió la lectura cruda de
-  eventos (sin convertir moneda ni aplicar reglas de negocio): ~94ms
-  sobre 50.000 movimientos, así que la lectura no es el cuello de
-  botella — lo que falta es la función en sí.
+- **Evolución mensual de ingresos/gastos/neto de un año:** implementado en
+  `ConsultarEvolucionMensual::ejecutar`
+  (`crates/aplicacion/src/casos_uso/consultar_evolucion_mensual.rs`), con
+  el comando `informe_evolucion_mensual` y la pantalla
+  `/informes/evolucion-mensual`. El banco lo mide junto con los otros dos
+  y exige menos de 1s.
 
-Además, ninguno de los informes de `aplicacion` (ni los dos de arriba, ni
+Además, ninguno de los informes de `aplicacion` (ni los tres de arriba, ni
 `ConsultarAvancePresupuestario`, ni `DetalleCuenta`) usa todavía los
 índices parciales de categorías/presupuestos agregados en la Entrega 9
 (`idx_eventos_gastos_categoria_mes` y similares): todos leen con
