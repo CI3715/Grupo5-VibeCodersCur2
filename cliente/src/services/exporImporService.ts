@@ -66,8 +66,8 @@ export interface EstadoSincronizacionLibroResponse {
 - Traduce los errores del contrato a mensajes claros para el usuario,
 - evitando mostrar trazas técnicas o detalles internos del sistema.
  */
-export function formatearErrorLibro(err: any): string {
-  let payload = err;
+export function formatearErrorLibro(err: unknown): string {
+  let payload: unknown = err;
 
   if (typeof err === 'string') {
     const trimmed = err.trim();
@@ -80,7 +80,11 @@ export function formatearErrorLibro(err: any): string {
     }
   }
 
-  const tipo: TipoErrorLibro | undefined = payload?.tipo;
+  const objeto =
+    payload && typeof payload === 'object'
+      ? (payload as { tipo?: TipoErrorLibro; mensaje?: unknown })
+      : undefined;
+  const tipo = objeto?.tipo;
 
   switch (tipo) {
     case 'frase_incorrecta':
@@ -97,8 +101,8 @@ export function formatearErrorLibro(err: any): string {
       if (typeof payload === 'string' && !payload.includes('\n') && !payload.includes('at ')) {
         return payload;
       }
-      if (payload?.mensaje && typeof payload.mensaje === 'string') {
-        return payload.mensaje;
+      if (typeof objeto?.mensaje === 'string' && objeto.mensaje) {
+        return objeto.mensaje;
       }
       return 'Ocurrió un error al procesar la solicitud.';
     }

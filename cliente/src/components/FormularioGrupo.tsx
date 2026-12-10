@@ -58,8 +58,12 @@ export default function FormularioGrupo({ onCerrar, onCreado }: FormularioGrupoP
         actividad_fecha: actividadFecha.trim()
       });
       onCreado(nuevo);
-    } catch (err: any) {
-      setError(err?.mensaje || 'Error al crear el grupo.');
+    } catch (err: unknown) {
+      const mensaje =
+        err && typeof err === 'object' && 'mensaje' in err
+          ? String((err as { mensaje: unknown }).mensaje)
+          : '';
+      setError(mensaje || 'Error al crear el grupo.');
     } finally {
       setGuardando(false);
     }

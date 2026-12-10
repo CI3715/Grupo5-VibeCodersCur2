@@ -111,12 +111,12 @@ export default function DetalleCuentaModal({
   const ajustesDe = (original: MovimientoDetalle) =>
     movimientos.filter((m) => m.es_ajuste && m.movimiento_original_id === original.id);
 
-  const corregir = (mov: any) => {
+  const corregir = (mov: MovimientoDetalle) => {
      if (
         mov.tipo === 'ajuste' ||
         mov.es_gasto_grupo ||
         mov.origen === 'gasto_grupo' ||
-        mov.tipo === 'gasto_grupo'
+        String(mov.tipo) === 'gasto_grupo'
      ) {
         return;
   }
@@ -214,12 +214,12 @@ export default function DetalleCuentaModal({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {movimientos.map((mov: any) => {
+                  {movimientos.map((mov) => {
                     const esGasto = mov.monto.trim().startsWith('-');
                     const esGastoGrupo = Boolean(
     			mov.es_gasto_grupo ||
     			mov.origen === 'gasto_grupo' ||
-    			mov.tipo === 'gasto_grupo' ||
+    			String(mov.tipo) === 'gasto_grupo' ||
     			mov.nota?.startsWith('Grupo ·') ||
     			mov.categoria?.startsWith('Grupo ·')
   		    );

@@ -47,17 +47,25 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
       .catch(() => setErrores({ general: 'No se pudieron cargar las categorías.' }));
   }, []);
 
+  const limpiarErrorCategoria = () =>
+    setErrores((actuales) => {
+      const resto = { ...actuales };
+      delete resto.categoria;
+      return resto;
+    });
+
   // Consulta sugerir_categoria mientras se escribe la nota (solo para gastos y si no eligió manualmente)
   useEffect(() => {
     if (tipo !== 'gasto' || seleccionManual) return;
 
     const texto = nota.trim();
-    if (texto.length < 3) {
-      setSugerencia(null);
-      return;
-    }
+    const corto = texto.length < 3;
 
     const timer = setTimeout(async () => {
+      if (corto) {
+        setSugerencia(null);
+        return;
+      }
       try {
         const res = await sugerirCategoria(texto);
         if (res && categorias.some((c) => c.id === res.categoria_id && c.tipo === 'gasto')) {
@@ -70,7 +78,7 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
       } catch {
         // Silencioso: si falla la sugerencia el usuario elige manualmente
       }
-    }, 300);
+    }, corto ? 0 : 300);
 
     return () => clearTimeout(timer);
   }, [nota, tipo, seleccionManual, categorias]);
@@ -106,13 +114,6 @@ export default function FormularioMovimiento({ cuenta, moneda, onCerrar, onRegis
     setSeleccionManual(false);
     limpiarErrorCategoria();
   };
-
-  const limpiarErrorCategoria = () =>
-    setErrores((actuales) => {
-      const resto = { ...actuales };
-      delete resto.categoria;
-      return resto;
-    });
 
   const handleCambioCategoriaManual = (nuevoId: string) => {
     setCategoriaId(nuevoId);
