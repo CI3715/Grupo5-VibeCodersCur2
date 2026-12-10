@@ -325,11 +325,11 @@ export default function CategoriasPage() {
 
                     {/* Acciones de categoría padre */}
                     {!padre.archivada && editandoId !== padre.id && (
-                      <div className="flex items-center gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
                         <button
                           type="button"
                           onClick={() => setModalCrear({ abierto: true, padre })}
-                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition cursor-pointer whitespace-nowrap"
                         >
                           + Subcategoría
                         </button>
