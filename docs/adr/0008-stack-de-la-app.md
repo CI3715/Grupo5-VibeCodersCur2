@@ -1,6 +1,6 @@
 # ADR 0008: Stack de la app (Tauri 2, Next.js en export estático y núcleo en Rust)
 
-- **Estado:** aceptada
+- **Estado:** aceptada. Lo que dice de Android lo reemplaza el ADR 0013.
 - **Fecha:** 2026-12-06 (documenta una decisión que ya estaba en uso)
 
 ## Contexto

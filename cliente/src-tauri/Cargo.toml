@@ -1,6 +1,6 @@
 [package]
 name = "cliente_cuentas_claras"
-version = "0.1.0"
+version = "1.0.0"
 description = "Cliente de escritorio de Cuentas Claras"
 authors = ["Grupo5-VibeCoders"]
 license.workspace = true

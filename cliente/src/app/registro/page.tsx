@@ -59,6 +59,7 @@ export default function RegistroPage() {
         {/* Botón para volver al inicio / Mis Cuentas */}
         <Link 
           href="/" 
+          prefetch={false}
           className="inline-flex items-center text-xs font-semibold text-slate-500 hover:text-slate-800 mb-4 transition cursor-pointer"
         >
           Volver a Mis Cuentas
@@ -190,7 +191,7 @@ export default function RegistroPage() {
 
         <p className="text-center text-sm text-slate-500 mt-6">
           ¿Ya tienes una cuenta?{' '}
-          <Link href="/login" className="text-blue-600 font-semibold hover:text-blue-800 transition">
+          <Link href="/login" prefetch={false} className="text-blue-600 font-semibold hover:text-blue-800 transition">
             Inicia sesión
           </Link>
         </p>

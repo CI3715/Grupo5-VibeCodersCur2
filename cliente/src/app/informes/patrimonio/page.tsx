@@ -190,18 +190,24 @@ export default function PantallaPatrimonio() {
   const datosBarras = useMemo(() => {
     if (!informe) return [];
 
+    // Sin tasa no hay valor en la moneda base: la barra no se dibuja (nunca
+    // en 0, que sería un valor incorrecto) y abajo se dice qué falta.
     if (modoComposicion === 'moneda') {
       return (informe.composicion_moneda ?? []).map((item) => ({
         etiqueta: item.moneda,
-        valorBase: item.valor_base ?? '0',
+        valorBase: item.valor_base ?? null,
       }));
     }
 
     return informe.composicion.map((item) => ({
       etiqueta: item.cuenta,
-      valorBase: item.valor_base ?? '0',
+      valorBase: item.valor_base ?? null,
     }));
   }, [informe, modoComposicion]);
+
+  const barrasSinTasa = datosBarras
+    .filter((barra) => barra.valorBase === null)
+    .map((barra) => barra.etiqueta);
 
   const datosLinea = useMemo(() => {
     if (!informe) return [];
@@ -530,6 +536,11 @@ export default function PantallaPatrimonio() {
                   </BarChart>
                 </ResponsiveContainer>
               </div>
+              {barrasSinTasa.length > 0 && (
+                <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  Sin tasa a {baseActiva}, no se dibuja: {barrasSinTasa.join(', ')}.
+                </p>
+              )}
 
               <div className="overflow-x-auto border-t border-slate-100 pt-3">
                 {modoComposicion === 'cuenta' ? (

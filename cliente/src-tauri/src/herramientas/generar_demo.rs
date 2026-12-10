@@ -26,7 +26,11 @@ use infraestructura::sqlite_eventos::AlmacenEventosSqlite;
 /// Mes de la ventana (contando desde el más antiguo, 1-based) en el que
 /// deliberadamente no se registra la tasa EUR→VES, para que los informes
 /// deban marcarlo como "tasa faltante". Debe ser <= `MESES_ATRAS`.
-const MES_SIN_TASA_EUR_NUMERO: u32 = 7;
+///
+/// Es el primero porque una tasa sigue vigente hasta que llega otra: si
+/// faltara en un mes del medio, ese mes usaría la del mes anterior y no
+/// habría nada que marcar.
+const MES_SIN_TASA_EUR_NUMERO: u32 = 1;
 
 /// Cantidad de identificadores a preparar: generoso a propósito, sobra
 /// antes que faltar (`GeneradorIdsFalso` entra en panic si se queda sin
@@ -129,35 +133,48 @@ pub fn construir_libro_demo(semilla: u64, meses_atras: u32) -> (AlmacenEventosSq
 
     let hoy = Utc::now().date_naive();
     let reloj = RelojFalso::nuevo(format!("{}T12:00:00Z", hoy.format("%Y-%m-%d")));
+    let inicio = hoy
+        .checked_sub_months(Months::new(meses_atras))
+        .expect("fecha de inicio calculable");
+    // La moneda base, las cuentas y las categorías se registran el día antes
+    // del primer mes, como haría alguien que empieza a usar la app ese día.
+    // Si se registraran "hoy", el patrimonio de los meses pasados no las
+    // contaría: una cuenta solo existe desde que se creó.
+    let dia_antes_del_inicio = inicio.pred_opt().expect("día anterior al inicio");
+    let reloj_inicio = RelojFalso::nuevo(format!(
+        "{}T12:00:00Z",
+        dia_antes_del_inicio.format("%Y-%m-%d")
+    ));
     let dispositivo = IdentificadorDispositivoFalso::nuevo("dispositivo-demo");
     let ids: Vec<String> = (1..=CANTIDAD_IDS).map(|i| format!("demo-{i:06}")).collect();
     let generador_ids = GeneradorIdsFalso::nuevo(ids);
     let mut rng = GeneradorAleatorio::nuevo(semilla);
 
-    CambiarMonedaBase::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+    CambiarMonedaBase::nuevo(&mut almacen, &reloj_inicio, &generador_ids, &dispositivo)
         .ejecutar("VES")
         .expect("cambiar la moneda base a VES");
 
     let cuenta_efectivo_ves =
-        CrearCuenta::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+        CrearCuenta::nuevo(&mut almacen, &reloj_inicio, &generador_ids, &dispositivo)
             .ejecutar(SolicitudCrearCuenta {
                 nombre: "Efectivo VES".to_string(),
                 tipo: "efectivo".to_string(),
                 moneda: "VES".to_string(),
-                saldo_inicial: "5000.00".to_string(),
+                saldo_inicial: "30000.00".to_string(),
             })
             .expect("crear cuenta Efectivo VES");
 
-    let cuenta_banco_ves = CrearCuenta::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
-        .ejecutar(SolicitudCrearCuenta {
-            nombre: "Banco VES".to_string(),
-            tipo: "banco".to_string(),
-            moneda: "VES".to_string(),
-            saldo_inicial: "20000.00".to_string(),
-        })
-        .expect("crear cuenta Banco VES");
+    let cuenta_banco_ves =
+        CrearCuenta::nuevo(&mut almacen, &reloj_inicio, &generador_ids, &dispositivo)
+            .ejecutar(SolicitudCrearCuenta {
+                nombre: "Banco VES".to_string(),
+                tipo: "banco".to_string(),
+                moneda: "VES".to_string(),
+                saldo_inicial: "20000.00".to_string(),
+            })
+            .expect("crear cuenta Banco VES");
 
-    let cuenta_usd = CrearCuenta::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+    let cuenta_usd = CrearCuenta::nuevo(&mut almacen, &reloj_inicio, &generador_ids, &dispositivo)
         .ejecutar(SolicitudCrearCuenta {
             nombre: "Ahorros USD".to_string(),
             tipo: "banco".to_string(),
@@ -166,37 +183,38 @@ pub fn construir_libro_demo(semilla: u64, meses_atras: u32) -> (AlmacenEventosSq
         })
         .expect("crear cuenta Ahorros USD");
 
-    let cuenta_usdt = CrearCuenta::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+    let cuenta_usdt = CrearCuenta::nuevo(&mut almacen, &reloj_inicio, &generador_ids, &dispositivo)
         .ejecutar(SolicitudCrearCuenta {
             nombre: "Billetera USDT".to_string(),
             tipo: "billetera".to_string(),
             moneda: "USDT".to_string(),
-            saldo_inicial: "300.00".to_string(),
+            saldo_inicial: "800.00".to_string(),
         })
         .expect("crear cuenta Billetera USDT");
 
-    let cuenta_eur = CrearCuenta::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+    let cuenta_eur = CrearCuenta::nuevo(&mut almacen, &reloj_inicio, &generador_ids, &dispositivo)
         .ejecutar(SolicitudCrearCuenta {
             nombre: "Ahorros EUR".to_string(),
             tipo: "banco".to_string(),
             moneda: "EUR".to_string(),
-            saldo_inicial: "200.00".to_string(),
+            saldo_inicial: "1000.00".to_string(),
         })
         .expect("crear cuenta Ahorros EUR");
 
     // Subcategorías de Alimentación (la categoría padre ya existe "de
     // fábrica" como "cat-alimentacion", igual que Transporte, Salud,
     // Servicios y Entretenimiento: no hace falta crearlas).
-    let cat_mercado = CrearCategoria::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
-        .ejecutar(SolicitudCrearCategoria {
-            nombre: "Mercado".to_string(),
-            tipo: "gasto".to_string(),
-            padre_id: Some("cat-alimentacion".to_string()),
-        })
-        .expect("crear subcategoría Mercado");
+    let cat_mercado =
+        CrearCategoria::nuevo(&mut almacen, &reloj_inicio, &generador_ids, &dispositivo)
+            .ejecutar(SolicitudCrearCategoria {
+                nombre: "Mercado".to_string(),
+                tipo: "gasto".to_string(),
+                padre_id: Some("cat-alimentacion".to_string()),
+            })
+            .expect("crear subcategoría Mercado");
 
     let cat_restaurantes =
-        CrearCategoria::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
+        CrearCategoria::nuevo(&mut almacen, &reloj_inicio, &generador_ids, &dispositivo)
             .ejecutar(SolicitudCrearCategoria {
                 nombre: "Restaurantes".to_string(),
                 tipo: "gasto".to_string(),
@@ -204,13 +222,14 @@ pub fn construir_libro_demo(semilla: u64, meses_atras: u32) -> (AlmacenEventosSq
             })
             .expect("crear subcategoría Restaurantes");
 
-    let cat_delivery = CrearCategoria::nuevo(&mut almacen, &reloj, &generador_ids, &dispositivo)
-        .ejecutar(SolicitudCrearCategoria {
-            nombre: "Delivery".to_string(),
-            tipo: "gasto".to_string(),
-            padre_id: Some("cat-alimentacion".to_string()),
-        })
-        .expect("crear subcategoría Delivery");
+    let cat_delivery =
+        CrearCategoria::nuevo(&mut almacen, &reloj_inicio, &generador_ids, &dispositivo)
+            .ejecutar(SolicitudCrearCategoria {
+                nombre: "Delivery".to_string(),
+                tipo: "gasto".to_string(),
+                padre_id: Some("cat-alimentacion".to_string()),
+            })
+            .expect("crear subcategoría Delivery");
 
     // Presupuesto de Alimentación: desde el mes actual (no se puede definir
     // retroactivo para un mes ya pasado), con límite y umbral.
@@ -223,10 +242,6 @@ pub fn construir_libro_demo(semilla: u64, meses_atras: u32) -> (AlmacenEventosSq
             desde_mes: Some(mes_actual),
         })
         .expect("definir presupuesto de Alimentación");
-
-    let inicio = hoy
-        .checked_sub_months(Months::new(meses_atras))
-        .expect("fecha de inicio calculable");
 
     let mut meses_cubiertos = Vec::new();
     let mut mes_sin_tasa_eur = String::new();
@@ -438,6 +453,52 @@ mod tests {
         // No se usan para una exportación sin cifrar (ver exportar()), pero
         // la firma los exige: unos baratos alcanzan para la prueba.
         ParametrosKdf::nuevos(8, 1, 1).expect("parámetros de KDF válidos")
+    }
+
+    #[test]
+    fn el_patrimonio_de_los_meses_pasados_incluye_las_cuentas() {
+        use aplicacion::casos_uso::ConsultarPatrimonio;
+
+        let (almacen, resumen) = construir_libro_demo(SEMILLA_PRUEBA, MESES_PRUEBA);
+        let primero = format!("{}-01", resumen.meses_cubiertos[0]);
+        let ultimo_mes = resumen.meses_cubiertos.last().expect("hay meses");
+        let ultimo = NaiveDate::parse_from_str(&format!("{ultimo_mes}-01"), "%Y-%m-%d")
+            .expect("mes válido")
+            .checked_add_months(Months::new(1))
+            .and_then(|d| d.pred_opt())
+            .expect("fin de mes")
+            .format("%Y-%m-%d")
+            .to_string();
+        let hoy = Utc::now().date_naive();
+        let reloj = RelojFalso::nuevo(format!("{}T12:00:00Z", hoy.format("%Y-%m-%d")));
+
+        let informe = ConsultarPatrimonio::nuevo(&almacen, &reloj)
+            .ejecutar_rango(&primero, &ultimo, None)
+            .expect("informe de patrimonio");
+
+        assert_eq!(informe.composicion.len(), 5, "las cinco cuentas al cierre");
+        assert_eq!(informe.evolucion.len(), resumen.meses_cubiertos.len());
+        for mes in &informe.evolucion {
+            if mes.mes == resumen.mes_sin_tasa_eur {
+                assert!(
+                    mes.total.is_none(),
+                    "{}: sin tasa EUR no hay total",
+                    mes.mes
+                );
+                assert!(
+                    mes.faltante.is_some(),
+                    "{}: debe decir qué tasa falta",
+                    mes.mes
+                );
+            } else {
+                let total = mes.total.as_deref().expect("mes con total");
+                assert_ne!(
+                    total, "0.00",
+                    "{}: el patrimonio no puede ser cero",
+                    mes.mes
+                );
+            }
+        }
     }
 
     #[test]
