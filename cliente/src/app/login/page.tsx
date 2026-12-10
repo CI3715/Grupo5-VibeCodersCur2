@@ -62,6 +62,7 @@ export default function LoginPage() {
         {/* Botón para volver al inicio / Mis Cuentas */}
         <Link 
           href="/" 
+          prefetch={false}
           className="inline-flex items-center text-xs font-semibold text-slate-500 hover:text-slate-800 mb-4 transition cursor-pointer"
         >
           Volver a Mis Cuentas
