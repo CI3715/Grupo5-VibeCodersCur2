@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Cuentas Claras",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "identifier": "com.vibecoders.cuentasclaras",
   "build": {
     "frontendDist": "../out",
@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Cuentas Claras",
         "width": 1000,
         "height": 700,
