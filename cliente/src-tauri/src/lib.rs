@@ -145,6 +145,14 @@ pub fn run() {
             // Entrega 9: el índice de la sugerencia se arma en segundo plano.
             commands::categorias::preparar_sugerencias(app.handle().clone());
 
+            // La ventana se crea al final, con todo el estado ya registrado.
+            // Si Tauri la creara sola (antes de este setup), en Android la
+            // página llamaba a listar_cuentas mientras se creaba la base en el
+            // primer arranque y mostraba "No se pudo cargar la información".
+            for ventana in &app.config().app.windows {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), ventana)?.build()?;
+            }
+
             Ok(())
         })
         .run(tauri::generate_context!())

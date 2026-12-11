@@ -6395,7 +6395,7 @@ SOFTWARE.
 
 MIT License (MIT)
 Usado por:
-  cliente_cuentas_claras 1.0.0
+  cliente_cuentas_claras 1.0.1
   brotli-decompressor 6.0.1 (https://github.com/dropbox/rust-brotli-decompressor)
   cesu8 1.1.0 (https://github.com/emk/cesu8-rs)
   chrono 0.4.45 (https://github.com/chronotope/chrono)
