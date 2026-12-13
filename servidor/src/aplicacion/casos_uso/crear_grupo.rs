@@ -4,6 +4,7 @@ use crate::aplicacion::puertos::{
     ErrorRepositorioGrupos, ErrorRepositorioMiembros, GeneradorIds, Grupo, Reloj,
     RepositorioGrupos, RepositorioMiembros, RolMiembro,
 };
+use crate::dominio::{ErrorGrupo as ErrorGrupoDominio, Grupo as GrupoDominio};
 
 /// Datos necesarios para crear un grupo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,13 +28,13 @@ pub struct GrupoCreado {
 }
 
 /// Errores del caso de uso CrearGrupo.
+///
+/// La validación de nombre y moneda vive en `dominio::Grupo::nuevo()`;
+/// este caso de uso no la repite, solo la envuelve.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ErrorCrearGrupo {
-    #[error("El nombre del grupo es obligatorio.")]
-    NombreVacio,
-
-    #[error("La moneda del grupo debe ser un código de 3 letras.")]
-    MonedaInvalida,
+    #[error(transparent)]
+    Dominio(#[from] ErrorGrupoDominio),
 
     #[error(transparent)]
     RepositorioGrupos(#[from] ErrorRepositorioGrupos),
@@ -46,8 +47,7 @@ impl ErrorCrearGrupo {
     /// Campo relacionado con errores de validación.
     pub fn campo(&self) -> Option<&'static str> {
         match self {
-            Self::NombreVacio => Some("nombre"),
-            Self::MonedaInvalida => Some("moneda"),
+            Self::Dominio(error) => error.campo(),
 
             Self::RepositorioGrupos(_) | Self::RepositorioMiembros(_) => None,
         }
@@ -90,31 +90,24 @@ where
         creador_id: &str,
         solicitud: SolicitudCrearGrupo,
     ) -> Result<GrupoCreado, ErrorCrearGrupo> {
-        // El nombre es obligatorio.
-        let nombre = solicitud.nombre.trim();
-
-        if nombre.is_empty() {
-            return Err(ErrorCrearGrupo::NombreVacio);
-        }
-
-        // La moneda se normaliza a mayúsculas.
-        let moneda = solicitud.moneda.trim().to_uppercase();
-
-        if moneda.len() != 3 || !moneda.chars().all(|c| c.is_ascii_alphabetic()) {
-            return Err(ErrorCrearGrupo::MonedaInvalida);
-        }
-
-        let descripcion = limpiar_opcional(solicitud.descripcion);
-
-        let fecha_actividad = limpiar_opcional(solicitud.fecha_actividad);
+        // Nombre y moneda se validan y normalizan en dominio::Grupo::nuevo();
+        // aquí solo lo envolvemos para persistencia.
+        let grupo = GrupoDominio::nuevo(
+            self.ids.generar(),
+            solicitud.nombre,
+            solicitud.descripcion,
+            solicitud.moneda,
+            solicitud.fecha_actividad,
+            creador_id.to_string(),
+        )?;
 
         let grupo = Grupo {
-            id: self.ids.generar(),
-            nombre: nombre.to_string(),
-            descripcion,
-            moneda,
-            fecha_actividad,
-            creador_id: creador_id.to_string(),
+            id: grupo.id().to_string(),
+            nombre: grupo.nombre().to_string(),
+            descripcion: grupo.descripcion().map(str::to_string),
+            moneda: grupo.moneda().to_string(),
+            fecha_actividad: grupo.fecha_actividad().map(str::to_string),
+            creador_id: grupo.administrador_id().to_string(),
             fecha_alta: self.reloj.ahora(),
         };
 
@@ -146,15 +139,6 @@ where
             fecha_alta: grupo.fecha_alta,
         })
     }
-}
-
-/// Convierte cadenas opcionales vacías en None.
-fn limpiar_opcional(valor: Option<String>) -> Option<String> {
-    valor.and_then(|texto| {
-        let limpio = texto.trim();
-
-        (!limpio.is_empty()).then(|| limpio.to_string())
-    })
 }
 
 #[cfg(test)]
@@ -354,7 +338,10 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert_eq!(error, ErrorCrearGrupo::NombreVacio);
+        assert_eq!(
+            error,
+            ErrorCrearGrupo::Dominio(ErrorGrupoDominio::NombreVacio)
+        );
 
         assert_eq!(error.campo(), Some("nombre"));
     }
@@ -418,6 +405,9 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert_eq!(error, ErrorCrearGrupo::MonedaInvalida);
+        assert_eq!(
+            error,
+            ErrorCrearGrupo::Dominio(ErrorGrupoDominio::MonedaInvalida)
+        );
     }
 }

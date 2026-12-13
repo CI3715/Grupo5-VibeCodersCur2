@@ -577,7 +577,7 @@ impl From<InvitacionGrupoListado> for RespuestaInvitacionGrupo {
 
 fn mapear_error_crear_grupo(error: ErrorCrearGrupo) -> ErrorHttp {
     match error {
-        ErrorCrearGrupo::NombreVacio | ErrorCrearGrupo::MonedaInvalida => ErrorHttp::nuevo(
+        ErrorCrearGrupo::Dominio(_) => ErrorHttp::nuevo(
             StatusCode::BAD_REQUEST,
             "datos_invalidos",
             error.to_string(),
