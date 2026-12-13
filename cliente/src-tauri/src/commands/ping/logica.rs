@@ -1,9 +1,12 @@
+//! Lógica de `ping_servidor`, separada del `#[tauri::command]` en `mod.rs`
+//! para poder probarla sin el runtime de Tauri.
+
 use std::error::Error;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::servidor_url::{TIEMPO_CONEXION, TIEMPO_LIMITE, url_servidor};
+use crate::servidor_url::{TIEMPO_CONEXION, TIEMPO_LIMITE};
 
 /// Cuerpo que devuelve GET /ping
 #[derive(Debug, Serialize, Deserialize)]
@@ -23,12 +26,7 @@ pub struct PingResponse {
     latencia_ms: u64,
 }
 
-#[tauri::command]
-pub async fn ping_servidor() -> Result<PingResponse, String> {
-    hacer_ping(&url_servidor()).await
-}
-
-async fn hacer_ping(url_base: &str) -> Result<PingResponse, String> {
+pub(crate) async fn hacer_ping(url_base: &str) -> Result<PingResponse, String> {
     let url = format!("{}/ping", url_base.trim_end_matches('/'));
 
     let cliente = reqwest::Client::builder()

@@ -8,16 +8,18 @@ use std::path::Path;
 const PROHIBIDAS: [&str; 4] = ["cuenta", "movimiento", "saldo", "tasa"];
 
 /// Archivos que arman lo que viaja al servidor.
-const ARCHIVOS: [&str; 5] = [
-    "src/commands/social.rs",
-    "src/commands/sesion.rs",
+const ARCHIVOS: [&str; 7] = [
+    "src/commands/social/mod.rs",
+    "src/commands/social/logica.rs",
+    "src/commands/sesion/mod.rs",
+    "src/commands/sesion/logica.rs",
     "src/adaptadores/cliente_social_http.rs",
     "src/sincronizacion/servidor.rs",
     "../../crates/aplicacion/src/puertos/cliente_social.rs",
 ];
 
 /// Funciones de archivos mixtos que tambien arman peticiones.
-const FUNCIONES: [(&str, &str); 1] = [("src/commands/sincronizacion.rs", "cuerpo_gasto")];
+const FUNCIONES: [(&str, &str); 1] = [("src/commands/sincronizacion/logica.rs", "cuerpo_gasto")];
 
 #[test]
 fn nada_del_libro_personal_viaja_al_servidor() {

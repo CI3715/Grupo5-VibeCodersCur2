@@ -1,35 +1,19 @@
-//! Comandos Tauri de la sincronización y la cola (Entrega 7):
-//!
-//! - `sincronizar()` → `{ aplicados, pendientes, ignorados,
-//!   ultima_sincronizacion, enviados, rechazados }`. Si falla, la promesa se
-//!   rechaza con `{ sesion_vencida: true }` ("Tu sesión venció"),
-//!   `{ sin_conexion: true }`, `{ sin_sesion: true }` o `{ mensaje }`.
-//! - `estado_sincronizacion()` → `{ ultima_sincronizacion, pendientes, en_cola }`.
-//! - `listar_pendientes()` → partes de gasto que esperan cuenta.
-//! - `elegir_cuenta_grupo(...)` → registra la cuenta local y aplica pendientes.
-//! - `obtener_cuenta_grupo(...)` → devuelve la cuenta local elegida, si existe.
-//! - `listar_cola()` → gastos "pendiente de envío" y rechazados con su motivo.
-//! - `reiniciar_cursor()` → solo para la demo.
-//! - `registrar_gasto_grupo(...)`: los mismos argumentos que en la Entrega 6,
-//!   ahora con cola e `Idempotency-Key` (ver [`manejar_registrar_gasto`]).
-//!
-use aplicacion::{
-    casos_uso::{
-        ElegirCuentaDeGrupo, ErrorElegirCuentaGrupo, ErrorObtenerCuentaGrupo, ObtenerCuentaDeGrupo,
-    },
-    puertos::{GeneradorIds, Reloj},
+//! Lógica de los comandos de sincronización y la cola (Entrega 7), separada
+//! de los `#[tauri::command]` en `mod.rs` para poder probarla sin el runtime
+//! de Tauri.
+
+use aplicacion::casos_uso::{
+    ElegirCuentaDeGrupo, ErrorElegirCuentaGrupo, ErrorObtenerCuentaGrupo, ObtenerCuentaDeGrupo,
 };
+use aplicacion::puertos::Reloj;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::ipc::Invoke;
-use tauri::{AppHandle, Runtime, State, Wry};
 
-use super::sesion::ErrorSesionDto;
-use super::social::{ReglaDto, previsualizar_division};
-use crate::composicion::{Servicios, ServiciosSesion};
+use crate::commands::sesion::ErrorSesionDto;
+use crate::commands::social::{ReglaDto, previsualizar_division_en};
+use crate::composicion::Servicios;
 use crate::sincronizacion::base_sqlite::GastoEnCola;
-use crate::sincronizacion::orquestador::{Fallo, RegistroGasto, ResultadoSincronizacion};
-use crate::sincronizacion::{ServiciosSincronizacion, sincronizador, sincronizar_en_segundo_plano};
+use crate::sincronizacion::orquestador::{Fallo, ResultadoSincronizacion};
 
 const ERROR_LOCAL: &str = "No se pudo leer el estado de sincronización de este dispositivo.";
 const ERROR_SINCRONIZAR: &str = "No se pudo sincronizar. Intenta de nuevo más tarde.";
@@ -67,52 +51,6 @@ impl From<ResultadoSincronizacion> for ResultadoSincronizacionDto {
     }
 }
 
-/// Guarda la cuenta elegida localmente y aplica los gastos pendientes de ese grupo.
-#[tauri::command(rename_all = "snake_case")]
-pub fn elegir_cuenta_grupo(
-    servicios: State<'_, Servicios>,
-    grupo_id: String,
-    moneda_grupo: String,
-    cuenta_id: String,
-) -> Result<CuentaGrupoElegidaDto, ErrorSincronizacionDto> {
-    let mut almacen = servicios
-        .almacen
-        .lock()
-        .map_err(|_| local("libro bloqueado"))?;
-    let ahora = servicios.reloj.ahora();
-    let resultado = ElegirCuentaDeGrupo::ejecutar(
-        &mut *almacen,
-        &grupo_id,
-        &moneda_grupo,
-        &cuenta_id,
-        &ahora,
-        &servicios.generador_ids,
-        &servicios.dispositivo,
-    )
-    .map_err(error_elegir_cuenta)?;
-    Ok(CuentaGrupoElegidaDto {
-        cuenta_id: resultado.cuenta_id,
-        aplicados: resultado.aplicados,
-    })
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub fn obtener_cuenta_grupo(
-    servicios: State<'_, Servicios>,
-    grupo_id: String,
-) -> Result<Option<String>, ErrorSincronizacionDto> {
-    let almacen = servicios
-        .almacen
-        .lock()
-        .map_err(|_| local("libro bloqueado"))?;
-    ObtenerCuentaDeGrupo::ejecutar(&*almacen, &grupo_id).map_err(|error| match error {
-        ErrorObtenerCuentaGrupo::GrupoInvalido => ErrorSincronizacionDto::Mensaje {
-            mensaje: "El grupo es obligatorio.".to_string(),
-        },
-        ErrorObtenerCuentaGrupo::Almacen(error) => local(error),
-    })
-}
-
 /// `{ sesion_vencida: true }`, `{ sin_conexion: true }`,
 /// `{ sin_sesion: true }` o `{ mensaje }`.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -124,7 +62,7 @@ pub enum ErrorSincronizacionDto {
     Mensaje { mensaje: String },
 }
 
-fn error_elegir_cuenta<E: std::fmt::Debug>(
+pub(crate) fn error_elegir_cuenta<E: std::fmt::Debug>(
     error: ErrorElegirCuentaGrupo<E>,
 ) -> ErrorSincronizacionDto {
     let mensaje = match error {
@@ -188,34 +126,61 @@ pub struct PendienteDto {
     pub llegada: String,
 }
 
-fn local(e: impl std::fmt::Debug) -> ErrorSincronizacionDto {
+pub(crate) fn local(e: impl std::fmt::Debug) -> ErrorSincronizacionDto {
     log::error!("{e:?}");
     ErrorSincronizacionDto::Mensaje {
         mensaje: ERROR_LOCAL.to_string(),
     }
 }
 
-// --- Comandos --------------------------------------------------------------
+// --- Lógica de los comandos --------------------------------------------------
 
-/// El botón "Sincronizar": envía la cola y trae los cambios.
-#[tauri::command]
-pub async fn sincronizar(
-    servicios: State<'_, Servicios>,
-    sesion: State<'_, ServiciosSesion>,
-    sincronizacion: State<'_, ServiciosSincronizacion>,
-) -> Result<ResultadoSincronizacionDto, ErrorSincronizacionDto> {
-    let resultado = sincronizador(&servicios, &sesion, &sincronizacion)
-        .sincronizar()
-        .await;
-    sincronizacion.anotar(&resultado);
-    resultado.map(Into::into).map_err(Into::into)
+pub(crate) fn elegir_cuenta_grupo_en(
+    servicios: &Servicios,
+    grupo_id: &str,
+    moneda_grupo: &str,
+    cuenta_id: &str,
+) -> Result<CuentaGrupoElegidaDto, ErrorSincronizacionDto> {
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|_| local("libro bloqueado"))?;
+    let ahora = servicios.reloj.ahora();
+    let resultado = ElegirCuentaDeGrupo::ejecutar(
+        &mut *almacen,
+        grupo_id,
+        moneda_grupo,
+        cuenta_id,
+        &ahora,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .map_err(error_elegir_cuenta)?;
+    Ok(CuentaGrupoElegidaDto {
+        cuenta_id: resultado.cuenta_id,
+        aplicados: resultado.aplicados,
+    })
 }
 
-/// Solo lectura local: funciona sin conexión y sin sesión.
-#[tauri::command]
-pub fn estado_sincronizacion(
-    servicios: State<'_, Servicios>,
-    sincronizacion: State<'_, ServiciosSincronizacion>,
+pub(crate) fn obtener_cuenta_grupo_en(
+    servicios: &Servicios,
+    grupo_id: &str,
+) -> Result<Option<String>, ErrorSincronizacionDto> {
+    let almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|_| local("libro bloqueado"))?;
+    ObtenerCuentaDeGrupo::ejecutar(&*almacen, grupo_id).map_err(|error| match error {
+        ErrorObtenerCuentaGrupo::GrupoInvalido => ErrorSincronizacionDto::Mensaje {
+            mensaje: "El grupo es obligatorio.".to_string(),
+        },
+        ErrorObtenerCuentaGrupo::Almacen(error) => local(error),
+    })
+}
+
+pub(crate) fn estado_sincronizacion_en(
+    servicios: &Servicios,
+    sincronizacion: &crate::sincronizacion::ServiciosSincronizacion,
 ) -> Result<EstadoSincronizacionDto, ErrorSincronizacionDto> {
     let pendientes = {
         let libro = servicios
@@ -231,9 +196,8 @@ pub fn estado_sincronizacion(
     })
 }
 
-#[tauri::command]
-pub fn listar_pendientes(
-    servicios: State<'_, Servicios>,
+pub(crate) fn listar_pendientes_en(
+    servicios: &Servicios,
 ) -> Result<Vec<PendienteDto>, ErrorSincronizacionDto> {
     let libro = servicios
         .almacen
@@ -252,109 +216,21 @@ pub fn listar_pendientes(
         .collect())
 }
 
-/// `[{ orden, clave_idempotencia, grupo_id, cuerpo, estado, motivo_rechazo,
-/// creado_en, actualizado_en }]`, donde `estado` es `"pendiente"` (pendiente
-/// de envío) o `"rechazado"` (con `motivo_rechazo`). `cuerpo` es el gasto tal
-/// como se enviará: concepto, monto, fecha, pagador y regla.
-#[tauri::command]
-pub fn listar_cola(
-    sincronizacion: State<'_, ServiciosSincronizacion>,
+pub(crate) fn listar_cola_en(
+    sincronizacion: &crate::sincronizacion::ServiciosSincronizacion,
 ) -> Result<Vec<GastoEnCola>, ErrorSincronizacionDto> {
     sincronizacion.base.listar_cola().map_err(local)
 }
 
-/// Solo para la demo: vuelve el cursor a 0. La siguiente sincronización
-/// pide todo otra vez y el `origen_id` evita que algo se duplique.
-#[tauri::command]
-pub fn reiniciar_cursor(
-    sincronizacion: State<'_, ServiciosSincronizacion>,
+pub(crate) fn reiniciar_cursor_en(
+    sincronizacion: &crate::sincronizacion::ServiciosSincronizacion,
 ) -> Result<(), ErrorSincronizacionDto> {
     log::warn!("Cursor de sincronización reiniciado a 0 (comando de demo)");
     sincronizacion.base.reiniciar_cursor().map_err(local)
 }
 
-// --- Registrar gasto de grupo con cola -------------------------------------
-
-/// Nombre con el que la interfaz llama al comando (el de la Entrega 6).
-pub const COMANDO_REGISTRAR_GASTO: &str = "registrar_gasto_grupo";
-
-/// Atiende `invoke('registrar_gasto_grupo', ...)` con la versión con cola.
-///
-/// `commands::social` también define un comando con ese nombre (Entrega 6,
-/// sin `Idempotency-Key`, que el servidor nuevo rechaza con 400). Dos
-/// comandos públicos con el mismo nombre chocan en el código que genera
-/// Tauri, así que este es privado y se atiende aquí. `lib.rs` le pasa las
-/// llamadas con este nombre antes que al resto. El de `social.rs` queda sin
-/// registrar; cuando se borre, este puede volver a la lista normal.
-pub(crate) fn manejar_registrar_gasto(invoke: Invoke<Wry>) -> bool {
-    manejador::<Wry, _>(tauri::generate_handler![registrar_gasto_grupo])(invoke)
-}
-
-/// Fija el tipo de lo que devuelve `generate_handler!` cuando no se pasa
-/// directo a `invoke_handler`.
-pub(crate) fn manejador<R: Runtime, F>(f: F) -> F
-where
-    F: Fn(Invoke<R>) -> bool + Send + Sync + 'static,
-{
-    f
-}
-
-/// Mismos argumentos y validación que en la Entrega 6. Diferencias:
-/// - la `Idempotency-Key` se genera aquí, una sola vez, y se guarda con el
-///   gasto en la cola antes de enviarlo;
-/// - sin conexión (o con el servidor caído) no falla: devuelve
-///   `{ pendiente_de_envio: true, clave_idempotencia, grupo_id, concepto,
-///   monto, fecha, pagador, regla }` y el gasto sale solo cuando vuelva la red;
-/// - si se envía, se sincroniza en segundo plano para que la parte propia
-///   llegue al libro.
-///
-/// Con éxito devuelve el gasto tal como lo guardó el servidor, igual que antes.
-#[tauri::command(rename_all = "snake_case")]
-#[allow(clippy::too_many_arguments)]
-async fn registrar_gasto_grupo(
-    app: AppHandle,
-    servicios: State<'_, Servicios>,
-    sesion: State<'_, ServiciosSesion>,
-    sincronizacion: State<'_, ServiciosSincronizacion>,
-    grupo_id: String,
-    concepto: String,
-    monto: String,
-    fecha: String,
-    pagador: String,
-    regla: ReglaDto,
-) -> Result<Value, ErrorSesionDto> {
-    let cuerpo = cuerpo_gasto(&concepto, &monto, &fecha, &pagador, regla)?;
-    let clave = sincronizacion.generador_ids.generar();
-
-    let resultado = sincronizador(&servicios, &sesion, &sincronizacion)
-        .registrar_gasto(&grupo_id, &cuerpo, &clave)
-        .await;
-
-    match resultado {
-        Ok(RegistroGasto::Enviado(gasto)) => {
-            tauri::async_runtime::spawn(async move {
-                sincronizar_en_segundo_plano(&app).await;
-            });
-            Ok(gasto)
-        }
-        Ok(RegistroGasto::EnCola { clave_idempotencia }) => {
-            sincronizacion.marcar_sin_conexion();
-            Ok(respuesta_en_cola(&grupo_id, &clave_idempotencia, &cuerpo))
-        }
-        Err(Fallo::SinSesion | Fallo::SesionVencida) => {
-            Err(ErrorSesionDto::SinSesion { sin_sesion: true })
-        }
-        Err(Fallo::Rechazado { campo, mensaje }) => Err(ErrorSesionDto::Mensaje { campo, mensaje }),
-        Err(Fallo::SinConexion) => Err(ErrorSesionDto::SinConexion { sin_conexion: true }),
-        Err(Fallo::Interno(detalle)) => Err(ErrorSesionDto::general(
-            detalle,
-            "No se pudo guardar el gasto en este dispositivo.",
-        )),
-    }
-}
-
 /// Valida igual que la Entrega 6 y arma el cuerpo de `POST /grupos/{id}/gastos`.
-fn cuerpo_gasto(
+pub(crate) fn cuerpo_gasto(
     concepto: &str,
     monto: &str,
     fecha: &str,
@@ -370,7 +246,7 @@ fn cuerpo_gasto(
     }
     // Misma validación que el servidor, antes de encolar: un gasto que no
     // cuadra nunca entra a la cola.
-    previsualizar_division(monto.to_string(), regla.clone())?;
+    previsualizar_division_en(monto.to_string(), regla.clone())?;
 
     Ok(json!({
         "concepto": concepto,
@@ -381,7 +257,7 @@ fn cuerpo_gasto(
     }))
 }
 
-fn respuesta_en_cola(grupo_id: &str, clave: &str, cuerpo: &Value) -> Value {
+pub(crate) fn respuesta_en_cola(grupo_id: &str, clave: &str, cuerpo: &Value) -> Value {
     let mut respuesta = cuerpo.clone();
     respuesta["pendiente_de_envio"] = json!(true);
     respuesta["clave_idempotencia"] = json!(clave);

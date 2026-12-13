@@ -1,9 +1,5 @@
-//! Comandos Tauri de la sesión (Entrega 5): `registrar_usuario`,
-//! `iniciar_sesion`, `cerrar_sesion` y `estado_sesion`.
-//!
-//! Son asíncronos para no bloquear la ventana mientras se espera al servidor.
-//! Los errores llegan a la interfaz como `{ campo?, mensaje }` o como
-//! `{ sin_conexion: true }`, sin trazas técnicas.
+//! Lógica de los comandos de sesión (Entrega 5), separada de los `#[tauri::command]`
+//! en `mod.rs` para poder probarla sin el runtime de Tauri.
 
 use std::fmt::Debug;
 
@@ -15,9 +11,6 @@ use aplicacion::puertos::{
     UsuarioSocial,
 };
 use serde::Serialize;
-use tauri::State;
-
-use crate::composicion::ServiciosSesion;
 
 const ERROR_SERVIDOR: &str =
     "El servidor no pudo atender la solicitud. Intenta de nuevo más tarde.";
@@ -118,50 +111,7 @@ impl From<ErrorClienteSocial> for ErrorSesionDto {
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn registrar_usuario(
-    sesion: State<'_, ServiciosSesion>,
-    nombre_usuario: String,
-    nombre_visible: String,
-    correo: String,
-    contrasena: String,
-) -> Result<UsuarioDto, ErrorSesionDto> {
-    registrar_con(
-        &sesion.cliente,
-        SolicitudRegistroUsuario {
-            nombre_usuario,
-            nombre_visible,
-            correo,
-            contrasena,
-        },
-    )
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn iniciar_sesion(
-    sesion: State<'_, ServiciosSesion>,
-    correo: String,
-    contrasena: String,
-) -> Result<InicioSesionDto, ErrorSesionDto> {
-    iniciar_con(&sesion.cliente, &sesion.almacen, &correo, &contrasena).await
-}
-
-#[tauri::command]
-pub async fn cerrar_sesion(sesion: State<'_, ServiciosSesion>) -> Result<(), ErrorSesionDto> {
-    cerrar_con(&sesion.almacen)
-}
-
-/// Se llama al abrir la app: dice si hay una sesión recordada, si venció o si
-/// no hay ninguna.
-#[tauri::command]
-pub async fn estado_sesion(
-    sesion: State<'_, ServiciosSesion>,
-) -> Result<EstadoSesionDto, ErrorSesionDto> {
-    Ok(estado_con(&sesion.cliente, &sesion.almacen, &sesion.reloj).await)
-}
-
-async fn registrar_con<C: ClienteSocial>(
+pub(crate) async fn registrar_con<C: ClienteSocial>(
     cliente: &C,
     solicitud: SolicitudRegistroUsuario,
 ) -> Result<UsuarioDto, ErrorSesionDto> {
@@ -171,7 +121,7 @@ async fn registrar_con<C: ClienteSocial>(
         .into())
 }
 
-async fn iniciar_con<C: ClienteSocial, A: AlmacenSesion>(
+pub(crate) async fn iniciar_con<C: ClienteSocial, A: AlmacenSesion>(
     cliente: &C,
     almacen: &A,
     correo: &str,
@@ -189,7 +139,7 @@ async fn iniciar_con<C: ClienteSocial, A: AlmacenSesion>(
     })
 }
 
-fn cerrar_con<A: AlmacenSesion>(almacen: &A) -> Result<(), ErrorSesionDto> {
+pub(crate) fn cerrar_con<A: AlmacenSesion>(almacen: &A) -> Result<(), ErrorSesionDto> {
     CerrarSesion::nuevo(almacen)
         .ejecutar()
         .map_err(|e| ErrorSesionDto::general(e, ERROR_CERRAR_SESION))
@@ -197,7 +147,7 @@ fn cerrar_con<A: AlmacenSesion>(almacen: &A) -> Result<(), ErrorSesionDto> {
 
 /// Nunca falla: si el almacén de secretos no está disponible, la app sigue
 /// funcionando sin sesión (nada personal depende de ella).
-async fn estado_con<C: ClienteSocial, A: AlmacenSesion, R: Reloj>(
+pub(crate) async fn estado_con<C: ClienteSocial, A: AlmacenSesion, R: Reloj>(
     cliente: &C,
     almacen: &A,
     reloj: &R,
