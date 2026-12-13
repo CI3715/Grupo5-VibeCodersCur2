@@ -1,6 +1,8 @@
-//! Comandos de la Entrega 10: los tres informes y la versión de la app.
+//! Lógica de los comandos de informes de la Entrega 10, separada de los
+//! `#[tauri::command]` en `mod.rs` para poder probarla sin el runtime de
+//! Tauri.
 //!
-//! Son finos: toman los parámetros, llaman al cálculo del núcleo y pasan el
+//! Son finas: toman los parámetros, llaman al cálculo del núcleo y pasan el
 //! resultado al formato del contrato. Montos como texto. Sin datos en el
 //! rango, lista vacía. Si falta una tasa, la fila lleva `faltante` y ningún
 //! total.
@@ -11,10 +13,9 @@ use aplicacion::casos_uso::{
     TasaFaltanteEvolucion, TasaFaltantePatrimonio, TasaFaltantePresupuestaria,
 };
 use serde::Serialize;
-use tauri::State;
 
-use super::cuentas::ErrorCampoDto;
-use super::presupuestos::{GastoCategoriaDto, gasto_en_rango};
+use crate::commands::cuentas::ErrorCampoDto;
+use crate::commands::presupuestos::{GastoCategoriaDto, gasto_en_rango};
 use crate::composicion::Servicios;
 
 /// El par que no se pudo convertir y la fecha en la que hacía falta la tasa.
@@ -91,24 +92,11 @@ pub struct MesEvolucionDto {
     pub faltante: Option<FaltanteDto>,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
-pub struct VersionAppDto {
-    /// La de tauri.conf.json, la misma que lleva el instalador.
-    pub version: String,
-    /// "windows" | "linux" | "android" | "macos".
-    pub plataforma: String,
-    /// A qué servidor habla esta compilación. No está en el contrato; lo usa
-    /// la pantalla "Acerca de".
-    pub servidor: String,
-}
-
-/// `invoke('informe_patrimonio', { desde, hasta, cuenta_id? })`.
-#[tauri::command(rename_all = "snake_case")]
-pub fn informe_patrimonio(
-    servicios: State<'_, Servicios>,
-    desde: String,
-    hasta: String,
-    cuenta_id: Option<String>,
+pub(crate) fn informe_patrimonio_en(
+    servicios: &Servicios,
+    desde: &str,
+    hasta: &str,
+    cuenta_id: Option<&str>,
 ) -> Result<InformePatrimonioDto, ErrorCampoDto> {
     const NO_SE_PUDO_CALCULAR: &str =
         "No se pudo calcular el informe de patrimonio. Intenta de nuevo.";
@@ -118,7 +106,7 @@ pub fn informe_patrimonio(
         .lock()
         .map_err(|error| ErrorCampoDto::general(error, NO_SE_PUDO_CALCULAR))?;
     let informe = ConsultarPatrimonio::nuevo(&*almacen, &servicios.reloj)
-        .ejecutar_rango(&desde, &hasta, cuenta_id.as_deref())
+        .ejecutar_rango(desde, hasta, cuenta_id)
         .map_err(|error| match error.campo() {
             Some("desde") => ErrorCampoDto {
                 campo: "desde".to_string(),
@@ -138,29 +126,25 @@ pub fn informe_patrimonio(
     Ok(informe_patrimonio_dto(informe))
 }
 
-/// `invoke('informe_gasto_categoria', { desde, hasta, cuenta_id?, categoria_id? })`.
-#[tauri::command(rename_all = "snake_case")]
-pub fn informe_gasto_categoria(
-    servicios: State<'_, Servicios>,
-    desde: String,
-    hasta: String,
-    cuenta_id: Option<String>,
-    categoria_id: Option<String>,
+pub(crate) fn informe_gasto_categoria_en(
+    servicios: &Servicios,
+    desde: &str,
+    hasta: &str,
+    cuenta_id: Option<&str>,
+    categoria_id: Option<&str>,
 ) -> Result<Vec<GastoCategoriaInformeDto>, ErrorCampoDto> {
-    let filas = gasto_en_rango(&servicios, &desde, &hasta, cuenta_id.as_deref())?;
+    let filas = gasto_en_rango(servicios, desde, hasta, cuenta_id)?;
     Ok(filtrar_categoria(
         filas.into_iter().map(gasto_informe).collect(),
-        categoria_id.as_deref(),
+        categoria_id,
     ))
 }
 
-/// `invoke('informe_evolucion_mensual', { desde, hasta, cuenta_id? })`.
-#[tauri::command(rename_all = "snake_case")]
-pub fn informe_evolucion_mensual(
-    servicios: State<'_, Servicios>,
-    desde: String,
-    hasta: String,
-    cuenta_id: Option<String>,
+pub(crate) fn informe_evolucion_mensual_en(
+    servicios: &Servicios,
+    desde: &str,
+    hasta: &str,
+    cuenta_id: Option<&str>,
 ) -> Result<Vec<MesEvolucionDto>, ErrorCampoDto> {
     const NO_SE_PUDO_CALCULAR: &str = "No se pudo calcular la evolución mensual. Intenta de nuevo.";
 
@@ -169,7 +153,7 @@ pub fn informe_evolucion_mensual(
         .lock()
         .map_err(|error| ErrorCampoDto::general(error, NO_SE_PUDO_CALCULAR))?;
     let meses = ConsultarEvolucionMensual::nuevo(&*almacen)
-        .ejecutar(&desde, &hasta, cuenta_id.as_deref())
+        .ejecutar(desde, hasta, cuenta_id)
         .map_err(|error| match error {
             ErrorConsultarEvolucionMensual::RangoInvalido => ErrorCampoDto {
                 campo: "desde".to_string(),
@@ -183,16 +167,6 @@ pub fn informe_evolucion_mensual(
         })?;
 
     Ok(meses.into_iter().map(evolucion_mensual_dto).collect())
-}
-
-/// `invoke('version_app')`.
-#[tauri::command]
-pub fn version_app(app: tauri::AppHandle) -> VersionAppDto {
-    VersionAppDto {
-        version: app.package_info().version.to_string(),
-        plataforma: std::env::consts::OS.to_string(),
-        servidor: crate::servidor_url::url_servidor(),
-    }
 }
 
 fn informe_patrimonio_dto(informe: InformePatrimonio) -> InformePatrimonioDto {

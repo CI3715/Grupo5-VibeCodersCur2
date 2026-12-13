@@ -1,12 +1,6 @@
-//! Comandos Tauri del respaldo y la sincronización del libro (Entrega 8).
-//! Llevan `_libro` en el nombre para no chocar con `sincronizar()` de la
-//! Entrega 7, que es la sincronización con el servidor.
-//!
-//! - `exportar_libro({ ruta, cifrar, frase? })` → `{ eventos }`
-//! - `importar_libro({ ruta, frase? })` → `{ nuevos, existentes, rechazados }`
-//! - `configurar_sincronizacion({ tipo, destino, credenciales?, frase })`
-//! - `sincronizar_libro()` → `{ enviados, recibidos, rechazados, ultima_sincronizacion }`
-//! - `estado_sincronizacion_libro()` → `{ configurada, tipo, destino, ultima_sincronizacion }`
+//! Lógica del respaldo y la sincronización del libro (Entrega 8), separada
+//! de los `#[tauri::command]` en `mod.rs` para poder probarla sin el
+//! runtime de Tauri.
 //!
 //! Si algo falla, la promesa se rechaza con
 //! `{ tipo, mensaje, detalle? }`, donde `tipo` es uno de los cinco del
@@ -27,8 +21,8 @@ use aplicacion::casos_uso::{
 use aplicacion::puertos::{
     AlmacenEventos, AlmacenSincronizacionLibro, CifradorLibro, DatosEvento, DestinoLibro,
     ErrorCifradoLibro, ErrorFormatoLibro, ErrorTransporteSincronizacion, EventoLibro,
-    EventoRechazado, FormatoLibro, GeneradorIds, IdentificadorDispositivo, InformeImportacion,
-    Reloj, TipoDestinoLibro, TransporteSincronizacion,
+    EventoRechazado, FormatoLibro, GeneradorIds, InformeImportacion, Reloj, TipoDestinoLibro,
+    TransporteSincronizacion,
 };
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -44,12 +38,10 @@ use infraestructura::transporte_carpeta::TransporteCarpeta;
 use infraestructura::transporte_git::{CredencialesGit, ErrorTransporteGit, TransporteGit};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::adaptadores::{
     ErrorAlmacenKeyring, SecretosSincronizacion, SecretosSincronizacionKeyring,
 };
-use crate::composicion::Servicios;
 
 /// Mínimo de caracteres de la frase de paso (sección 2.3).
 pub const LONGITUD_MINIMA_FRASE: usize = 12;
@@ -260,7 +252,7 @@ impl From<ResultadoSincronizacionLibro> for SincronizarLibroDto {
     }
 }
 
-fn error_del_libro(error: impl std::fmt::Debug) -> ErrorLibroDto {
+pub(crate) fn error_del_libro(error: impl std::fmt::Debug) -> ErrorLibroDto {
     log::error!("Libro local: {error:?}");
     destino_inaccesible("No se pudo leer el libro de este dispositivo. Intenta de nuevo.")
 }
@@ -943,7 +935,10 @@ pub fn exportar(
 
 /// Descifra y deja el texto listo antes de tocar el libro: con una frase
 /// incorrecta o un archivo dañado, el libro no cambia.
-fn texto_de_importacion(ruta: &Path, frase: Option<&str>) -> Result<String, ErrorLibroDto> {
+pub(crate) fn texto_de_importacion(
+    ruta: &Path,
+    frase: Option<&str>,
+) -> Result<String, ErrorLibroDto> {
     let contenido = fs::read(ruta).map_err(|e| {
         log::warn!("No se pudo leer {}: {e}", ruta.display());
         archivo_invalido("No se pudo leer el archivo seleccionado.")
@@ -1106,118 +1101,6 @@ where
         generador_ids,
         dispositivo,
     )
-}
-
-// --- Comandos Tauri ---------------------------------------------------------
-
-// `async`: Argon2id, el disco y la red tardan, y un comando síncrono
-// bloquearía la ventana mientras tanto.
-
-#[tauri::command(async)]
-pub fn exportar_libro(
-    servicios: State<'_, Servicios>,
-    libro: State<'_, ServiciosLibro>,
-    ruta: String,
-    cifrar: bool,
-    frase: Option<String>,
-) -> Result<ExportarLibroDto, ErrorLibroDto> {
-    let almacen = servicios.almacen.lock().map_err(error_del_libro)?;
-    exportar(
-        &almacen,
-        Path::new(&ruta),
-        cifrar,
-        frase.as_deref(),
-        &libro.parametros_kdf,
-    )
-}
-
-#[tauri::command(async)]
-pub fn importar_libro(
-    servicios: State<'_, Servicios>,
-    ruta: String,
-    frase: Option<String>,
-) -> Result<ImportarLibroDto, ErrorLibroDto> {
-    // Descifrar antes de bloquear el libro: Argon2id tarda y los demás
-    // comandos pueden seguir usándolo mientras tanto.
-    let texto = texto_de_importacion(Path::new(&ruta), frase.as_deref())?;
-    let mut almacen = servicios.almacen.lock().map_err(error_del_libro)?;
-    Ok(nucleo::importar_texto(&mut almacen, &texto)?.into())
-}
-
-#[tauri::command(async)]
-pub fn configurar_sincronizacion(
-    servicios: State<'_, Servicios>,
-    libro: State<'_, ServiciosLibro>,
-    tipo: String,
-    destino: String,
-    credenciales: Option<String>,
-    frase: String,
-) -> Result<(), ErrorLibroDto> {
-    configurar(
-        &servicios.almacen,
-        libro.secretos.as_ref(),
-        &tipo,
-        &destino,
-        credenciales.as_deref(),
-        &frase,
-    )
-}
-
-#[tauri::command(async)]
-pub fn sincronizar_libro(
-    servicios: State<'_, Servicios>,
-    libro: State<'_, ServiciosLibro>,
-) -> Result<SincronizarLibroDto, ErrorLibroDto> {
-    sincronizar(
-        &servicios.almacen,
-        &libro,
-        &servicios.dispositivo.obtener(),
-        &servicios.reloj,
-        &servicios.generador_ids,
-    )
-}
-
-#[tauri::command]
-pub fn estado_sincronizacion_libro(
-    servicios: State<'_, Servicios>,
-) -> Result<EstadoSincronizacionLibroDto, ErrorLibroDto> {
-    estado(&servicios.almacen)
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(untagged)]
-enum AvisoSincronizacionLibro {
-    Ok { ok: SincronizarLibroDto },
-    Error { error: ErrorLibroDto },
-}
-
-/// Sincroniza el libro una vez al abrir la app, si hay un destino
-/// configurado, y avisa a la interfaz con [`EVENTO_SINCRONIZACION_LIBRO`].
-/// Corre en otro hilo: la ventana abre sin esperar a la red.
-pub fn sincronizar_al_abrir<R: Runtime>(app: AppHandle<R>) {
-    std::thread::spawn(move || {
-        let servicios = app.state::<Servicios>();
-        let libro = app.state::<ServiciosLibro>();
-        let configurada = estado(&servicios.almacen)
-            .map(|e| e.configurada)
-            .unwrap_or(false);
-        if !configurada {
-            return;
-        }
-        let aviso = match sincronizar(
-            &servicios.almacen,
-            &libro,
-            &servicios.dispositivo.obtener(),
-            &servicios.reloj,
-            &servicios.generador_ids,
-        ) {
-            Ok(ok) => AvisoSincronizacionLibro::Ok { ok },
-            Err(error) => AvisoSincronizacionLibro::Error { error },
-        };
-        if let Err(e) = app.emit(EVENTO_SINCRONIZACION_LIBRO, aviso) {
-            log::warn!("No se pudo avisar la sincronización del libro: {e}");
-        }
-    });
 }
 
 #[cfg(test)]
@@ -1911,5 +1794,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "libro_dos_dispositivos.rs"]
+#[path = "../libro_dos_dispositivos.rs"]
 mod dos_dispositivos;

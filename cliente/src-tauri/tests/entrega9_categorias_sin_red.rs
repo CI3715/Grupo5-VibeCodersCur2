@@ -1,22 +1,25 @@
 // Entrega 9, RNF-02: categorías, presupuestos y sugerencia son del libro
 // personal. Sus comandos no pueden hacer peticiones HTTP ni escribir en el log
 // datos que el usuario escribió (notas, texto de la sugerencia, nombres).
-// La prueba en tiempo de ejecución del log está en `src/commands/categorias.rs`.
+// La prueba en tiempo de ejecución del log está en
+// `src/commands/categorias/logica.rs`.
 
 use std::fs;
 use std::path::Path;
 
 /// Archivos con los comandos y el estado de la Entrega 9.
-const ARCHIVOS: [&str; 3] = [
-    "src/commands/categorias.rs",
-    "src/commands/presupuestos.rs",
+const ARCHIVOS: [&str; 5] = [
+    "src/commands/categorias/mod.rs",
+    "src/commands/categorias/logica.rs",
+    "src/commands/presupuestos/mod.rs",
+    "src/commands/presupuestos/logica.rs",
     "src/sugerencias.rs",
 ];
 
-/// Funciones de `movimientos.rs` que la Entrega 9 cambió.
+/// Funciones de `movimientos/logica.rs` que la Entrega 9 cambió.
 const FUNCIONES: [(&str, &str); 2] = [
-    ("src/commands/movimientos.rs", "registrar"),
-    ("src/commands/movimientos.rs", "listar"),
+    ("src/commands/movimientos/logica.rs", "registrar"),
+    ("src/commands/movimientos/logica.rs", "listar"),
 ];
 
 /// Lo que haría falta para hablar con el servidor.

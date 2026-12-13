@@ -1,9 +1,7 @@
-//! Comandos Tauri de la Entrega 3: `listar_categorias`, `crear_categoria`,
-//! `registrar_movimiento`, `corregir_movimiento` y `detalle_cuenta`.
-//!
-//! Igual que en `cuentas.rs`, cada comando toma las piezas de la raíz de
-//! composición y llama al caso de uso; los `...Dto` son el contrato con la
-//! interfaz y los montos viajan siempre como texto.
+//! Lógica de los comandos de la Entrega 3 (`listar_categorias`,
+//! `crear_categoria`, `registrar_movimiento`, `corregir_movimiento` y
+//! `detalle_cuenta`), separada de los `#[tauri::command]` en `mod.rs` para
+//! poder probarla sin el runtime de Tauri.
 
 use aplicacion::casos_uso::{
     CategoriaListada, CorregirMovimiento, CrearCategoria, DetalleCuenta, ErrorCorregirMovimiento,
@@ -13,10 +11,9 @@ use aplicacion::casos_uso::{
 };
 use dominio::libro::{Ajuste, Categoria, TipoMovimiento};
 use serde::Serialize;
-use tauri::State;
 
-use super::cuentas::ErrorCampoDto;
-use super::presupuestos::{AvisoDto, avisos_al_registrar, informe_del_mes};
+use crate::commands::cuentas::ErrorCampoDto;
+use crate::commands::presupuestos::{AvisoDto, avisos_al_registrar, informe_del_mes};
 use crate::composicion::Servicios;
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,135 +110,6 @@ pub struct DetalleCuentaDto {
     pub total_ajustes: String,
     /// Más reciente primero.
     pub movimientos: Vec<MovimientoDetalleDto>,
-}
-
-/// `invoke('listar_categorias', { incluir_archivadas? })`.
-#[tauri::command(rename_all = "snake_case")]
-pub fn listar_categorias(
-    servicios: State<'_, Servicios>,
-    incluir_archivadas: Option<bool>,
-) -> Result<Vec<CategoriaDto>, ErrorCampoDto> {
-    listar(&servicios, incluir_archivadas.unwrap_or(false))
-}
-
-/// `invoke('crear_categoria', { nombre, tipo?, padre_id? })`.
-#[tauri::command(rename_all = "snake_case")]
-pub fn crear_categoria(
-    servicios: State<'_, Servicios>,
-    nombre: String,
-    tipo: Option<String>,
-    padre_id: Option<String>,
-) -> Result<CategoriaDto, ErrorCampoDto> {
-    crear(
-        &servicios,
-        SolicitudCrearCategoria {
-            nombre,
-            tipo: tipo.unwrap_or_default(),
-            padre_id,
-        },
-    )
-}
-
-/// `invoke('registrar_movimiento', { cuenta_id, tipo, categoria_id, monto, fecha, nota })`.
-/// La moneda no viaja: el caso de uso la toma de la cuenta.
-#[tauri::command(rename_all = "snake_case")]
-pub fn registrar_movimiento(
-    servicios: State<'_, Servicios>,
-    cuenta_id: String,
-    tipo: String,
-    categoria_id: String,
-    monto: String,
-    fecha: String,
-    nota: Option<String>,
-) -> Result<MovimientoDto, ErrorCampoDto> {
-    registrar(
-        &servicios,
-        SolicitudRegistrarMovimiento {
-            cuenta_id,
-            tipo,
-            monto,
-            fecha,
-            categoria_id,
-            nota,
-        },
-    )
-}
-
-/// `invoke('previsualizar_movimiento', { cuenta_id, tipo, monto })`. No
-/// guarda nada; con un monto todavía inválido llega un error en "monto".
-#[tauri::command(rename_all = "snake_case")]
-pub fn previsualizar_movimiento(
-    servicios: State<'_, Servicios>,
-    cuenta_id: String,
-    tipo: String,
-    monto: String,
-) -> Result<PrevisualizacionMovimientoDto, ErrorCampoDto> {
-    const NO_SE_PUDO: &str = "No se pudo calcular el saldo. Intenta de nuevo.";
-
-    let mut almacen = servicios
-        .almacen
-        .lock()
-        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO))?;
-    let vista = RegistrarMovimiento::nuevo(
-        &mut *almacen,
-        &servicios.reloj,
-        &servicios.generador_ids,
-        &servicios.dispositivo,
-    )
-    .previsualizar_saldo(&cuenta_id, &tipo, monto.trim())
-    .map_err(|e| match &e {
-        ErrorRegistrarMovimiento::Movimiento(m) => de_campo(e.campo(), m.to_string()),
-        _ => ErrorCampoDto::general(&e, NO_SE_PUDO),
-    })?;
-
-    Ok(PrevisualizacionMovimientoDto {
-        saldo_actual: vista.saldo_actual.cantidad().to_string(),
-        saldo_resultante: vista.saldo_resultante.cantidad().to_string(),
-        queda_negativo: vista.saldo_negativo,
-    })
-}
-
-/// `invoke('previsualizar_correccion', { movimiento_id, monto_correcto })`.
-/// No guarda nada; si el monto no es válido llega el mismo error que al
-/// corregir.
-#[tauri::command(rename_all = "snake_case")]
-pub fn previsualizar_correccion(
-    servicios: State<'_, Servicios>,
-    movimiento_id: String,
-    monto_correcto: String,
-) -> Result<PrevisualizacionCorreccionDto, ErrorCampoDto> {
-    previsualizar(
-        &servicios,
-        SolicitudCorregirMovimiento {
-            movimiento_id,
-            monto_correcto,
-        },
-    )
-}
-
-/// `invoke('corregir_movimiento', { movimiento_id, monto_correcto })`.
-#[tauri::command(rename_all = "snake_case")]
-pub fn corregir_movimiento(
-    servicios: State<'_, Servicios>,
-    movimiento_id: String,
-    monto_correcto: String,
-) -> Result<AjusteDto, ErrorCampoDto> {
-    corregir(
-        &servicios,
-        SolicitudCorregirMovimiento {
-            movimiento_id,
-            monto_correcto,
-        },
-    )
-}
-
-/// `invoke('detalle_cuenta', { cuenta_id })`.
-#[tauri::command(rename_all = "snake_case")]
-pub fn detalle_cuenta(
-    servicios: State<'_, Servicios>,
-    cuenta_id: String,
-) -> Result<DetalleCuentaDto, ErrorCampoDto> {
-    detalle(&servicios, &cuenta_id)
 }
 
 pub(crate) fn listar(
@@ -408,7 +276,38 @@ pub(crate) fn registrar(
     Ok(dto)
 }
 
-fn corregir(
+pub(crate) fn previsualizar_movimiento_en(
+    servicios: &Servicios,
+    cuenta_id: &str,
+    tipo: &str,
+    monto: &str,
+) -> Result<PrevisualizacionMovimientoDto, ErrorCampoDto> {
+    const NO_SE_PUDO: &str = "No se pudo calcular el saldo. Intenta de nuevo.";
+
+    let mut almacen = servicios
+        .almacen
+        .lock()
+        .map_err(|e| ErrorCampoDto::general(e, NO_SE_PUDO))?;
+    let vista = RegistrarMovimiento::nuevo(
+        &mut *almacen,
+        &servicios.reloj,
+        &servicios.generador_ids,
+        &servicios.dispositivo,
+    )
+    .previsualizar_saldo(cuenta_id, tipo, monto.trim())
+    .map_err(|e| match &e {
+        ErrorRegistrarMovimiento::Movimiento(m) => de_campo(e.campo(), m.to_string()),
+        _ => ErrorCampoDto::general(&e, NO_SE_PUDO),
+    })?;
+
+    Ok(PrevisualizacionMovimientoDto {
+        saldo_actual: vista.saldo_actual.cantidad().to_string(),
+        saldo_resultante: vista.saldo_resultante.cantidad().to_string(),
+        queda_negativo: vista.saldo_negativo,
+    })
+}
+
+pub(crate) fn corregir(
     servicios: &Servicios,
     solicitud: SolicitudCorregirMovimiento,
 ) -> Result<AjusteDto, ErrorCampoDto> {
@@ -430,7 +329,7 @@ fn corregir(
     Ok(ajuste_a_dto(&ajuste))
 }
 
-fn previsualizar(
+pub(crate) fn previsualizar(
     servicios: &Servicios,
     solicitud: SolicitudCorregirMovimiento,
 ) -> Result<PrevisualizacionCorreccionDto, ErrorCampoDto> {
@@ -482,7 +381,10 @@ fn error_correccion<E: std::fmt::Debug>(
     de_campo(error.campo(), mensaje)
 }
 
-fn detalle(servicios: &Servicios, cuenta_id: &str) -> Result<DetalleCuentaDto, ErrorCampoDto> {
+pub(crate) fn detalle(
+    servicios: &Servicios,
+    cuenta_id: &str,
+) -> Result<DetalleCuentaDto, ErrorCampoDto> {
     const NO_SE_PUDO_LEER: &str = "No se pudo cargar el detalle de la cuenta. Intenta de nuevo.";
 
     let almacen = servicios

@@ -1,3 +1,12 @@
+//! Lógica de los comandos de presupuestos, separada de los
+//! `#[tauri::command]` en `mod.rs` para poder probarla sin el runtime de
+//! Tauri.
+//!
+//! `listar_presupuestos`, `gasto_por_categoria`, `definir_presupuesto` y
+//! `quitar_presupuesto` traducen el informe de Jose al contrato que usa la
+//! interfaz. Los montos se suman exactos en el caso de uso y aquí se
+//! redondean una sola vez, a 2 decimales, para mostrarlos.
+
 use std::str::FromStr;
 
 use aplicacion::casos_uso::{
@@ -10,9 +19,8 @@ use dominio::libro::{AvisoPresupuesto, EstadoPresupuesto, aviso_por_cruce_presup
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::Serialize;
 use serde_json::Value;
-use tauri::State;
 
-use super::cuentas::ErrorCampoDto;
+use crate::commands::cuentas::ErrorCampoDto;
 use crate::composicion::Servicios;
 
 #[derive(Debug, Serialize)]
@@ -63,14 +71,10 @@ pub struct InformeAvancePresupuestarioDto {
     pub presupuestos: Vec<AvancePresupuestoDto>,
 }
 
-/// Consulta el avance mensual y el informe por categoría.
-///
-/// `cuenta_id` es opcional; si se omite, se incluyen todas las cuentas.
-#[tauri::command(rename_all = "snake_case")]
-pub fn consultar_avance_presupuestario(
-    servicios: State<'_, Servicios>,
-    mes: String,
-    cuenta_id: Option<String>,
+pub(crate) fn consultar_avance_presupuestario_en(
+    servicios: &Servicios,
+    mes: &str,
+    cuenta_id: Option<&str>,
 ) -> Result<InformeAvancePresupuestarioDto, ErrorCampoDto> {
     const NO_SE_PUDO_CALCULAR: &str =
         "No se pudo calcular el avance presupuestario. Intenta de nuevo.";
@@ -80,7 +84,7 @@ pub fn consultar_avance_presupuestario(
         .lock()
         .map_err(|error| ErrorCampoDto::general(error, NO_SE_PUDO_CALCULAR))?;
     let resultado = ConsultarAvancePresupuestario::nuevo(&*almacen)
-        .ejecutar(&mes, cuenta_id.as_deref())
+        .ejecutar(mes, cuenta_id)
         .map_err(|error| match error.campo() {
             Some("mes") => ErrorCampoDto {
                 campo: "mes".to_string(),
@@ -188,11 +192,6 @@ fn aviso_codigo(aviso: AvisoPresupuesto) -> String {
 }
 
 // --- Contrato de la Entrega 9 ---------------------------------------------
-//
-// `listar_presupuestos`, `gasto_por_categoria`, `definir_presupuesto` y
-// `quitar_presupuesto` traducen el informe de Jose al contrato que usa la
-// interfaz. Los montos se suman exactos en el caso de uso y aquí se
-// redondean una sola vez, a 2 decimales, para mostrarlos.
 
 /// Una fila de `listar_presupuestos(mes)`.
 #[derive(Debug, Serialize)]
@@ -252,48 +251,6 @@ pub struct AvisoDto {
     pub moneda: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excedido: Option<String>,
-}
-
-/// `invoke('listar_presupuestos', { mes })` con mes "AAAA-MM".
-#[tauri::command(rename_all = "snake_case")]
-pub fn listar_presupuestos(
-    servicios: State<'_, Servicios>,
-    mes: String,
-) -> Result<Vec<PresupuestoDto>, ErrorCampoDto> {
-    listar(&servicios, &mes)
-}
-
-/// `invoke('gasto_por_categoria', { desde, hasta, cuenta_id? })`.
-#[tauri::command(rename_all = "snake_case")]
-pub fn gasto_por_categoria(
-    servicios: State<'_, Servicios>,
-    desde: String,
-    hasta: String,
-    cuenta_id: Option<String>,
-) -> Result<Vec<GastoCategoriaDto>, ErrorCampoDto> {
-    gasto_en_rango(&servicios, &desde, &hasta, cuenta_id.as_deref())
-}
-
-/// `invoke('definir_presupuesto', { categoria_id, limite, umbral })`. El
-/// límite va en la moneda base y rige desde el mes actual; los meses
-/// anteriores conservan el suyo.
-#[tauri::command(rename_all = "snake_case")]
-pub fn definir_presupuesto(
-    servicios: State<'_, Servicios>,
-    categoria_id: String,
-    limite: String,
-    umbral: Option<Value>,
-) -> Result<(), ErrorCampoDto> {
-    definir(&servicios, categoria_id, limite, umbral)
-}
-
-/// `invoke('quitar_presupuesto', { categoria_id })`. Desde el mes actual.
-#[tauri::command(rename_all = "snake_case")]
-pub fn quitar_presupuesto(
-    servicios: State<'_, Servicios>,
-    categoria_id: String,
-) -> Result<(), ErrorCampoDto> {
-    quitar(&servicios, &categoria_id)
 }
 
 pub(crate) fn listar(

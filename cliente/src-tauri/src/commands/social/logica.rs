@@ -1,5 +1,7 @@
-//! Comandos Tauri de lo compartido (Entrega 6): amistades, grupos y gastos de
-//! grupo, más `previsualizar_division`.
+//! Lógica de los comandos de lo compartido (Entrega 6): amistades, grupos y
+//! gastos de grupo, más la división de `previsualizar_division`. Separada de
+//! los `#[tauri::command]` en `mod.rs` para poder probarla sin el runtime de
+//! Tauri.
 //!
 //! Todo lo compartido vive en el servidor y exige sesión: cada comando toma el
 //! token guardado y llama por `ClienteSocial`. La app no interpreta esas
@@ -18,9 +20,8 @@ use division::{Participante, Regla, TipoRegla, dividir};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::State;
 
-use super::sesion::ErrorSesionDto;
+use super::super::sesion::ErrorSesionDto;
 use crate::composicion::ServiciosSesion;
 
 const ERROR_LEER_SESION: &str = "No se pudo leer la sesión guardada en este dispositivo.";
@@ -30,24 +31,24 @@ const ERROR_LEER_SESION: &str = "No se pudo leer la sesión guardada en este dis
 // servidor/src/routes/mod.rs. Si cambian, se ajustan solo aquí.
 // ---------------------------------------------------------------------------
 
-fn ruta_buscar_usuario(nombre_usuario: &str) -> String {
+pub(crate) fn ruta_buscar_usuario(nombre_usuario: &str) -> String {
     format!("/usuarios?usuario={}", codificar(nombre_usuario))
 }
-const RUTA_AMISTADES: &str = "/amistades";
-fn ruta_amistad(amistad_id: &str) -> String {
+pub(crate) const RUTA_AMISTADES: &str = "/amistades";
+pub(crate) fn ruta_amistad(amistad_id: &str) -> String {
     format!("/amistades/{}", codificar(amistad_id))
 }
-fn ruta_respuesta_amistad(amistad_id: &str) -> String {
+pub(crate) fn ruta_respuesta_amistad(amistad_id: &str) -> String {
     format!("/amistades/{}/respuesta", codificar(amistad_id))
 }
-const RUTA_GRUPOS: &str = "/grupos";
-fn ruta_grupo(grupo_id: &str) -> String {
+pub(crate) const RUTA_GRUPOS: &str = "/grupos";
+pub(crate) fn ruta_grupo(grupo_id: &str) -> String {
     format!("/grupos/{}", codificar(grupo_id))
 }
-fn ruta_miembros_grupo(grupo_id: &str) -> String {
+pub(crate) fn ruta_miembros_grupo(grupo_id: &str) -> String {
     format!("/grupos/{}/miembros", codificar(grupo_id))
 }
-fn ruta_respuesta_invitacion_grupo(grupo_id: &str) -> String {
+pub(crate) fn ruta_respuesta_invitacion_grupo(grupo_id: &str) -> String {
     format!("/grupos/{}/miembros/yo/respuesta", codificar(grupo_id))
 }
 
@@ -65,7 +66,11 @@ fn codificar(texto: &str) -> String {
         .collect()
 }
 
-fn peticion(metodo: MetodoHttp, ruta: impl Into<String>, cuerpo: Option<Value>) -> PeticionSocial {
+pub(crate) fn peticion(
+    metodo: MetodoHttp,
+    ruta: impl Into<String>,
+    cuerpo: Option<Value>,
+) -> PeticionSocial {
     PeticionSocial {
         metodo,
         ruta: ruta.into(),
@@ -74,7 +79,7 @@ fn peticion(metodo: MetodoHttp, ruta: impl Into<String>, cuerpo: Option<Value>) 
 }
 
 /// Llama a una ruta protegida con el token vigente.
-async fn llamar<C: ClienteSocial, A: AlmacenSesion, R: Reloj>(
+pub(crate) async fn llamar<C: ClienteSocial, A: AlmacenSesion, R: Reloj>(
     cliente: &C,
     almacen: &A,
     reloj: &R,
@@ -100,103 +105,15 @@ async fn llamar<C: ClienteSocial, A: AlmacenSesion, R: Reloj>(
     }
 }
 
-async fn con_sesion(
+pub(crate) async fn con_sesion(
     sesion: &ServiciosSesion,
     peticion: PeticionSocial,
 ) -> Result<Value, ErrorSesionDto> {
     llamar(&sesion.cliente, &sesion.almacen, &sesion.reloj, peticion).await
 }
 
-// --- Amistades -------------------------------------------------------------
-
-/// Búsqueda por nombre de usuario exacto. El servidor nunca devuelve el correo.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn buscar_usuario(
-    sesion: State<'_, ServiciosSesion>,
-    nombre_usuario: String,
-) -> Result<Value, ErrorSesionDto> {
-    con_sesion(
-        &sesion,
-        peticion(
-            MetodoHttp::Get,
-            ruta_buscar_usuario(nombre_usuario.trim()),
-            None,
-        ),
-    )
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn invitar_amigo(
-    sesion: State<'_, ServiciosSesion>,
-    nombre_usuario: String,
-) -> Result<Value, ErrorSesionDto> {
-    let cuerpo = json!({ "nombre_usuario": nombre_usuario.trim() });
-    con_sesion(
-        &sesion,
-        peticion(MetodoHttp::Post, RUTA_AMISTADES, Some(cuerpo)),
-    )
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn responder_amistad(
-    sesion: State<'_, ServiciosSesion>,
-    amistad_id: String,
-    aceptar: bool,
-) -> Result<Value, ErrorSesionDto> {
-    let cuerpo = json!({ "aceptar": aceptar });
-    con_sesion(
-        &sesion,
-        peticion(
-            MetodoHttp::Post,
-            ruta_respuesta_amistad(&amistad_id),
-            Some(cuerpo),
-        ),
-    )
-    .await
-}
-
-/// Amigos e invitaciones enviadas y recibidas.
-#[tauri::command]
-pub async fn listar_amistades(sesion: State<'_, ServiciosSesion>) -> Result<Value, ErrorSesionDto> {
-    con_sesion(&sesion, peticion(MetodoHttp::Get, RUTA_AMISTADES, None)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn eliminar_amistad(
-    sesion: State<'_, ServiciosSesion>,
-    amistad_id: String,
-) -> Result<Value, ErrorSesionDto> {
-    con_sesion(
-        &sesion,
-        peticion(MetodoHttp::Delete, ruta_amistad(&amistad_id), None),
-    )
-    .await
-}
-
-// --- Grupos ----------------------------------------------------------------
-
-/// Quien lo crea queda como administrador. `moneda` es la del grupo (por
-/// ejemplo, "USD"); descripción y fecha de la actividad son opcionales.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn crear_grupo(
-    sesion: State<'_, ServiciosSesion>,
-    nombre: String,
-    moneda: String,
-    descripcion: Option<String>,
-    fecha_actividad: Option<String>,
-) -> Result<Value, ErrorSesionDto> {
-    let cuerpo = cuerpo_crear_grupo(&nombre, &moneda, descripcion, fecha_actividad);
-    con_sesion(
-        &sesion,
-        peticion(MetodoHttp::Post, RUTA_GRUPOS, Some(cuerpo)),
-    )
-    .await
-}
-
 /// Los opcionales vacíos no se envían.
-fn cuerpo_crear_grupo(
+pub(crate) fn cuerpo_crear_grupo(
     nombre: &str,
     moneda: &str,
     descripcion: Option<String>,
@@ -215,61 +132,6 @@ fn cuerpo_crear_grupo(
         cuerpo["fecha_actividad"] = json!(fecha);
     }
     cuerpo
-}
-
-/// Grupos del usuario e invitaciones pendientes: `{ grupos, invitaciones }`.
-#[tauri::command]
-pub async fn listar_grupos(sesion: State<'_, ServiciosSesion>) -> Result<Value, ErrorSesionDto> {
-    con_sesion(&sesion, peticion(MetodoHttp::Get, RUTA_GRUPOS, None)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn invitar_a_grupo(
-    sesion: State<'_, ServiciosSesion>,
-    grupo_id: String,
-    nombre_usuario: String,
-) -> Result<Value, ErrorSesionDto> {
-    let cuerpo = json!({ "nombre_usuario": nombre_usuario.trim() });
-    con_sesion(
-        &sesion,
-        peticion(
-            MetodoHttp::Post,
-            ruta_miembros_grupo(&grupo_id),
-            Some(cuerpo),
-        ),
-    )
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn responder_invitacion_grupo(
-    sesion: State<'_, ServiciosSesion>,
-    grupo_id: String,
-    aceptar: bool,
-) -> Result<Value, ErrorSesionDto> {
-    let cuerpo = json!({ "aceptar": aceptar });
-    con_sesion(
-        &sesion,
-        peticion(
-            MetodoHttp::Post,
-            ruta_respuesta_invitacion_grupo(&grupo_id),
-            Some(cuerpo),
-        ),
-    )
-    .await
-}
-
-/// `{ grupo, miembros, gastos (con partes), balances }`.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn ver_grupo(
-    sesion: State<'_, ServiciosSesion>,
-    grupo_id: String,
-) -> Result<Value, ErrorSesionDto> {
-    con_sesion(
-        &sesion,
-        peticion(MetodoHttp::Get, ruta_grupo(&grupo_id), None),
-    )
-    .await
 }
 
 // --- Gastos de grupo y división -------------------------------------------
@@ -300,8 +162,7 @@ pub struct ParteDto {
 
 /// Vista previa local, en vivo, de cuánto le toca a cada uno. No necesita
 /// sesión ni conexión.
-#[tauri::command(rename_all = "snake_case")]
-pub fn previsualizar_division(
+pub(crate) fn previsualizar_division_en(
     monto: String,
     regla: ReglaDto,
 ) -> Result<Vec<ParteDto>, ErrorSesionDto> {
@@ -435,7 +296,7 @@ mod tests {
     #[test]
     fn la_vista_previa_reparte_el_residuo_en_orden_alfabetico() {
         let partes =
-            previsualizar_division("100.00".to_string(), iguales(&["carla", "ana", "beto"]))
+            previsualizar_division_en("100.00".to_string(), iguales(&["carla", "ana", "beto"]))
                 .unwrap();
 
         assert_eq!(
@@ -462,7 +323,7 @@ mod tests {
 
     #[test]
     fn la_vista_previa_dice_la_diferencia_exacta() {
-        let error = previsualizar_division(
+        let error = previsualizar_division_en(
             "100.00".to_string(),
             con_valores("porcentajes", &[("ana", "50"), ("beto", "45")]),
         )
@@ -472,7 +333,7 @@ mod tests {
             json!({ "campo": "regla", "mensaje": "Los porcentajes suman 95; faltan 5" })
         );
 
-        let error = previsualizar_division(
+        let error = previsualizar_division_en(
             "100.00".to_string(),
             con_valores("montos", &[("ana", "60"), ("beto", "58")]),
         )
@@ -485,11 +346,13 @@ mod tests {
 
     #[test]
     fn la_vista_previa_rechaza_textos_invalidos_en_su_campo() {
-        let campo_de =
-            |monto: &str, regla: ReglaDto| match previsualizar_division(monto.to_string(), regla) {
-                Err(ErrorSesionDto::Mensaje { campo, .. }) => campo,
-                otro => panic!("se esperaba un error con campo: {otro:?}"),
-            };
+        let campo_de = |monto: &str, regla: ReglaDto| match previsualizar_division_en(
+            monto.to_string(),
+            regla,
+        ) {
+            Err(ErrorSesionDto::Mensaje { campo, .. }) => campo,
+            otro => panic!("se esperaba un error con campo: {otro:?}"),
+        };
 
         assert_eq!(campo_de("abc", iguales(&["ana"])).as_deref(), Some("monto"));
         assert_eq!(
